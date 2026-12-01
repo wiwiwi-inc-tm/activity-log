@@ -144,8 +144,9 @@ pub(crate) enum OwnedInput {
     Bytes(Vec<u8>),
 }
 
-/// Reads from the same handle that proves this is a regular file of the current user, with
-/// no other account allowed to write it. The final name may not be a link.
+/// Reads from the same handle that proves this is a regular file of the current user (on
+/// Windows, as [`owned_by_user`] judges an owner), with no other account allowed to write it.
+/// The final name may not be a link.
 pub(crate) fn read_owned_input(path: &Path, limit: u32) -> io::Result<OwnedInput> {
     let file = match imp::open_owned_input(path) {
         Ok(Some(file)) => file,
@@ -348,8 +349,10 @@ fn windows_reads_alike(name: &str) -> bool {
     !name.contains(':') && !name.ends_with(['.', ' ']) && !device
 }
 
-/// Whether the open `file` is owned by the current user, judged on its handle (on Windows, its
-/// owner is the user's own SID). A system that cannot tell answers `false`.
+/// Whether the open `file` is owned by the current user, judged on its handle. On Windows its
+/// owner is the user's own SID or, in an elevated session that creates as Administrators,
+/// that group, and then no other account may write it. A system that cannot tell answers
+/// `false`.
 pub fn owned_by_user(file: &File) -> io::Result<bool> {
     imp::owned_by_user(file)
 }
@@ -383,6 +386,62 @@ mod acl {
     pub(super) const FILE_ALL_ACCESS: u32 = 0x001F_01FF;
     const SYSTEM: &str = "S-1-5-18";
     pub(super) const ADMINISTRATORS: &str = "S-1-5-32-544";
+    /// Rights that let another account write a file, add, rename or delete entries of a
+    /// folder, or change its protection: FILE_WRITE_DATA/FILE_ADD_FILE,
+    /// FILE_APPEND_DATA/FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD, DELETE, WRITE_DAC,
+    /// WRITE_OWNER, GENERIC_ALL and GENERIC_WRITE.
+    pub(super) const WRITE_RIGHTS: u32 =
+        0x2 | 0x4 | 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+
+    /// Who the current process is, as its token says: its user (`TokenUser`) and the owner it
+    /// gives what it creates (`TokenOwner`). The default owner is the user, except in an
+    /// elevated session where the policy "Default owner for objects created by members of the
+    /// Administrators group" names that group (Windows Server's default): there it is
+    /// Administrators.
+    pub(super) struct TokenPrincipal {
+        pub user: String,
+        pub default_owner: String,
+    }
+
+    /// Whose an object is, for this process.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Owner {
+        /// The process's user.
+        User,
+        /// Administrators, which this process's token makes the owner of what it creates.
+        ElevatedAdministrators,
+        /// Another account or group, Administrators included where the token does not
+        /// create objects as Administrators.
+        Other,
+    }
+
+    /// Only Administrators is accepted in place of the user, and only where the token itself
+    /// creates as Administrators: no other group a token may own with, since such a group can
+    /// have members the user does not trust.
+    pub(super) fn whose(owner: &str, principal: &TokenPrincipal) -> Owner {
+        if owner == principal.user {
+            Owner::User
+        } else if owner == ADMINISTRATORS && principal.default_owner == ADMINISTRATORS {
+            Owner::ElevatedAdministrators
+        } else {
+            Owner::Other
+        }
+    }
+
+    /// Whether a file is the user's own input: owned by the user, or by Administrators in a
+    /// session that creates as Administrators ([`whose`]) and then only if no other
+    /// account may write it, since an installer, not the user, may have set its ACL.
+    pub(super) fn owned_input(
+        owner: &str,
+        principal: &TokenPrincipal,
+        aces: Option<&[AceView]>,
+    ) -> bool {
+        match whose(owner, principal) {
+            Owner::User => true,
+            Owner::ElevatedAdministrators => !grants_others(aces, &principal.user, WRITE_RIGHTS),
+            Owner::Other => false,
+        }
+    }
 
     /// One ACE as the checks read it; `sid` only for plain allow ACEs.
     pub(super) struct AceView {
@@ -404,6 +463,8 @@ mod acl {
         EditorFile,
     }
 
+    /// Principals that may hold rights on a folder or file the user keeps private: they can
+    /// reach everything of the user's anyway. Wider than [`whose`], which says whose an object is.
     pub(super) fn trusted(principal: &str, user: &str) -> bool {
         principal == user || principal == SYSTEM || principal == ADMINISTRATORS
     }
@@ -425,9 +486,11 @@ mod acl {
     }
 
     /// Whether an object's owner, protection and ACEs are what `expected` asks.
+    /// The owner is the user's or, in a session that creates as Administrators, that group
+    /// ([`whose`]), which is what the system makes the owner of what this process creates.
     pub(super) fn owner_only(
         owner: &str,
-        user: &str,
+        principal: &TokenPrincipal,
         protected: bool,
         aces: Option<&[AceView]>,
         expected: Expected,
@@ -435,6 +498,7 @@ mod acl {
         let Some(aces) = aces else {
             return false;
         };
+        let user = principal.user.as_str();
         let own = |ace: &AceView| ace.kind == ACCESS_ALLOWED && ace.sid.as_deref() == Some(user);
         let single_full = |flags: u8| {
             matches!(aces, [ace] if own(ace)
@@ -442,7 +506,7 @@ mod acl {
                 && ace.flags & INHERIT_ONLY == 0
                 && ace.flags & flags == flags)
         };
-        (owner == user || owner == ADMINISTRATORS)
+        whose(owner, principal) != Owner::Other
             && match expected {
                 Expected::Folder => protected && single_full(OBJECT_INHERIT | CONTAINER_INHERIT),
                 Expected::CreatedFile => protected && single_full(0),
