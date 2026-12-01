@@ -5,7 +5,8 @@
 # A macOS minute costs ten Linux ones, so this runs only on a push to main that changes the
 # keychain's code or the dependencies (the `paths` below), and on any branch by hand
 # (Actions › macOS › Run workflow, or `gh workflow run macos.yml --ref <branch>`). Run it
-# before merging a change to the secret store.
+# before merging a change to the secret store. Release does not run it; Windows' tests
+# run in each release (see windows.yml).
 name: macOS
 
 on:

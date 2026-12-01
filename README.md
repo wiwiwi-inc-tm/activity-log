@@ -691,7 +691,7 @@ From a checkout with tags, use `nix develop -c pnpm release:preview` to see the 
 
 Run **Actions → Release → Run workflow** on `main` after Linux CI passes at its head. The release uses the Cargo workspace version if it is newer than the latest tag. Otherwise, git-cliff bumps the previous tag from Conventional Commits. This makes the first packaged release `v1.0.0`, matching the Windows test installer. An override takes plain `X.Y.Z`. It must be newer than every release tag and at least as high as the Cargo version. It can equal the Cargo version while that version has no tag.
 
-Release prepares the version and changelog commit, then builds Windows x64 NSIS, macOS arm64 DMG, and Linux x64 AppImage, DEB and RPM from that commit. After all builds pass, it pushes the commit and tag together, attaches the installers and git-cliff notes to a draft, and publishes it.
+Release prepares the version and changelog commit, then builds Windows x64 NSIS, macOS arm64 DMG, and Linux x64 AppImage, DEB and RPM from that commit and runs the Windows check (clippy and the tests on Windows) on it. This is the only time the Windows check runs on its own; it runs on no push to `main` and no tag. After all builds and the Windows check pass, it pushes the commit and tag together, attaches the installers and git-cliff notes to a draft, and publishes it.
 
 Artifact downloads verify the uploaded digest and fail the workflow if it differs.
 
@@ -700,11 +700,11 @@ CI uses the repository's `GITHUB_TOKEN` to add GitHub usernames, pull request li
 - Turn on `draft` to edit the notes before publishing from Releases.
 - Turn on `dry_run` to build and validate the bundles and notes as workflow artifacts without pushing or creating a release.
 - If an upload fails after the tag was pushed, re-run the failed job in the same workflow run to finish the draft. If `main` advanced before the push, start a new run once the new head passes Linux CI.
-- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release.
+- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** to run the Windows check on a branch.
 
 The publish job uses GitHub's workflow token by default. Rules that require a pull request, checks, or special permissions for a tag can block the push. In that case, set the `RELEASE_PAT` repository secret to a contents-write token whose identity can bypass those rules, or configure a GitHub App with the corresponding bypass.
 
-The default token's push skips CI for the release commit. A push with `RELEASE_PAT` triggers CI.
+The default token's push skips CI for the release commit and its tag. A push with `RELEASE_PAT` triggers CI. Either way, the Windows check already passed on that commit inside Release.
 
 ## Coming next
 

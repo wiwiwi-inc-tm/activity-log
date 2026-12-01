@@ -1,7 +1,8 @@
 # Builds the workspace for Linux, where the macOS and Windows children are left
 # out, through clippy with warnings as errors, and runs the backend's tests
 # there. `pnpm verify` only covers the dev host OS. It runs on every pull request and
-# push to main; Windows and macOS run on main and by hand (see their workflows).
+# push to main; macOS runs on some pushes to main and Windows in each release, both
+# also by hand (see their workflows).
 name: Linux
 
 on:
