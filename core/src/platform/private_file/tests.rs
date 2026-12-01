@@ -548,9 +548,10 @@ mod windows {
     use std::{fs, io::Write, os::windows::fs::OpenOptionsExt};
 
     use super::super::{
-        OwnedInput, ReplaceError, ReplaceStep, open_folder, owned_by_user, private_staging,
-        read_owned_input,
-        windows::{REFUSE_POSIX_RENAME, RenameRefused, code, win},
+        OwnedInput, ReplaceError, ReplaceStep,
+        acl::ADMINISTRATORS,
+        open_folder, owned_by_user, private_staging, read_owned_input,
+        windows::{REFUSE_POSIX_RENAME, RenameRefused, code, token_principal, win},
     };
 
     /// A file this process writes is its own, also in an elevated session that creates as
@@ -565,6 +566,33 @@ mod windows {
         assert!(matches!(
             read_owned_input(&path, 1024).unwrap(),
             OwnedInput::Bytes(bytes) if bytes == b"GITLAB_USER=example\n"
+        ));
+    }
+
+    /// An Administrators file is taken in an elevated session only while no other account may
+    /// write it: one `Users` may write (as an installer can leave it) is refused. Only where
+    /// this process creates as Administrators, so its file is that group's.
+    #[test]
+    fn an_administrators_file_others_may_write_is_not_input() {
+        if token_principal().unwrap().default_owner != ADMINISTRATORS {
+            eprintln!("skipped: this session does not create files as Administrators");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        fs::write(&path, "GITLAB_USER=example\n").unwrap();
+        // BUILTIN\Users, by SID so the system's language does not matter.
+        let granted = std::process::Command::new("icacls")
+            .arg(&path)
+            .args(["/grant", "*S-1-5-32-545:(W)"])
+            .status()
+            .unwrap();
+        assert!(granted.success());
+
+        assert!(!owned_by_user(&fs::File::open(&path).unwrap()).unwrap());
+        assert!(matches!(
+            read_owned_input(&path, 1024).unwrap(),
+            OwnedInput::NotOwned
         ));
     }
 
