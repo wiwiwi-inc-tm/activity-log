@@ -36,7 +36,8 @@ use windows::{
             },
             DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetSecurityDescriptorControl,
             GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-            SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_INFORMATION_CLASS, TOKEN_OWNER,
+            TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
@@ -61,7 +62,7 @@ use windows::{
 
 use super::{
     Found, OwnerOnly, PrivateFileError,
-    acl::{self, AceView, Expected},
+    acl::{self, AceView, Expected, TokenPrincipal, WRITE_RIGHTS},
     removable, staging_name,
 };
 
@@ -71,11 +72,6 @@ const ERROR_PATH_NOT_FOUND: u32 = 3;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const ERROR_FILE_EXISTS: u32 = 80;
-/// Rights that let another account add, rename or delete entries of a folder, or change its
-/// protection: FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD, DELETE, WRITE_DAC,
-/// WRITE_OWNER, GENERIC_ALL and GENERIC_WRITE.
-const WRITE_RIGHTS: u32 =
-    0x2 | 0x4 | 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
 /// FILE_READ_DATA, GENERIC_ALL and GENERIC_READ.
 const READ_RIGHTS: u32 = 0x1 | 0x1000_0000 | 0x8000_0000;
 const ATTEMPTS: usize = 8;
@@ -156,7 +152,7 @@ impl Folder {
             }
             Err(err) => return Err(err),
         };
-        let sid = user_sid()?;
+        let sid = token_principal()?.user;
         let private = with_security(&handle, |owner, dacl, _| {
             Ok(acl::trusted(&sid_string(owner)?, &sid)
                 && !grants_others(dacl, &sid, READ_RIGHTS | WRITE_RIGHTS)?)
@@ -172,7 +168,7 @@ impl Folder {
     }
 
     pub(super) fn check_private(&self) -> Result<(), PrivateFileError> {
-        self.check_private_for(&user_sid()?)
+        self.check_private_for(&token_principal()?.user)
     }
 
     fn check_private_for(&self, sid: &str) -> Result<(), PrivateFileError> {
@@ -188,11 +184,11 @@ impl Folder {
         let unprotectable = || PrivateFileError::Unprotectable {
             location: self.path.clone(),
         };
-        let sid = user_sid()?;
-        self.check_private_for(&sid)?;
+        let principal = token_principal()?;
+        self.check_private_for(&principal.user)?;
         for _ in 0..ATTEMPTS {
             let path = self.path.join(staging_name(target_name));
-            match create_folder(&path, &sid) {
+            match create_folder(&path, &principal.user) {
                 Ok(()) => {}
                 Err(err)
                     if matches!(code(&err), Some(ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS)) =>
@@ -209,13 +205,13 @@ impl Folder {
                 folder: Some(folder),
                 path,
                 target_name: target_name.encode_utf16().collect(),
-                sid,
+                principal,
                 created: Mutex::default(),
                 keep: false,
             };
             let folder = staging.folder.as_ref().expect("just opened");
             if staging.final_path.parent() != Some(self.final_path.as_path())
-                || !only_user(folder, &staging.sid, Expected::Folder)?
+                || !only_user(folder, &staging.principal, Expected::Folder)?
             {
                 return Err(unprotectable());
             }
@@ -232,7 +228,7 @@ pub(super) struct Staging {
     final_path: PathBuf,
     target_name: Vec<u16>,
     path: PathBuf,
-    sid: String,
+    principal: TokenPrincipal,
     /// The handles files were created through, kept for publishing them.
     created: Mutex<Vec<(String, OwnedHandle)>>,
     keep: bool,
@@ -240,7 +236,7 @@ pub(super) struct Staging {
 
 impl Staging {
     pub(super) fn create(&self, name: &str) -> io::Result<File> {
-        let descriptor = Descriptor::new(&format!("D:P(A;;FA;;;{})", self.sid))?;
+        let descriptor = Descriptor::new(&format!("D:P(A;;FA;;;{})", self.principal.user))?;
         let handle = unsafe {
             CreateFileW(
                 &HSTRING::from(self.path.join(name).as_path()),
@@ -255,7 +251,7 @@ impl Staging {
         .map_err(win)?;
         let handle = unsafe { OwnedHandle::from_raw_handle(handle.0) };
         if final_path(&handle)?.parent() != Some(self.final_path.as_path())
-            || !only_user(&handle, &self.sid, Expected::CreatedFile)?
+            || !only_user(&handle, &self.principal, Expected::CreatedFile)?
         {
             return Err(io::Error::other(format!(
                 "{} cannot be kept private",
@@ -279,7 +275,7 @@ impl Staging {
             FILE_GENERIC_READ.0,
             OPEN_EXISTING,
         )?;
-        if !only_user(&handle, &self.sid, Expected::EditorFile)? {
+        if !only_user(&handle, &self.principal, Expected::EditorFile)? {
             return Err(io::Error::other(format!(
                 "{} is no longer private",
                 self.path.join(name).display()
@@ -440,9 +436,12 @@ pub(super) fn open_owned_input(path: &Path) -> io::Result<Option<File>> {
     if attributes(&handle)? & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
         return Ok(None);
     }
-    let sid = user_sid()?;
+    let principal = token_principal()?;
     let safe = with_security(&handle, |owner, dacl, _| {
-        Ok(sid_string(owner)? == sid && !grants_others(dacl, &sid, WRITE_RIGHTS)?)
+        Ok(
+            acl::whose(&sid_string(owner)?, &principal) != acl::Owner::Other
+                && !grants_others(dacl, &principal.user, WRITE_RIGHTS)?,
+        )
     })?;
     Ok(safe.then(|| File::from(handle)))
 }
@@ -450,12 +449,18 @@ pub(super) fn open_owned_input(path: &Path) -> io::Result<Option<File>> {
 pub(super) fn owned_by_user(file: &File) -> io::Result<bool> {
     // Opened for reading, which includes `READ_CONTROL`.
     let handle = OwnedHandle::from(file.try_clone()?);
-    let sid = user_sid()?;
-    with_security(&handle, |owner, _, _| Ok(sid_string(owner)? == sid))
+    let principal = token_principal()?;
+    with_security(&handle, |owner, dacl, _| {
+        Ok(acl::owned_input(
+            &sid_string(owner)?,
+            &principal,
+            aces(dacl)?.as_deref(),
+        ))
+    })
 }
 
 pub(super) fn readable_by_others(path: &Path) -> io::Result<bool> {
-    let sid = user_sid()?;
+    let sid = token_principal()?.user;
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     let status = unsafe {
@@ -489,7 +494,7 @@ pub(super) fn is_created_owner_only(path: &Path) -> io::Result<bool> {
         OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT,
     )?;
-    only_user(&handle, &user_sid()?, Expected::CreatedFile)
+    only_user(&handle, &token_principal()?, Expected::CreatedFile)
 }
 
 pub(super) fn private_command(program: &std::ffi::OsStr) -> std::process::Command {
@@ -506,7 +511,7 @@ pub(super) fn create_private_folder(folder: &Path) -> io::Result<()> {
     {
         create_private_folder(parent)?;
     }
-    match create_folder(folder, &user_sid()?) {
+    match create_folder(folder, &token_principal()?.user) {
         // Another process created it first.
         Err(err) if matches!(code(&err), Some(ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS)) => Ok(()),
         result => result,
@@ -632,7 +637,11 @@ fn folder_is_private(folder: &OwnedHandle, sid: &str) -> io::Result<bool> {
 
 /// Whether the object's owner, protection and ACEs are what `expected` asks
 /// ([`acl::owner_only`]).
-fn only_user(handle: &OwnedHandle, sid: &str, expected: Expected) -> io::Result<bool> {
+fn only_user(
+    handle: &OwnedHandle,
+    principal: &TokenPrincipal,
+    expected: Expected,
+) -> io::Result<bool> {
     with_security(handle, |owner, dacl, descriptor| {
         let owner = sid_string(owner)?;
         let (mut control, mut revision) = (0u16, 0u32);
@@ -642,7 +651,7 @@ fn only_user(handle: &OwnedHandle, sid: &str, expected: Expected) -> io::Result<
         let aces = aces(dacl)?;
         Ok(acl::owner_only(
             &owner,
-            sid,
+            principal,
             protected,
             aces.as_deref(),
             expected,
@@ -857,26 +866,45 @@ impl std::fmt::Display for RenameRefused {
 
 impl std::error::Error for RenameRefused {}
 
-/// The current user's SID, as `S-1-5-21-…`.
-fn user_sid() -> io::Result<String> {
+/// The current process's user and the owner its token gives what it creates, as SIDs
+/// (`S-1-5-21-…`, `S-1-5-32-544`).
+fn token_principal() -> io::Result<TokenPrincipal> {
     let mut token = HANDLE::default();
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.map_err(win)?;
     let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let user = token_sid(&token, TokenUser, |buffer| {
+        unsafe { &*buffer.cast::<TOKEN_USER>() }.User.Sid
+    })?;
+    let default_owner = token_sid(&token, TokenOwner, |buffer| {
+        unsafe { &*buffer.cast::<TOKEN_OWNER>() }.Owner
+    })?;
+    Ok(TokenPrincipal {
+        user,
+        default_owner,
+    })
+}
+
+/// The SID that `sid` finds in the token's `class` information, read into a buffer that
+/// outlives the lookup.
+fn token_sid(
+    token: &OwnedHandle,
+    class: TOKEN_INFORMATION_CLASS,
+    sid: impl FnOnce(*const u64) -> PSID,
+) -> io::Result<String> {
     let mut size = 0u32;
-    let _ = unsafe { GetTokenInformation(raw(&token), TokenUser, None, 0, &mut size) };
+    let _ = unsafe { GetTokenInformation(raw(token), class, None, 0, &mut size) };
     let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
     unsafe {
         GetTokenInformation(
-            raw(&token),
-            TokenUser,
+            raw(token),
+            class,
             Some(buffer.as_mut_ptr().cast()),
             size,
             &mut size,
         )
     }
     .map_err(win)?;
-    let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-    sid_string(user.User.Sid)
+    sid_string(sid(buffer.as_ptr()))
 }
 
 fn sid_string(sid: PSID) -> io::Result<String> {
