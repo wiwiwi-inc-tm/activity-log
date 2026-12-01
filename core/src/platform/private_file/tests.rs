@@ -1,6 +1,9 @@
 use super::{
     Found,
-    acl::{self, ADMINISTRATORS, AceView, Expected, FILE_ALL_ACCESS},
+    acl::{
+        self, ADMINISTRATORS, AceView, Expected, FILE_ALL_ACCESS, Owner, TokenPrincipal,
+        WRITE_RIGHTS,
+    },
     linux_enforces_permissions, macos_enforces_permissions, removable, windows_reads_alike,
 };
 
@@ -545,9 +548,25 @@ mod windows {
     use std::{fs, io::Write, os::windows::fs::OpenOptionsExt};
 
     use super::super::{
-        ReplaceError, ReplaceStep, open_folder, private_staging,
+        OwnedInput, ReplaceError, ReplaceStep, open_folder, owned_by_user, private_staging,
+        read_owned_input,
         windows::{REFUSE_POSIX_RENAME, RenameRefused, code, win},
     };
+
+    /// A file this process writes is its own, also in an elevated session that creates as
+    /// Administrators (Windows Server's default, as on the CI runner).
+    #[test]
+    fn a_file_this_process_writes_is_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        fs::write(&path, "GITLAB_USER=example\n").unwrap();
+
+        assert!(owned_by_user(&fs::File::open(&path).unwrap()).unwrap());
+        assert!(matches!(
+            read_owned_input(&path, 1024).unwrap(),
+            OwnedInput::Bytes(bytes) if bytes == b"GITLAB_USER=example\n"
+        ));
+    }
 
     /// A reader holding the target open (with delete sharing, as Rust and most programs open
     /// files) does not stop the replace: the rename has POSIX semantics.
@@ -704,6 +723,80 @@ mod windows {
 
 const USER: &str = "S-1-5-21-1-2-3-1001";
 const OTHER: &str = "S-1-5-21-1-2-3-1002";
+const SYSTEM: &str = "S-1-5-18";
+/// A group other than Administrators a token may create objects as.
+const OWNER_GROUP: &str = "S-1-5-21-1-2-3-2001";
+
+/// A token of `USER` that gives what it creates to `default_owner`.
+fn principal(default_owner: &str) -> TokenPrincipal {
+    TokenPrincipal {
+        user: USER.to_string(),
+        default_owner: default_owner.to_string(),
+    }
+}
+
+/// Whose an object is: the user's always; Administrators' only for a token that creates as
+/// Administrators (an elevated session on Windows Server); never another group the token
+/// creates as, SYSTEM or another account.
+#[test]
+fn only_the_user_or_an_elevated_sessions_administrators_own_for_it() {
+    let plain = principal(USER);
+    let elevated = principal(ADMINISTRATORS);
+    let grouped = principal(OWNER_GROUP);
+
+    for token in [&plain, &elevated, &grouped] {
+        assert_eq!(acl::whose(USER, token), Owner::User);
+        assert_eq!(acl::whose(OTHER, token), Owner::Other);
+        assert_eq!(acl::whose(SYSTEM, token), Owner::Other);
+    }
+    assert_eq!(
+        acl::whose(ADMINISTRATORS, &elevated),
+        Owner::ElevatedAdministrators
+    );
+    assert_eq!(
+        acl::whose(ADMINISTRATORS, &plain),
+        Owner::Other,
+        "not elevated"
+    );
+    assert_eq!(
+        acl::whose(OWNER_GROUP, &grouped),
+        Owner::Other,
+        "another group"
+    );
+    assert_eq!(acl::whose(ADMINISTRATORS, &grouped), Owner::Other);
+}
+
+/// Input such as a `.env`: the user's own file is read whatever its ACL; one Administrators
+/// own only in an elevated session, and only while no other account may write it, since an
+/// installer may have set its ACL.
+#[test]
+fn an_administrators_file_is_input_only_when_elevated_and_closed_to_others() {
+    let read = ace(acl::ACCESS_ALLOWED, 0, 0x1, Some(OTHER));
+    let write = || ace(acl::ACCESS_ALLOWED, 0, WRITE_RIGHTS, Some(OTHER));
+    let input = |owner, token: &TokenPrincipal, aces: &[AceView]| {
+        acl::owned_input(owner, token, Some(aces))
+    };
+
+    assert!(input(USER, &principal(USER), &[write()]));
+    assert!(input(USER, &principal(ADMINISTRATORS), &[write()]));
+    assert!(input(ADMINISTRATORS, &principal(ADMINISTRATORS), &[read]));
+    assert!(
+        !input(ADMINISTRATORS, &principal(ADMINISTRATORS), &[write()]),
+        "others may write"
+    );
+    assert!(
+        !acl::owned_input(ADMINISTRATORS, &principal(ADMINISTRATORS), None),
+        "no DACL"
+    );
+    assert!(
+        !input(ADMINISTRATORS, &principal(USER), &[]),
+        "not elevated"
+    );
+    assert!(
+        !input(OTHER, &principal(ADMINISTRATORS), &[]),
+        "another account"
+    );
+}
 
 fn ace(kind: u8, flags: u8, mask: u32, sid: Option<&str>) -> AceView {
     AceView {
@@ -762,7 +855,7 @@ fn windows_read_back_accepts_only_the_owner_only_forms() {
     let own_folder = || ace(acl::ACCESS_ALLOWED, 0x3, FILE_ALL_ACCESS, Some(USER));
     let own_file = || ace(acl::ACCESS_ALLOWED, 0, FILE_ALL_ACCESS, Some(USER));
     let check = |protected, aces: &[AceView], expected| {
-        acl::owner_only(USER, USER, protected, Some(aces), expected)
+        acl::owner_only(USER, &principal(USER), protected, Some(aces), expected)
     };
 
     assert!(check(true, &[own_folder()], Expected::Folder));
@@ -810,13 +903,13 @@ fn windows_read_back_accepts_only_the_owner_only_forms() {
         "another account"
     );
     assert!(
-        !acl::owner_only(USER, USER, true, None, Expected::CreatedFile),
+        !acl::owner_only(USER, &principal(USER), true, None, Expected::CreatedFile),
         "no DACL"
     );
     assert!(
         !acl::owner_only(
             OTHER,
-            USER,
+            &principal(ADMINISTRATORS),
             true,
             Some(&[own_file()]),
             Expected::CreatedFile
@@ -825,9 +918,19 @@ fn windows_read_back_accepts_only_the_owner_only_forms() {
     );
     assert!(acl::owner_only(
         ADMINISTRATORS,
-        USER,
+        &principal(ADMINISTRATORS),
         true,
         Some(&[own_file()]),
         Expected::CreatedFile
     ));
+    assert!(
+        !acl::owner_only(
+            ADMINISTRATORS,
+            &principal(USER),
+            true,
+            Some(&[own_file()]),
+            Expected::CreatedFile
+        ),
+        "Administrators, not elevated"
+    );
 }
