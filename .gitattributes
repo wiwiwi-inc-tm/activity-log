@@ -1,0 +1,4 @@
+# Files a check compares byte-for-byte with what the code writes, which ends lines in LF: kept
+# LF in every checkout, also on Windows with `core.autocrlf`.
+core/src/aggregator/projection.golden.json eol=lf
+dashboard/src/app/generated/*.ts eol=lf

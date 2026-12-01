@@ -224,3 +224,4 @@ Checkout, Node and pnpm setup, and artifact actions run on Node 24. Release arti
 - Update docs when architecture, scripts, or workflow change
 - Prefer deleting obsolete files over keeping dead compatibility layers
 - Treat `desktop/gen/` as generated Tauri schema output: do not hand-edit it and keep it ignored
+- A file a check compares byte-for-byte with what the code writes (`core/src/aggregator/projection.golden.json`, the generated `dashboard/src/app/generated/*.ts`) is pinned to `eol=lf` in `.gitattributes`, so a Windows checkout (`core.autocrlf`) keeps its bytes; add a new one there
