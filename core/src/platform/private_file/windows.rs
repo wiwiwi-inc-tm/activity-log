@@ -868,7 +868,7 @@ impl std::error::Error for RenameRefused {}
 
 /// The current process's user and the owner its token gives what it creates, as SIDs
 /// (`S-1-5-21-…`, `S-1-5-32-544`).
-fn token_principal() -> io::Result<TokenPrincipal> {
+pub(super) fn token_principal() -> io::Result<TokenPrincipal> {
     let mut token = HANDLE::default();
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.map_err(win)?;
     let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
