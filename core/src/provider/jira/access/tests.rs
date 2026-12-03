@@ -53,7 +53,7 @@ fn an_atlassian_site_without_an_email_needs_one_before_anything_is_sent() {
     ] {
         assert_eq!(
             JiraAccess::of(&config(url, None, false)),
-            Err(JiraModeProblem::CloudNeedsEmail),
+            Err(JiraModeProblem::EmailMissing),
             "{url}"
         );
     }
@@ -73,26 +73,26 @@ fn cloud_refuses_plain_http_and_certificate_checks_off() {
             "http://jira.example.org",
             Some("someone@example.com"),
             false,
-            JiraModeProblem::CloudNeedsHttps,
+            JiraModeProblem::PlainHttp,
         ),
         (
             "https://jira.example.org",
             Some("someone@example.com"),
             true,
-            JiraModeProblem::CloudNeedsCertificateChecks,
+            JiraModeProblem::CertificateChecksOff,
         ),
         // A Cloud site is Cloud also without its email.
         (
             "http://example.atlassian.net",
             None,
             false,
-            JiraModeProblem::CloudNeedsHttps,
+            JiraModeProblem::PlainHttp,
         ),
         (
             "https://example.atlassian.net",
             None,
             true,
-            JiraModeProblem::CloudNeedsCertificateChecks,
+            JiraModeProblem::CertificateChecksOff,
         ),
     ] {
         assert_eq!(
@@ -109,9 +109,9 @@ fn the_settings_check_finds_every_problem_at_its_field() {
     assert_eq!(
         found,
         [
-            JiraModeProblem::CloudNeedsHttps,
-            JiraModeProblem::CloudNeedsCertificateChecks,
-            JiraModeProblem::CloudNeedsEmail,
+            JiraModeProblem::PlainHttp,
+            JiraModeProblem::CertificateChecksOff,
+            JiraModeProblem::EmailMissing,
         ]
     );
     assert_eq!(
@@ -133,7 +133,7 @@ fn the_settings_check_finds_every_problem_at_its_field() {
     // A blank email is none.
     assert_eq!(
         mode_problems(&values("https://example.atlassian.net", Some("  "), None)),
-        [JiraModeProblem::CloudNeedsEmail]
+        [JiraModeProblem::EmailMissing]
     );
 }
 
