@@ -345,6 +345,19 @@
   min-width: 0;
 }
 
+// How many entries a run's row stands for.
+.run-count {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 15px;
+}
+
 .entry-meta-text {
   overflow: hidden;
   color: var(--text-tertiary);

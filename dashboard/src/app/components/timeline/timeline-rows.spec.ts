@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DayGroup } from '../../models/day-group'
 import { createEntryAdapter } from '../../providers/provider-adapter'
 import type { EntryUiAdapter } from '../../providers/types'
-import { activityLog } from '../../testing/activity-fixtures'
+import { activityLog, figmaEntries } from '../../testing/activity-fixtures'
 import type { DayKey } from '../../utils/local-day'
 import { TimelineRows, timelineRow } from './timeline-rows'
 
@@ -96,5 +96,61 @@ describe('TimelineRows', () => {
 
     expect(back).not.toBe(first)
     expect(back?.rows[0]).toBe(first?.rows[0])
+  })
+})
+
+describe('TimelineRows runs', () => {
+  const autosave = (id: string, time: string, nextVersionId?: string): EntryUiAdapter =>
+    createEntryAdapter({
+      ...figmaEntries.edited,
+      id: `FILEkey0001:version:${id}`,
+      versionId: id,
+      timestamp: `2026-05-18T${time}:00Z`,
+      nextVersionId,
+    })
+  const version = createEntryAdapter({
+    ...figmaEntries.versionSaved,
+    timestamp: '2026-05-18T10:30:00Z',
+  })
+  const c = autosave('13', '11:40', '20')
+  const b = autosave('12', '11:12', '20')
+  const a = autosave('11', '10:31', '20')
+  const before = autosave('9', '09:12', '10')
+
+  it('joins neighbouring autosaves of one run into one row keyed by its oldest entry', () => {
+    const [day] = new TimelineRows().days(groups(['2026-05-18', [c, b, a, git]]), '2026-05-18')
+
+    expect(day?.rows.map(row => row.members)).toEqual([[c, b, a], [git]])
+    expect(day?.rows[0]).toMatchObject({ entry: c, key: a.trackKey, count: 3 })
+    expect(day?.rows[1]).toMatchObject({ key: git.trackKey, count: null })
+    expect(day?.count).toBe('4 events')
+  })
+
+  it('ends a run where the next named version differs, even with that version filtered out', () => {
+    const [shown] = new TimelineRows().days(groups(['2026-05-18', [a, before]]), '2026-05-18')
+    const [withVersion] = new TimelineRows().days(
+      groups(['2026-05-18', [a, version, before]]),
+      '2026-05-18'
+    )
+
+    expect(shown?.rows.map(row => row.members)).toEqual([[a], [before]])
+    expect(withVersion?.rows.map(row => row.members)).toEqual([[a], [version], [before]])
+  })
+
+  it('ends a run at another entry between its autosaves', () => {
+    const [day] = new TimelineRows().days(groups(['2026-05-18', [c, git, b]]), '2026-05-18')
+
+    expect(day?.rows.map(row => row.count)).toEqual([null, null, null])
+  })
+
+  it('keeps the run’s key and row while newer autosaves join it', () => {
+    const rows = new TimelineRows()
+    const [first] = rows.days(groups(['2026-05-18', [b, a]]), '2026-05-18')
+    const [same] = rows.days(groups(['2026-05-18', [b, a]]), '2026-05-18')
+    const [grown] = rows.days(groups(['2026-05-18', [c, b, a]]), '2026-05-18')
+
+    expect(same?.rows[0]).toBe(first?.rows[0])
+    expect(grown?.rows[0]?.key).toBe(first?.rows[0]?.key)
+    expect(grown?.rows[0]?.count).toBe(3)
   })
 })

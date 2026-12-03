@@ -2,7 +2,7 @@ import type { FigmaActivity, FigmaEditor, FigmaEntry } from '../../generated/act
 import {
   EntryUiAdapter,
   ProviderUiAdapterDefinition,
-  type EntryUiAdapterInit,
+  type EntryRun,
   type ProviderDetailField,
 } from '../types'
 import { createBadge, toDefinedStrings } from '../utils'
@@ -66,6 +66,18 @@ function activityView(activity: FigmaActivity): ActivityView {
   return exhaustive
 }
 
+/**
+ * Autosaves of one file with the same next named version lie between the same two named versions,
+ * which the backend tells, so a hidden named version still ends a run.
+ */
+function autosaveRun(entry: FigmaEntry): EntryRun | null {
+  if (entry.type !== 'edited') return null
+  return {
+    key: JSON.stringify([entry.connection, entry.fileKey, entry.nextVersionId ?? null]),
+    plural: 'autosaves',
+  }
+}
+
 class FigmaEntryUiAdapter extends EntryUiAdapter<FigmaEntry> {
   constructor(provider: FigmaProviderAdapter, entry: FigmaEntry) {
     const entryIcon = provider.providerIcon
@@ -99,6 +111,7 @@ class FigmaEntryUiAdapter extends EntryUiAdapter<FigmaEntry> {
         ...fileFields,
       ],
       detailLink: { label: 'Open in Figma', url: entry.fileUrl },
+      run: autosaveRun(entry),
       badge,
       badges: [badge],
       detailSections: [],

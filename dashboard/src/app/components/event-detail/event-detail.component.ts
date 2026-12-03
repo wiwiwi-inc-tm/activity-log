@@ -1,3 +1,4 @@
+import { entryGroupKind, groupHeadingOf, groupNameOf } from '../../models/entry-group'
 import { A11yModule } from '@angular/cdk/a11y'
 import {
   afterNextRender,
@@ -91,6 +92,12 @@ export class EventDetailComponent {
 
   /** The listed group's loaded events; null without a group. */
   protected readonly group = this.selection.selectedEntries
+  private readonly groupKind = computed(() => entryGroupKind(this.group() ?? []))
+  /** `3 overlapping events`, or what a Timeline run lists: `4 autosaves`. */
+  protected readonly groupHeading = computed(() =>
+    groupHeadingOf(this.groupKind(), this.group()?.length ?? 0)
+  )
+  protected readonly groupName = computed(() => groupNameOf(this.groupKind()))
   /** The open event, once its entry is loaded. */
   protected readonly detail = this.selection.selectedEntry
   /** When the open event happened, in words: formatted once per event, not at every check. */
