@@ -467,9 +467,13 @@ fn reply(body: Value) -> Reply {
 }
 
 fn meta(name: &str, editor: &str, last_touched: &str, url: &str) -> Reply {
-    reply(json!({"file": {
+    reply(meta_body(name, editor, last_touched, url))
+}
+
+fn meta_body(name: &str, editor: &str, last_touched: &str, url: &str) -> Value {
+    json!({"file": {
         "name": name, "editorType": editor, "last_touched_at": last_touched, "url": url
-    }}))
+    }})
 }
 
 fn version(id: &str, user: &str, time: &str, label: Option<&str>) -> Value {
@@ -486,12 +490,16 @@ fn comment(id: &str, user: &str, time: &str) -> Value {
 #[tokio::test]
 async fn keeps_the_owners_entries_in_range_and_resolves_replies_against_root_comments() {
     let server = TestServer::start(|request| match request.path() {
-        "/v1/files/ZRecent/meta" => meta(
-            "Checkout",
-            "figma",
-            END,
-            "https://www.figma.com/design/ZRecent/Checkout?node-id=9%3A9&mode=design#history",
-        ),
+        "/v1/files/ZRecent/meta" => {
+            let mut reply_body = meta_body(
+                "Checkout",
+                "figma",
+                END,
+                "https://www.figma.com/design/ZRecent/Checkout?node-id=9%3A9&mode=design#history",
+            );
+            reply_body["file"]["folder_name"] = json!("Shop");
+            reply(reply_body)
+        }
         "/v1/files/ZRecent/versions" => reply(json!({"versions": [
             version("16", MINE, END, Some("End boundary")),
             version("15", OTHER, "2020-11-23T09:00:00Z", Some("Another author's version")),
@@ -502,12 +510,15 @@ async fn keeps_the_owners_entries_in_range_and_resolves_replies_against_root_com
             let mut root = comment("10", OTHER, OLDER);
             root["parent_id"] = json!("");
             root["client_meta"] = json!({"node_id": "3:4"});
+            root["order_id"] = json!("7");
             let mut reply_row = comment("12", MINE, "2020-11-23T08:15:00.123Z");
             reply_row["parent_id"] = json!("10");
             reply_row["message"] = json!("  ");
             reply_row["client_meta"] = Value::Null;
+            reply_row["order_id"] = json!("");
             let mut resolved = comment("11", MINE, "2020-11-23T08:15:00.123Z");
             resolved["resolved_at"] = json!(END);
+            resolved["order_id"] = json!(3);
             resolved.as_object_mut().unwrap().remove("client_meta");
             reply(json!({"comments": [
                 reply_row, comment("40", MINE, END), resolved, root,
@@ -552,18 +563,25 @@ async fn keeps_the_owners_entries_in_range_and_resolves_replies_against_root_com
         FigmaActivity::Commented {
             resolved: true,
             node_id: None,
+            number: Some(3),
             ..
         }
     ));
     assert!(matches!(&entries[3].activity, FigmaActivity::Replied {
-        parent_id, message: None, node_id: Some(node), ..
+        parent_id, message: None, node_id: Some(node), thread_number: Some(7), ..
     } if parent_id == "10" && node == "3:4"));
+    assert!(
+        entries[..4]
+            .iter()
+            .all(|entry| entry.project.as_deref() == Some("Shop"))
+    );
     assert_eq!(entries[3].timestamp, "2020-11-23T08:15:00.123Z");
     assert_eq!(
         entries[3].file_url,
         "https://www.figma.com/design/ZRecent/Checkout?node-id=3%3A4"
     );
     assert_eq!(entries[4].editor, None);
+    assert_eq!(entries[4].project, None);
     assert_eq!(entries[4].file_url, "https://www.figma.com/file/AOld");
 
     let requests = server.requests();
@@ -1001,4 +1019,53 @@ async fn sightings_are_saved_before_a_request_and_contributions_before_returning
     let saved = serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
     assert!(saved["files"]["Example"]["last_contribution"].is_string());
     assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_comment_number_of_another_shape_fails_the_file_and_a_blank_project_is_absent() {
+    for (order_id, readable) in [
+        (json!(12), true),
+        (json!("12"), true),
+        (Value::Null, true),
+        (json!("twelve"), false),
+        (json!(-1), false),
+        (json!(1.5), false),
+        (json!({"id": 12}), false),
+    ] {
+        let row = order_id.clone();
+        let server = TestServer::start(move |request| match request.path() {
+            "/v1/files/Keep/meta" => {
+                let mut body = meta_body("Keep", "figma", OLDER, "https://www.figma.com/file/Keep");
+                body["file"]["folder_name"] = json!("  ");
+                reply(body)
+            }
+            "/v1/files/Keep/comments" => {
+                let mut comment = comment("11", MINE, START);
+                comment["order_id"] = row.clone();
+                reply(json!({"comments": [comment]}))
+            }
+            _ => Reply::json(500, "{}"),
+        });
+        let result = collect(&server, &["Keep"]).await;
+        assert_eq!(result.is_ok(), readable, "order_id {order_id}");
+        if let Ok(entries) = result {
+            assert_eq!(entries[0].project, None);
+            let FigmaActivity::Commented { number, .. } = &entries[0].activity else {
+                panic!("expected a comment")
+            };
+            assert_eq!(*number, (!order_id.is_null()).then_some(12));
+        } else {
+            let error = result.unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<FigmaCollectError>(),
+                Some(FigmaCollectError::FileRequest {
+                    failure: RemoteFailure {
+                        error: ApiError::Decode,
+                        ..
+                    },
+                    ..
+                })
+            ));
+        }
+    }
 }

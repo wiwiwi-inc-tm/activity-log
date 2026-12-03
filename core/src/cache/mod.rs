@@ -37,7 +37,7 @@ mod tests;
 use state_file::{Decoded, blocking, is_private, lock, path_parts, publish, read};
 
 /// Bump when the file layout changes; older files are then ignored and rewritten.
-const FILE_VERSION: u32 = 7;
+const FILE_VERSION: u32 = 8;
 /// A day counts as settled once it was fetched at least this long after it ended, so late
 /// writes (clock skew, slow API indexing) are not frozen into the cache.
 const SETTLE_GRACE: Duration = Duration::from_secs(60 * 60);

@@ -20,6 +20,10 @@ pub struct FigmaEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub editor: Option<FigmaEditor>,
+    /// The Figma project (folder) the file was in when collected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<String>,
     // The file or its comment's frame, when Figma supplied a node id.
     pub file_url: String,
     #[serde(flatten)]
@@ -46,6 +50,7 @@ impl FigmaEntry {
             file_key: file_key.into(),
             file_name: file_name.into(),
             editor: None,
+            project: None,
             file_url: file_url.into(),
             activity,
         }

@@ -433,11 +433,31 @@ descriptionBlocks?: Array<DescriptionBlock>,
  */
 joinUrl?: string, };
 
-export type FigmaActivity = { "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean, } | { "type": "replied", commentId: string, parentId: string, message?: string, nodeId?: string, };
+export type FigmaActivity = { "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
+/**
+ * The number Figma shows beside the thread.
+ */
+number?: number, } | { "type": "replied", commentId: string, parentId: string, message?: string, nodeId?: string,
+/**
+ * The number of the thread replied in: its root comment's.
+ */
+threadNumber?: number, };
 
 export type FigmaEditor = "figma" | "figjam" | "slides" | "buzz" | "sites" | "make";
 
-export type FigmaEntry = { source: "figma", connection: string, id: string, timestamp: string, fileKey: string, fileName: string, editor?: FigmaEditor, fileUrl: string, } & ({ "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean, } | { "type": "replied", commentId: string, parentId: string, message?: string, nodeId?: string, });
+export type FigmaEntry = { source: "figma", connection: string, id: string, timestamp: string, fileKey: string, fileName: string, editor?: FigmaEditor,
+/**
+ * The Figma project (folder) the file was in when collected.
+ */
+project?: string, fileUrl: string, } & ({ "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
+/**
+ * The number Figma shows beside the thread.
+ */
+number?: number, } | { "type": "replied", commentId: string, parentId: string, message?: string, nodeId?: string,
+/**
+ * The number of the thread replied in: its root comment's.
+ */
+threadNumber?: number, });
 
 export type ActivityEntry = GitEntry | GitLabEntry | GitHubEntry | JiraEntry | OutlookEntry | SystemEntry | CalendarEntry | FigmaEntry;
 
