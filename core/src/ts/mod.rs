@@ -224,8 +224,14 @@ fn wire_names<T: serde::Serialize>(values: impl Iterator<Item = T>) -> String {
         .join(", ")
 }
 
+/// `T`'s declaration, without the spaces ts-rs leaves at the end of a line before a field's doc
+/// comment.
 fn export_decl<T: TS>(cfg: &Config) -> String {
     format!("export {}", T::decl(cfg))
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
