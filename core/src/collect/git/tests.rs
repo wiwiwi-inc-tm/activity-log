@@ -1061,3 +1061,40 @@ fn a_broken_stash_ref_keeps_the_history() {
         );
     }
 }
+
+/// The stack is the stash's reflog (`git stash list`): a stash ref whose reflog is gone has no
+/// stash on it.
+#[tokio::test]
+async fn a_stash_ref_without_its_reflog_has_no_stash() {
+    let (repo, base) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "aside").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    let note = git_output(repo.path(), &["rev-parse", "refs/stash"]);
+    run_git(repo.path(), &["stash", "drop"]);
+    run_git(
+        repo.path(),
+        &["stash", "store", "-m", "my own subject", &note],
+    );
+    run_git(
+        repo.path(),
+        &[
+            "reflog",
+            "expire",
+            "--expire=now",
+            "--expire-unreachable=now",
+            "refs/stash",
+        ],
+    );
+    assert_eq!(git_output(repo.path(), &["stash", "list"]), "");
+    assert_eq!(git_output(repo.path(), &["rev-parse", "refs/stash"]), note);
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert!(stashes(&entries).is_empty());
+    assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
+}
