@@ -9,4 +9,6 @@ pub(crate) struct FigmaFileMeta {
     #[serde(rename = "editorType")]
     pub(crate) editor_type: String,
     pub(crate) url: Option<String>,
+    #[serde(default)]
+    pub(crate) folder_name: Option<String>,
 }

@@ -45,7 +45,7 @@ function activityView(activity: FigmaActivity): ActivityView {
       return { action: 'Autosave', state: null, searchTerms: [], detailFields: [] }
     case 'commented':
       return {
-        action: 'Comment',
+        action: activity.number === undefined ? 'Comment' : `Comment #${activity.number}`,
         state: activity.resolved ? 'Resolved' : null,
         searchTerms: toDefinedStrings([activity.message]),
         detailFields: [
@@ -55,7 +55,8 @@ function activityView(activity: FigmaActivity): ActivityView {
       }
     case 'replied':
       return {
-        action: 'Reply',
+        action:
+          activity.threadNumber === undefined ? 'Reply' : `Reply in #${activity.threadNumber}`,
         state: null,
         searchTerms: toDefinedStrings([activity.message]),
         detailFields: [{ label: 'Comment', value: activity.message ?? NO_COMMENT }],
@@ -72,6 +73,9 @@ class FigmaEntryUiAdapter extends EntryUiAdapter<FigmaEntry> {
     const activity = activityView(entry)
     // The title is the file's name, so the details do not repeat it as a field.
     const fileFields: ProviderDetailField[] = []
+    if (entry.project) {
+      fileFields.push({ label: 'Project', value: entry.project })
+    }
     if (entry.editor) {
       fileFields.push({ label: 'Kind', value: editorLabels[entry.editor] })
     }
@@ -80,9 +84,14 @@ class FigmaEntryUiAdapter extends EntryUiAdapter<FigmaEntry> {
 
     super(provider, entry, {
       title: entry.fileName,
-      meta: toDefinedStrings([editor, activity.action, activity.state]).join(' · '),
+      meta: toDefinedStrings([entry.project, editor, activity.action, activity.state]).join(' · '),
       entryIcon,
-      searchTerms: [entry.fileName, activity.action, ...activity.searchTerms],
+      searchTerms: toDefinedStrings([
+        entry.fileName,
+        entry.project,
+        activity.action,
+        ...activity.searchTerms,
+      ]),
       calendarDurationMinutes: null,
       detailFields: [
         { label: 'Activity', value: activity.action },

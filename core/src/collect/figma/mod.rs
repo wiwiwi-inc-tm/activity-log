@@ -330,8 +330,10 @@ async fn collect_file(
     let comments = api.comments(key).await?;
     let editor = meta.editor_type.parse::<FigmaEditor>().ok();
     let (url, rejected_link) = file_link(key, meta.url.as_deref());
+    let project = present(meta.folder_name.as_deref()).map(str::to_owned);
     let entry = |id, timestamp, activity, url: &Url| FigmaEntry {
         editor,
+        project: project.clone(),
         ..FigmaEntry::new(
             id,
             timestamp,
@@ -351,14 +353,10 @@ async fn collect_file(
             entry(id, timestamp, activity, &url)
         })
         .collect();
-    let root_nodes: HashMap<_, _> = comments
+    let roots: HashMap<_, _> = comments
         .iter()
-        .filter_map(|comment| {
-            if present(comment.parent_id.as_deref()).is_some() {
-                return None;
-            }
-            present(comment.node_id()).map(|node| (comment.id.as_str(), node))
-        })
+        .filter(|comment| present(comment.parent_id.as_deref()).is_none())
+        .map(|comment| (comment.id.as_str(), comment))
         .collect();
     entries.extend(
         comments
@@ -366,7 +364,7 @@ async fn collect_file(
             .filter(|row| row.user.id == principal && options.contains(row.created_at.utc()))
             .map(|comment| {
                 let id = format!("{}:comment:{}", key.as_str(), comment.id);
-                let (node, activity) = comment_activity(comment, &root_nodes);
+                let (node, activity) = comment_activity(comment, &roots);
                 let link = node.map(|node| comment_link(&url, node));
                 entry(
                     id,
@@ -409,13 +407,15 @@ fn version_activity(version: FigmaVersion) -> (Timestamp, FigmaActivity) {
     (created_at, activity)
 }
 
+/// A reply takes its thread's node and number from the root comment, when the answer holds it.
 fn comment_activity<'a>(
     comment: &'a FigmaComment,
-    root_nodes: &HashMap<&str, &'a str>,
+    roots: &HashMap<&str, &'a FigmaComment>,
 ) -> (Option<&'a str>, FigmaActivity) {
     let message = present(Some(&comment.message)).map(str::to_owned);
     if let Some(parent) = present(comment.parent_id.as_deref()) {
-        let node = root_nodes.get(parent).copied();
+        let root = roots.get(parent);
+        let node = root.and_then(|root| present(root.node_id()));
         (
             node,
             FigmaActivity::Replied {
@@ -423,6 +423,7 @@ fn comment_activity<'a>(
                 parent_id: parent.to_owned(),
                 message,
                 node_id: node.map(str::to_owned),
+                thread_number: root.and_then(|root| root.order_id),
             },
         )
     } else {
@@ -434,6 +435,7 @@ fn comment_activity<'a>(
                 message,
                 node_id: node.map(str::to_owned),
                 resolved: comment.resolved_at.is_some(),
+                number: comment.order_id,
             },
         )
     }
