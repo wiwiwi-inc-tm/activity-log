@@ -187,8 +187,9 @@ seen=' '
   email=$(git -C "$repo" config --get user.email 2>/dev/null)
   printf '\036R\037%s\037%s\n' "$main" "$email"
   # A stash's own commits are no history, what it was made on is: the stash's refs are read
-  # from their first parents (stashes themselves are not read here yet).
-  bases=$(git -C "$repo" for-each-ref --format='%(objectname)' refs/stash 2>/dev/null | while read -r tip; do git -C "$repo" rev-parse -q --verify "$tip^1" 2>/dev/null; done)
+  # from their first parents, where that commit can be read (stashes themselves are not read
+  # here yet).
+  bases=$(git -C "$repo" for-each-ref --format='%(objectname)' refs/stash 2>/dev/null | while read -r tip; do git -C "$repo" rev-parse -q --verify "$tip^1^{{commit}}" 2>/dev/null; done)
   git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' --all $bases --since="$since" --format="$format" 2>/dev/null
   # `--since` leaves out a tip recorded before it, and what is behind it: such a tip is read
   # with its parents' history.

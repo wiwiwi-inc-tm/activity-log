@@ -1098,3 +1098,63 @@ async fn a_stash_ref_without_its_reflog_has_no_stash() {
     assert!(stashes(&entries).is_empty());
     assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
 }
+
+/// Removes the loose object `id` from `repo`, as a shallow or partial clone lacks one.
+fn remove_object(repo: &Path, id: &str) {
+    let path = repo.join(".git/objects").join(&id[..2]).join(&id[2..]);
+    fs::remove_file(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+}
+
+/// A stash made on a commit the repository no longer has (a shallow or partial clone) costs the
+/// rest of the history nothing, and says so once.
+#[test]
+fn a_stash_whose_base_is_gone_keeps_the_history() {
+    use crate::{
+        diagnostics,
+        model::{ConnectionId, LogLevel, Source},
+    };
+
+    let (repo, base) = repo_with_base();
+    run_git(repo.path(), &["checkout", "-b", "topic"]);
+    commit_file(
+        repo.path(),
+        "topic.txt",
+        "topic",
+        "stash-only base",
+        None,
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    let gone = git_output(repo.path(), &["rev-parse", "HEAD"]);
+    fs::write(repo.path().join("topic.txt"), "aside").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 7, 9, 0, 0),
+    );
+    run_git(repo.path(), &["checkout", "main"]);
+    run_git(repo.path(), &["branch", "-D", "topic"]);
+    remove_object(repo.path(), &gone);
+
+    let scope = ConnectionId::new(Source::Git, "stash-base-gone");
+    let read = diagnostics::in_connection_sync(Some(scope), || {
+        super::collect_local_repos(&march(), &config_of(&repo), &Default::default())
+    })
+    .unwrap();
+    let entries = read
+        .repos
+        .into_iter()
+        .flat_map(|repo| repo.entries)
+        .collect::<Vec<_>>();
+
+    assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
+    let stashes = stashes(&entries);
+    assert_eq!(stashes.len(), 1);
+    assert_eq!(stashes[0].1.base, gone);
+    let warnings = diagnostics::entries()
+        .into_iter()
+        .filter(|entry| entry.scope == "git/stash-base-gone" && entry.level == LogLevel::Warn)
+        .count();
+    assert_eq!(warnings, 1);
+}

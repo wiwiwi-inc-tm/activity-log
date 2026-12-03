@@ -574,9 +574,10 @@ struct WalkRoots {
     unreadable: Option<anyhow::Error>,
 }
 
-/// The commit each ref names, but for a stash's ref the commit the stash was made on: a stash's
-/// own commits (its work in progress, index and untracked files) are no history, while what it
-/// was made on is, even once no branch holds it. A reference that cannot be read or peeled is
+/// The commit each ref names, but for a stash's ref the commit the stash
+/// was made on: a stash's own commits (its work in progress, index and untracked files) are no
+/// history, while what it was made on is, even once no branch holds it. A reference that cannot
+/// be read or peeled, or a stash whose base cannot be read (a shallow or partial clone), is
 /// skipped, so it costs none of the others.
 fn walk_roots(repo: &Repository) -> Result<WalkRoots> {
     let references = repo.references()?;
@@ -608,10 +609,20 @@ fn walk_roots(repo: &Repository) -> Result<WalkRoots> {
             continue;
         };
         let root = if stash {
-            match commit.parent_ids().next() {
-                Some(base) => base.detach(),
-                None => continue,
+            let Some(base) = commit.parent_ids().next() else {
+                continue;
+            };
+            let base = base.detach();
+            if let Err(err) = repo.find_commit(base) {
+                roots.skipped += 1;
+                roots
+                    .unreadable
+                    .get_or_insert(anyhow::Error::new(err).context(format!(
+                        "the commit {base} the stash {id} was made on cannot be read"
+                    )));
+                continue;
             }
+            base
         } else {
             id
         };

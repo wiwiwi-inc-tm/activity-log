@@ -444,3 +444,93 @@ fn the_script_keeps_what_a_stash_was_made_on() {
 
     assert_eq!(subjects, ["Real commit", "stash-only base"]);
 }
+
+/// The script's subjects for `repo`, for commits since February 2026 kept in early March.
+#[cfg(unix)]
+fn script_subjects(repo: &std::path::Path) -> Vec<String> {
+    use std::process::Command;
+
+    use chrono::{TimeZone, Utc};
+
+    use super::{WslTarget, build_script};
+    use crate::tests::isolate_git;
+
+    let target = WslTarget {
+        distro: "Test".to_string(),
+        dirs: vec![repo.display().to_string()],
+    };
+    let options = CollectOptions {
+        start: Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
+        end: Utc.with_ymd_and_hms(2026, 3, 12, 0, 0, 0).unwrap(),
+    };
+    let output = isolate_git(&mut Command::new("sh"))
+        .arg("-c")
+        .arg(build_script(
+            &target,
+            Some(Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap()),
+        ))
+        .output()
+        .unwrap();
+    let WslOutput::Scanned(scan) = parse_output(&String::from_utf8_lossy(&output.stdout)) else {
+        panic!("collecting failed");
+    };
+    let mut subjects = repo_history("Test", scan.repos.into_iter().next().unwrap(), &options)
+        .entries
+        .iter()
+        .map(|entry| entry.commit().unwrap().message.clone())
+        .collect::<Vec<_>>();
+    subjects.sort();
+    subjects
+}
+
+/// A repository with `Real commit` on `main` and a stash with untracked files made on
+/// `stash-only base`, a commit no branch holds; `git` runs in it.
+#[cfg(unix)]
+fn repo_with_orphaned_stash() -> (tempfile::TempDir, impl Fn(&[&str]) -> String) {
+    use crate::tests::git_command;
+
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = move |args: &[&str]| {
+        let output = git_command(&repo)
+            .args(args)
+            .env("GIT_AUTHOR_EMAIL", "me@example.com")
+            .env("GIT_COMMITTER_EMAIL", "me@example.com")
+            .env("GIT_AUTHOR_DATE", "2026-03-10T09:00:00+00:00")
+            .env("GIT_COMMITTER_DATE", "2026-03-10T09:00:00+00:00")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let path = home.path().join("repo");
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "me@example.com"]);
+    git(&["config", "user.name", "Me"]);
+    std::fs::write(path.join("file.txt"), "base").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Real commit"]);
+    git(&["checkout", "-q", "-b", "topic"]);
+    std::fs::write(path.join("topic.txt"), "topic").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "stash-only base"]);
+    std::fs::write(path.join("topic.txt"), "aside").unwrap();
+    std::fs::write(path.join("new.txt"), "untracked").unwrap();
+    git(&["stash", "push", "-q", "-u", "-m", "WIP probe"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["branch", "-q", "-D", "topic"]);
+    (home, git)
+}
+
+/// A stash made on a commit the repository no longer has costs the rest of the history nothing.
+#[cfg(unix)]
+#[test]
+fn the_script_keeps_the_history_when_a_stash_base_is_gone() {
+    let (home, git) = repo_with_orphaned_stash();
+    let repo = home.path().join("repo");
+    let gone = git(&["rev-parse", "refs/stash^1"]);
+    std::fs::remove_file(repo.join(".git/objects").join(&gone[..2]).join(&gone[2..])).unwrap();
+
+    assert_eq!(script_subjects(&repo), ["Real commit"]);
+}
