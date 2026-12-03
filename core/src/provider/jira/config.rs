@@ -8,7 +8,7 @@ crate::provider_config! {
         // Not `binds`: the token still goes only to `JIRA_URL`'s origin, and a new binding key
         // would leave every token already sealed for Jira unopened.
         pub email => JIRA_EMAIL "Atlassian Email": Email [account, optional]
-            placeholder "Jira Cloud only: you@example.com",
+            placeholder "Jira Cloud only: you@example.com" check BasicAuthUser,
     }
 }
 

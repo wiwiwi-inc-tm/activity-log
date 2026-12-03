@@ -41,12 +41,17 @@ impl std::fmt::Display for ProviderConfigShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigValueCheck {
     GitHubWebUrl,
+    /// The user name of HTTP Basic authentication, which a colon would end early.
+    BasicAuthUser,
 }
 
 impl ConfigValueCheck {
     pub(super) fn problem(self, value: &str) -> Option<&'static str> {
         match self {
             Self::GitHubWebUrl => crate::provider::github::api::web_url_problem(value),
+            Self::BasicAuthUser => value
+                .contains(':')
+                .then_some("Enter it without a colon; it signs in as user:token."),
         }
     }
 }
