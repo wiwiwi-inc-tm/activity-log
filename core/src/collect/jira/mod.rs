@@ -1,29 +1,33 @@
 use std::collections::HashSet;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use chrono::{DateTime, Days, FixedOffset};
 
 use crate::{
     diagnostics,
     model::{
-        CollectOptions, JiraEntry, JiraEntryType, JiraTag,
+        CollectOptions, IdentityEvidence, JiraEntry, JiraEntryType, JiraTag, RemoteIdentity,
         jira::{jira_changelog::JiraChangelog, jira_issue::JiraIssue},
     },
     provider::{
         jira::{
             JiraConfig,
-            api::{JiraApi, JiraResponseError},
+            api::{JiraApi, JiraDeployment, JiraResponseError},
         },
         provider_context::ProviderContext,
+        remote_api::paging::PageGuard,
         remote_error::RemoteFailure,
+        source_failure::CollectionIdentityError,
     },
 };
 
-const PAGE_SIZE: usize = 50;
+/// The most Jira Cloud search pages one collection reads: 10,000 issues at 50 a page. Cloud
+/// pages by fresh opaque tokens, so nothing else bounds a server that never says it is done.
+pub(crate) const CLOUD_PAGE_LIMIT: usize = 200;
 
-/// Jira answered a page of another offset than asked for, or only issues it had sent before:
-/// read on, the search would repeat issues or never end. Its answers were readable, so this is
-/// no `ApiError::Decode`.
+/// Jira answered a page of another offset than asked for, only issues it had sent before, or
+/// (Cloud) a page token it had sent before: read on, the search would repeat issues or never
+/// end. Its answers were readable, so this is no `ApiError::Decode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PagesOutOfStep;
 
@@ -37,11 +41,52 @@ impl std::fmt::Display for PagesOutOfStep {
 
 impl std::error::Error for PagesOutOfStep {}
 
+/// A Jira Cloud search that cannot be read to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloudSearchError {
+    /// A page said more follow (`isLast: false`) but named no token for the next.
+    NoNextPage,
+    /// [`CLOUD_PAGE_LIMIT`] pages read and the search still went on.
+    PageLimit,
+    /// A page that names no account it was read as (`X-AAccountId`), or no verified account to
+    /// compare it with: nothing shows the page is the verified account's.
+    NoAccountEvidence,
+}
+
+impl std::fmt::Display for CloudSearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoNextPage => f.write_str(
+                "Jira Cloud said more search results follow but sent no way to read them",
+            ),
+            Self::PageLimit => write!(
+                f,
+                "Jira Cloud sent more than {CLOUD_PAGE_LIMIT} search pages; stopped reading"
+            ),
+            Self::NoAccountEvidence => {
+                f.write_str("Jira Cloud did not say which account a search page was read as")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CloudSearchError {}
+
 pub async fn collect_jira(
     options: &CollectOptions,
     context: &ProviderContext,
 ) -> Result<Vec<JiraEntry>> {
     let config = context.config::<JiraConfig>()?;
+    let api = JiraApi::new(config).map_err(|error| error.into_error())?;
+    collect_with(&api, options, context.identity()).await
+}
+
+/// [`collect_jira`] on a client; `identity` is what the startup check verified.
+pub(crate) async fn collect_with(
+    api: &JiraApi,
+    options: &CollectOptions,
+    identity: &IdentityEvidence,
+) -> Result<Vec<JiraEntry>> {
     // JQL dates are read in the Jira user's timezone, which can be a day behind UTC; the exact
     // range is applied to every entry in `map_jira_issues`.
     let since = (options.start.date_naive() - Days::new(1))
@@ -49,28 +94,45 @@ pub async fn collect_jira(
         .to_string();
     let jql = jira_search_jql(&since);
 
-    let api = JiraApi::new(config).map_err(|err| anyhow!(err.reason(JiraApi::SERVICE)))?;
+    let issues = match api.deployment() {
+        JiraDeployment::DataCenter => search_data_center(api, &jql).await?,
+        JiraDeployment::Cloud => search_cloud(api, &jql, identity).await?,
+    };
 
-    let mut entries = Vec::new();
-    let mut partial = Vec::new();
+    let partial = partial_changelogs(&issues);
+    if !partial.is_empty() {
+        diagnostics::warn(
+            "jira",
+            format!(
+                "Jira sent only part of the change history of {}; status changes outside it are missing",
+                describe_issues(&partial)
+            ),
+        );
+    }
+
+    Ok(map_jira_issues(&issues, options))
+}
+
+fn search_failure(error: JiraResponseError) -> anyhow::Error {
+    match error {
+        JiraResponseError::Remote(error) => anyhow::Error::new(RemoteFailure {
+            service: JiraApi::SERVICE.into(),
+            error,
+        }),
+        error => anyhow::Error::new(error),
+    }
+}
+
+/// Every issue of a Data Center search, paged by offset.
+async fn search_data_center(api: &JiraApi, jql: &str) -> Result<Vec<JiraIssue>> {
+    let mut issues = Vec::new();
     let mut seen = HashSet::new();
     let mut start_at = 0;
-
     loop {
-        let mut url = api.endpoint(&["search"]);
-        url.query_pairs_mut()
-            .append_pair("jql", &jql)
-            .append_pair("startAt", &start_at.to_string())
-            .append_pair("maxResults", &PAGE_SIZE.to_string())
-            .append_pair("fields", "summary,status,issuetype,created,updated")
-            .append_pair("expand", "changelog");
-        let page = api.search(url).await.map_err(|error| match error {
-            JiraResponseError::Remote(error) => anyhow!(RemoteFailure {
-                service: JiraApi::SERVICE.into(),
-                error,
-            }),
-            JiraResponseError::Anonymous => anyhow!(error),
-        })?;
+        let page = api
+            .search_data_center(jql, start_at)
+            .await
+            .map_err(search_failure)?;
 
         // A page of another offset, or one with nothing new, would repeat issues or never end;
         // an issue that moved into a later page is kept once.
@@ -85,26 +147,67 @@ pub async fn collect_jira(
         {
             bail!(PagesOutOfStep);
         }
-
-        partial.extend(partial_changelogs(&fresh));
-        entries.extend(map_jira_issues(&fresh, options));
+        issues.extend(fresh);
         match next_start(start_at, received, page.total, page.is_last) {
             Some(next) => start_at = next,
-            None => break,
+            None => return Ok(issues),
         }
     }
+}
 
-    if !partial.is_empty() {
-        diagnostics::warn(
-            "jira",
-            format!(
-                "Jira sent only part of the change history of {}; status changes outside it are missing",
-                describe_issues(&partial)
-            ),
+/// Every issue of a Jira Cloud search, paged by the token each page names. Every page must be
+/// read as the account the startup check verified (`X-AAccountId`): one read as another is a
+/// change of account, one that names none fails the collection before anything is kept.
+async fn search_cloud(
+    api: &JiraApi,
+    jql: &str,
+    identity: &IdentityEvidence,
+) -> Result<Vec<JiraIssue>> {
+    let IdentityEvidence::Verified(verified) = identity else {
+        bail!(CloudSearchError::NoAccountEvidence);
+    };
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    let mut tokens = PageGuard::<String, ()>::new();
+    let mut token: Option<String> = None;
+    for _ in 0..CLOUD_PAGE_LIMIT {
+        let read = api
+            .search_cloud(jql, token.as_deref())
+            .await
+            .map_err(search_failure)?;
+        match read.account {
+            None => bail!(CloudSearchError::NoAccountEvidence),
+            Some(account) if account != verified.id => {
+                bail!(CollectionIdentityError::Changed(RemoteIdentity {
+                    id: account,
+                    username: None,
+                }))
+            }
+            Some(_) => {}
+        }
+        // Results are eventually consistent: an issue that moved between pages is kept once.
+        issues.extend(
+            read.page
+                .issues
+                .into_iter()
+                .filter(|issue| seen.insert(issue.key.clone())),
         );
+        let next = read
+            .page
+            .next_page_token
+            .filter(|next| !next.trim().is_empty());
+        match (next, read.page.is_last) {
+            (_, Some(true)) | (None, None) => return Ok(issues),
+            (None, Some(false)) => bail!(CloudSearchError::NoNextPage),
+            (Some(next), _) => {
+                if tokens.begin(next.clone()).is_err() {
+                    bail!(PagesOutOfStep);
+                }
+                token = Some(next);
+            }
+        }
     }
-
-    Ok(entries)
+    bail!(CloudSearchError::PageLimit)
 }
 
 /// Where the next page starts. Paging follows what came back: the server may cap a page below
