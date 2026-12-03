@@ -635,20 +635,15 @@ fn collect_stashes(
     let Some(reference) = repo.try_find_reference(STASH_REF)? else {
         return Ok(Vec::new());
     };
-    // Oldest first, as the reflog holds them: read forward, whatever a line's length.
+    // The stack is the reflog's lines (`git stash list`), oldest first: read forward, whatever
+    // a line's length. Without a reflog there is no stash on it.
     let mut stack = Vec::new();
     let mut log = reference.log_iter();
     if let Some(lines) = log.all()? {
         for line in lines {
             let line = line?;
-            let message = bstr_to_string(line.message);
-            stack.push((line.new_oid(), Some(message)));
+            stack.push((line.new_oid(), bstr_to_string(line.message)));
         }
-    }
-    if stack.is_empty() {
-        // A stash without its reflog: only the top is known, with the subject of its commit.
-        let tip = repo.find_reference(STASH_REF)?.peel_to_id()?.detach();
-        stack.push((tip, None));
     }
 
     let mut seen = HashSet::new();
@@ -669,10 +664,6 @@ fn collect_stashes(
         }
         let Some(base) = commit.parent_ids().next() else {
             bail!("{id} is on the stash but is no stash: it has no parent");
-        };
-        let message = match message {
-            Some(message) => message,
-            None => bstr_to_string(commit.decode()?.message_summary().as_ref()),
         };
         entries.push(GitEntry::stash(
             repo_name.to_string(),
