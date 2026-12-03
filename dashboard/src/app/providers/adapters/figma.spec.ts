@@ -10,29 +10,30 @@ describe('Figma adapter', () => {
     expect(adapter.meta).toBe('Saved version “Checkout v2”')
     expect(adapter.badge).toEqual({ source: 'figma', label: 'Figma', icon: 'draw' })
     expect(adapter.detailFields).toEqual([
-      { label: 'File', value: 'Checkout' },
-      { label: 'Kind', value: 'Design' },
+      { label: 'Activity', value: 'Saved version “Checkout v2”' },
       { label: 'Version', value: 'Checkout v2' },
       { label: 'Description', value: 'Updated form labels' },
+      { label: 'Kind', value: 'Design' },
     ])
     expect(adapter.searchTerms).toEqual(
       expect.arrayContaining(['Checkout', 'Checkout v2', 'Updated form labels'])
     )
   })
 
-  it('shows an autosave as an edit with only the file when the editor is absent', () => {
+  it('names an autosave and leaves the file name to the title', () => {
     const adapter = createEntryAdapter(figmaEntries.edited)
 
     expect(adapter.title).toBe('Checkout')
-    expect(adapter.meta).toBe('Edited')
-    expect(adapter.detailFields).toEqual([{ label: 'File', value: 'Checkout' }])
+    expect(adapter.meta).toBe('Autosave')
+    expect(adapter.detailFields).toEqual([{ label: 'Activity', value: 'Autosave' }])
   })
 
-  it('shows a comment, its resolution, and its searchable text', () => {
+  it('keeps comment text out of the row and shows it, resolved, in the details', () => {
     const adapter = createEntryAdapter(figmaEntries.commented)
 
     expect(adapter.title).toBe('Checkout')
-    expect(adapter.meta).toBe('Commented')
+    expect(adapter.meta).toBe('Comment · Resolved')
+    expect(adapter.meta).not.toContain('Looks good')
     expect(adapter.detailFields).toContainEqual({ label: 'Comment', value: 'Looks good' })
     expect(adapter.detailFields).toContainEqual({ label: 'Resolved', value: 'Yes' })
     expect(adapter.searchTerms).toContain('Looks good')
@@ -46,12 +47,19 @@ describe('Figma adapter', () => {
     const adapter = createEntryAdapter(figmaEntries.replied)
 
     expect(adapter.title).toBe('Checkout')
-    expect(adapter.meta).toBe('Replied')
+    expect(adapter.meta).toBe('Reply')
     expect(adapter.detailFields).toEqual([
-      { label: 'File', value: 'Checkout' },
-      { label: 'Kind', value: 'Design' },
+      { label: 'Activity', value: 'Reply' },
       { label: 'Comment', value: '(No comment text)' },
+      { label: 'Kind', value: 'Design' },
     ])
     expect(adapter.searchTerms).not.toContain('(No comment text)')
+  })
+
+  it('names an editor other than Design in the row', () => {
+    const adapter = createEntryAdapter({ ...figmaEntries.edited, editor: 'figjam' })
+
+    expect(adapter.meta).toBe('FigJam · Autosave')
+    expect(adapter.detailFields).toContainEqual({ label: 'Kind', value: 'FigJam' })
   })
 })
