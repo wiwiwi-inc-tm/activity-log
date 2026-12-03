@@ -42,10 +42,11 @@ const CALENDAR: &str = r#"{"source":"calendar","connection":"team","id":"uid-1/2
 const FIGMA_VERSION: &str = r#"{"source":"figma","connection":"design","id":"F1:version:7","timestamp":"2026-11-17T09:30:00.000Z","fileKey":"F1","fileName":"Checkout","editor":"figma","fileUrl":"https://www.figma.com/file/F1","type":"versionSaved","versionId":"7","label":"Checkout v2","description":"Updated labels"}"#;
 const FIGMA_EDITED: &str = r#"{"source":"figma","connection":"design","id":"F1:version:8","timestamp":"2026-11-17T09:31:00Z","fileKey":"F1","fileName":"Checkout","fileUrl":"https://www.figma.com/file/F1","type":"edited","versionId":"8"}"#;
 const FIGMA_COMMENTED: &str = r#"{"source":"figma","connection":"design","id":"F1:comment:9","timestamp":"2026-11-17T09:32:00Z","fileKey":"F1","fileName":"Checkout","editor":"figma","fileUrl":"https://www.figma.com/file/F1?node-id=3%3A4","type":"commented","commentId":"9","message":"Looks good","nodeId":"3:4","resolved":false}"#;
-// These two carry the fields cache version 8 added; the other Figma fixtures are older payloads,
+// These three carry the fields cache version 8 added; the other Figma fixtures are older payloads,
 // which must still read.
 const FIGMA_COMMENTED_NUMBERED: &str = r#"{"source":"figma","connection":"design","id":"F1:comment:9","timestamp":"2026-11-17T09:32:00Z","fileKey":"F1","fileName":"Checkout","editor":"figma","project":"Shop","fileUrl":"https://www.figma.com/file/F1?node-id=3%3A4","type":"commented","commentId":"9","message":"Looks good","nodeId":"3:4","resolved":false,"number":14}"#;
 const FIGMA_REPLIED_IN_THREAD: &str = r#"{"source":"figma","connection":"design","id":"F1:comment:10","timestamp":"2026-11-17T09:33:00Z","fileKey":"F1","fileName":"Checkout","project":"Shop","fileUrl":"https://www.figma.com/file/F1","type":"replied","commentId":"10","parentId":"9","threadNumber":14}"#;
+const FIGMA_EDITED_IN_RUN: &str = r#"{"source":"figma","connection":"design","id":"F1:version:8","timestamp":"2026-11-17T09:31:00Z","fileKey":"F1","fileName":"Checkout","fileUrl":"https://www.figma.com/file/F1","type":"edited","versionId":"8","nextVersionId":"9"}"#;
 const FIGMA_REPLIED: &str = r#"{"source":"figma","connection":"design","id":"F1:comment:10","timestamp":"2026-11-17T09:33:00Z","fileKey":"F1","fileName":"Checkout","editor":"figma","fileUrl":"https://www.figma.com/file/F1?node-id=3%3A4","type":"replied","commentId":"10","parentId":"9","nodeId":"3:4"}"#;
 
 fn round_trip(fixture: &str, source: Source) {
@@ -96,6 +97,7 @@ fn every_kind_keeps_its_wire_shape() {
         FIGMA_REPLIED,
         FIGMA_COMMENTED_NUMBERED,
         FIGMA_REPLIED_IN_THREAD,
+        FIGMA_EDITED_IN_RUN,
     ] {
         round_trip(fixture, Source::Figma);
     }

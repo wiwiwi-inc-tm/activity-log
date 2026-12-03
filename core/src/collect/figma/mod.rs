@@ -344,12 +344,14 @@ async fn collect_file(
         )
     };
 
+    let next_named = next_named_versions(&versions);
     let mut entries: Vec<_> = versions
         .into_iter()
         .filter(|row| row.user.id == principal && options.contains(row.created_at.utc()))
         .map(|version| {
             let id = format!("{}:version:{}", key.as_str(), version.id);
-            let (timestamp, activity) = version_activity(version);
+            let next = next_named.get(&version.id).cloned().flatten();
+            let (timestamp, activity) = version_activity(version, next);
             entry(id, timestamp, activity, &url)
         })
         .collect();
@@ -388,7 +390,37 @@ async fn collect_file(
     })
 }
 
-fn version_activity(version: FigmaVersion) -> (Timestamp, FigmaActivity) {
+fn named(version: &FigmaVersion) -> bool {
+    present(version.label.as_deref()).is_some()
+}
+
+/// For each autosave, the first named version saved after it, by anyone. The versions are read
+/// from now back to the chunk's start, so every version after an autosave in it was read:
+/// `None` means none has been named since. Equal ids mark one run of autosaves between two
+/// named versions, whatever of the file a view leaves out.
+fn next_named_versions(versions: &[FigmaVersion]) -> HashMap<String, Option<String>> {
+    let mut newest_first: Vec<_> = versions.iter().collect();
+    // Ids are numeric and grow with time; they order versions saved in the same instant.
+    newest_first.sort_by(|a, b| {
+        (b.created_at.instant(), b.id.len(), &b.id).cmp(&(
+            a.created_at.instant(),
+            a.id.len(),
+            &a.id,
+        ))
+    });
+    let mut next = None;
+    let mut found = HashMap::new();
+    for version in newest_first {
+        if named(version) {
+            next = Some(version.id.clone());
+        } else {
+            found.insert(version.id.clone(), next.clone());
+        }
+    }
+    found
+}
+
+fn version_activity(version: FigmaVersion, next: Option<String>) -> (Timestamp, FigmaActivity) {
     let FigmaVersion {
         id,
         created_at,
@@ -402,7 +434,10 @@ fn version_activity(version: FigmaVersion) -> (Timestamp, FigmaActivity) {
             label,
             description: description.filter(|text| present(Some(text)).is_some()),
         },
-        None => FigmaActivity::Edited { version_id: id },
+        None => FigmaActivity::Edited {
+            version_id: id,
+            next_version_id: next,
+        },
     };
     (created_at, activity)
 }

@@ -42,7 +42,11 @@ fn root_comment_ignores_a_non_string_node_id() {
 fn figma_activity_is_flattened_in_the_entry_declaration() {
     let declaration = FigmaEntry::decl(&ts_rs::Config::default());
     assert!(
-        declaration.contains(r#"{ "type": "edited", versionId: string, }"#),
+        declaration.contains(r#"{ "type": "edited", versionId: string,"#),
+        "{declaration}"
+    );
+    assert!(
+        declaration.contains("nextVersionId?: string, }"),
         "{declaration}"
     );
     assert!(
