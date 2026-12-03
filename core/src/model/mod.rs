@@ -76,7 +76,9 @@ pub use common::{
 };
 pub use diagnostics::{log_entry::LogEntry, log_level::LogLevel, logs_response::LogsResponse};
 pub use figma::{FigmaActivity, FigmaEditor, FigmaEntry};
-pub use git::git_entry::GitEntry;
+pub use git::{
+    git_activity::GitActivity, git_commit::GitCommit, git_entry::GitEntry, git_stash::GitStash,
+};
 pub use gitlab::{gitlab_entry::GitLabEntry, gitlab_entry_type::GitLabType};
 pub use jira::{jira_entry::JiraEntry, jira_entry_type::JiraEntryType};
 pub use menu::{

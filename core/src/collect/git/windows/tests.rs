@@ -188,9 +188,9 @@ fn repo_history_keeps_every_author_in_the_range_and_labels_the_distro() {
     assert_eq!(history.email, None);
     assert_eq!(
         history
-            .commits
+            .entries
             .iter()
-            .map(|commit| (commit.repo.as_str(), commit.hash.as_str()))
+            .map(|entry| (entry.repo.as_str(), entry.commit().unwrap().hash.as_str()))
             .collect::<Vec<_>>(),
         vec![("api", "mine"), ("api", "theirs")]
     );
@@ -256,9 +256,9 @@ fn the_script_reads_a_tip_recorded_before_since_with_its_parents() {
     };
     let history = repo_history("Test", scan.repos.into_iter().next().unwrap(), &options);
     let subjects = history
-        .commits
+        .entries
         .iter()
-        .map(|commit| commit.message.as_str())
+        .map(|entry| entry.commit().unwrap().message.as_str())
         .collect::<Vec<_>>();
     assert_eq!(subjects, ["Old tip", "Parent"], "each once");
 }
@@ -361,9 +361,9 @@ fn the_script_leaves_out_the_commits_of_the_stash() {
             panic!("collecting failed");
         };
         repo_history("Test", scan.repos.into_iter().next().unwrap(), &options)
-            .commits
+            .entries
             .iter()
-            .map(|commit| commit.message.clone())
+            .map(|entry| entry.commit().unwrap().message.clone())
             .collect::<Vec<_>>()
     };
 

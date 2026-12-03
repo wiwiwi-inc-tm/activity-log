@@ -1,7 +1,7 @@
 use chrono::{DateTime, FixedOffset};
 
 use crate::model::{
-    ActivityEntry, ConnectionId, GitEntry, GitLabEntry, Source,
+    ActivityEntry, ConnectionId, GitCommit, GitLabEntry, Source,
     github::{GitHubAction, GitHubEntry},
 };
 
@@ -63,10 +63,10 @@ impl<'a> HostedCommit<'a> {
         (self.timestamp, &self.connection, self.id)
     }
 
-    pub(crate) fn attach_to(self, git: &mut GitEntry) {
+    pub(crate) fn attach_to(self, commit: &mut GitCommit) {
         match self.event {
-            HostEvent::GitLab(entry) => git.gitlab_event = Some(Box::new(entry.clone())),
-            HostEvent::GitHub(entry) => git.github_event = Some(Box::new(entry.clone())),
+            HostEvent::GitLab(entry) => commit.gitlab_event = Some(Box::new(entry.clone())),
+            HostEvent::GitHub(entry) => commit.github_event = Some(Box::new(entry.clone())),
         }
     }
 }

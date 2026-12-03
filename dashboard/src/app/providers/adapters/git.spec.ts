@@ -11,6 +11,7 @@ const commit = {
   id: sha,
   timestamp: '2026-11-17T10:10:00Z',
   repo: 'widgets',
+  type: 'committed',
   hash: sha,
   message: 'Add widget',
   author: 'Dev',
@@ -58,5 +59,27 @@ describe('code host commit activity', () => {
     expect(entry.connections).toEqual(['git/local', 'gitlab/work', 'github/oss'])
     expect(entry.detailSections.map(section => section.source)).toEqual(['git', 'gitlab', 'github'])
     expect(entry.detailLink?.url).toBe(commitUrl)
+  })
+
+  it('shows a stash with its subject, the repository and the commit it was made on', () => {
+    const entry = gitAdapter.create({
+      source: 'git',
+      connection: 'local',
+      id: 'stash-commit',
+      timestamp: '2026-11-17T11:00:00Z',
+      repo: 'widgets',
+      author: 'dev@example.org',
+      type: 'stashed',
+      message: 'On main: WIP probe',
+      base: sha,
+    })
+
+    expect(entry.title).toBe('On main: WIP probe')
+    expect(entry.meta).toBe(`widgets · stash · ${sha.slice(0, 7)}`)
+    expect(entry.entryIcon).toBe('inventory_2')
+    expect(entry.connections).toEqual(['git/local'])
+    expect(entry.detailSections).toEqual([])
+    expect(entry.detailLink).toBeNull()
+    expect(entry.detailFields).toContainEqual({ label: 'Made on commit', value: sha })
   })
 })

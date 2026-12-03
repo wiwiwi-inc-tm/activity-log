@@ -80,11 +80,8 @@ fn a_push_shows_until_its_git_commit_is_collected() {
         complete.log.entries.as_slice(),
         [
             ActivityEntry::GitLab(_),
-            ActivityEntry::Git(GitEntry {
-                gitlab_event: Some(_),
-                ..
-            })
-        ]
+            ActivityEntry::Git(git)
+        ] if git.has_host_event()
     ));
     assert_eq!(complete.summary.merged_count, 1);
 }
@@ -176,9 +173,10 @@ fn hashes(entries: &[ActivityEntry]) -> Vec<(String, bool)> {
     entries
         .iter()
         .filter_map(|entry| match entry {
-            ActivityEntry::Git(commit) => {
-                Some((commit.hash.clone(), commit.gitlab_event.is_some()))
-            }
+            ActivityEntry::Git(commit) => Some((
+                commit.commit().unwrap().hash.clone(),
+                commit.commit().unwrap().gitlab_event.is_some(),
+            )),
             _ => None,
         })
         .collect()
@@ -346,7 +344,7 @@ fn merges_git_and_gitlab_push_events() {
     let (merged_git, remaining_gitlab) =
         fold_gitlab(vec![git_commit("abc123")], vec![gitlab_push("abc123")]);
 
-    assert!(merged_git[0].gitlab_event.is_some());
+    assert!(merged_git[0].commit().unwrap().gitlab_event.is_some());
     assert!(remaining_gitlab.is_empty());
 }
 
@@ -357,7 +355,7 @@ fn a_push_without_its_git_commit_stays_an_entry() {
         vec![gitlab_push("abc123"), gitlab_push("def456")],
     );
 
-    assert!(merged_git[0].gitlab_event.is_some());
+    assert!(merged_git[0].commit().unwrap().gitlab_event.is_some());
     let [unmatched] = remaining_gitlab.as_slice() else {
         panic!("expected the unmatched push, got {remaining_gitlab:?}");
     };
@@ -378,7 +376,12 @@ fn two_pushes_of_one_commit_fold_one_and_keep_the_other() {
         vec![gitlab_push("abc123"), other_branch],
     );
 
-    let folded = merged_git[0].gitlab_event.as_ref().expect("one push folds");
+    let folded = merged_git[0]
+        .commit()
+        .unwrap()
+        .gitlab_event
+        .as_ref()
+        .expect("one push folds");
     assert_eq!(folded.branch.as_deref(), Some("main"));
     let [kept] = remaining_gitlab.as_slice() else {
         panic!("expected the other push to stay, got {remaining_gitlab:?}");
@@ -394,7 +397,7 @@ fn a_push_of_a_new_branch_folds_into_its_commit() {
 
     let (merged_git, remaining_gitlab) = fold_gitlab(vec![git_commit("abc123")], vec![push]);
 
-    assert!(merged_git[0].gitlab_event.is_some());
+    assert!(merged_git[0].commit().unwrap().gitlab_event.is_some());
     assert!(remaining_gitlab.is_empty());
 }
 
@@ -411,7 +414,12 @@ fn pushes_at_one_instant_fold_by_connection_not_by_how_the_instant_is_written() 
 
     let (merged_git, remaining_gitlab) = fold_gitlab(vec![git_commit("abc123")], vec![z, a]);
 
-    let folded = merged_git[0].gitlab_event.as_ref().unwrap();
+    let folded = merged_git[0]
+        .commit()
+        .unwrap()
+        .gitlab_event
+        .as_ref()
+        .unwrap();
     assert_eq!(folded.connection, "a");
     assert_eq!(remaining_gitlab[0].connection, "z");
 }
@@ -430,8 +438,26 @@ fn two_clones_take_two_pushes_in_order() {
         vec![other_push, gitlab_push("abc123")],
     );
 
-    assert_eq!(merged_git[0].gitlab_event.as_ref().unwrap().id, "second");
-    assert_eq!(merged_git[1].gitlab_event.as_ref().unwrap().id, "abc123");
+    assert_eq!(
+        merged_git[0]
+            .commit()
+            .unwrap()
+            .gitlab_event
+            .as_ref()
+            .unwrap()
+            .id,
+        "second"
+    );
+    assert_eq!(
+        merged_git[1]
+            .commit()
+            .unwrap()
+            .gitlab_event
+            .as_ref()
+            .unwrap()
+            .id,
+        "abc123"
+    );
     assert!(remaining_gitlab.is_empty());
 }
 
@@ -801,8 +827,17 @@ fn github_commits_fold_without_gitlab_and_stay_when_git_has_no_match() {
 
     let (entries, remaining) =
         fold_hosted_commits(vec![git_commit(MIRROR_SHA)], vec![matched, orphan]);
-    assert_eq!(entries[0].github_event.as_ref().unwrap().id, "C_match");
-    assert!(entries[0].gitlab_event.is_none());
+    assert_eq!(
+        entries[0]
+            .commit()
+            .unwrap()
+            .github_event
+            .as_ref()
+            .unwrap()
+            .id,
+        "C_match"
+    );
+    assert!(entries[0].commit().unwrap().gitlab_event.is_none());
     assert_eq!(
         remaining.iter().map(ActivityEntry::id).collect::<Vec<_>>(),
         ["C_orphan"]
@@ -857,7 +892,11 @@ fn a_pull_request_merge_stays_separate_from_the_matching_commit_fold() {
             })
             .unwrap();
         assert_eq!(
-            git.github_event.as_ref().map(|entry| entry.id.as_str()),
+            git.commit()
+                .unwrap()
+                .github_event
+                .as_ref()
+                .map(|entry| entry.id.as_str()),
             include_commit.then_some("C_merge_commit"),
         );
         assert_eq!(rows.log.entries.len(), 2);
@@ -916,8 +955,26 @@ fn mirrors_fold_one_event_per_host_into_one_row_and_count_once() {
             .collect();
         assert_eq!(folded.len(), 1);
         assert_eq!(folded[0].connection, "work");
-        assert_eq!(folded[0].gitlab_event.as_ref().unwrap().id, "earliest");
-        assert_eq!(folded[0].github_event.as_ref().unwrap().id, "earliest");
+        assert_eq!(
+            folded[0]
+                .commit()
+                .unwrap()
+                .gitlab_event
+                .as_ref()
+                .unwrap()
+                .id,
+            "earliest"
+        );
+        assert_eq!(
+            folded[0]
+                .commit()
+                .unwrap()
+                .github_event
+                .as_ref()
+                .unwrap()
+                .id,
+            "earliest"
+        );
         assert_eq!(collected.summary.merged_count, 1);
         assert!(
             collected
@@ -971,7 +1028,10 @@ fn a_carried_github_commit_folds_into_a_fresh_git_commit() {
     let [ActivityEntry::Git(entry)] = collected.log.entries.as_slice() else {
         panic!("expected a single folded Git commit");
     };
-    assert_eq!(entry.github_event.as_ref().unwrap().id, "C_carried");
+    assert_eq!(
+        entry.commit().unwrap().github_event.as_ref().unwrap().id,
+        "C_carried"
+    );
     assert_eq!(collected.summary.merged_count, 1);
     assert_eq!(collected.summary.connections.len(), 1);
 }
@@ -995,15 +1055,108 @@ fn each_hosts_events_zip_onto_the_same_ordered_clones() {
         }
         let (rows, remaining) = fold_hosted_commits(vec![second_clone, first_clone], hosts);
         assert!(remaining.is_empty());
-        assert!(rows[0].github_event.is_none());
-        assert_eq!(rows[1].github_event.as_ref().unwrap().id, "C_match");
+        assert!(rows[0].commit().unwrap().github_event.is_none());
         assert_eq!(
-            rows[0].gitlab_event.as_ref().map(|entry| entry.id.as_str()),
+            rows[1].commit().unwrap().github_event.as_ref().unwrap().id,
+            "C_match"
+        );
+        assert_eq!(
+            rows[0]
+                .commit()
+                .unwrap()
+                .gitlab_event
+                .as_ref()
+                .map(|entry| entry.id.as_str()),
             with_gitlab.then_some("second")
         );
         assert_eq!(
-            rows[1].gitlab_event.as_ref().map(|entry| entry.id.as_str()),
+            rows[1]
+                .commit()
+                .unwrap()
+                .gitlab_event
+                .as_ref()
+                .map(|entry| entry.id.as_str()),
             with_gitlab.then_some(MIRROR_SHA)
         );
     }
+}
+
+fn stash_in(connection: &str, stash_commit: &str, timestamp: &str) -> ActivityEntry {
+    let mut stash = GitEntry::stash(
+        "repo".to_string(),
+        stash_commit.to_string(),
+        "me@example.com".to_string(),
+        crate::model::GitStash {
+            message: Some("On main: WIP".to_string()),
+            base: "abc123".to_string(),
+        },
+        timestamp.into(),
+    );
+    stash.connection = connection.into();
+    ActivityEntry::Git(stash)
+}
+
+/// A host's event names a commit; a stash is none, even when the ids agree.
+#[test]
+fn a_stash_never_takes_a_hosts_commit_event() {
+    let laptop = id(Source::Git, "laptop");
+    let work = id(Source::Gitlab, "work");
+    let oss = id(Source::Github, "oss");
+    let at = "2026-03-10T10:00:00Z";
+    let collected = collect_activity_from_results(
+        march(),
+        vec![
+            (laptop.clone(), vec![stash_in("laptop", "abc123", at)]),
+            (work.clone(), vec![push("abc123")]),
+            (
+                oss.clone(),
+                vec![hosted_github_commit("abc123", "oss", "C_1", at)],
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+
+    let entries = &collected.log.entries;
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        ActivityEntry::Git(git) if git.commit().is_none() && !git.has_host_event()
+    )));
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry, ActivityEntry::GitLab(_)))
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry, ActivityEntry::GitHub(_)))
+    );
+    assert_eq!(collected.summary.merged_count, 0);
+    assert_eq!(collected.summary.entry_count_for(&laptop), 1);
+}
+
+/// A pending connection's stashes are carried like its commits, beside a finished
+/// connection's commit of the same id.
+#[test]
+fn a_pending_connections_stash_is_carried() {
+    let laptop = id(Source::Git, "laptop");
+    let wsl = id(Source::Git, "wsl");
+    let finished = vec![(
+        laptop.clone(),
+        vec![commit_in("laptop", "abc123", "2026-03-10T10:00:00Z")],
+    )];
+    let carried = [(
+        wsl.clone(),
+        vec![stash_in("wsl", "abc123", "2026-03-11T10:00:00Z")],
+    )];
+
+    let shown = carried_for(entries_of(&carried), std::slice::from_ref(&wsl), &finished);
+
+    assert_eq!(shown.len(), 1);
+    assert!(matches!(
+        shown[0].1.as_slice(),
+        [ActivityEntry::Git(git)] if git.commit().is_none()
+    ));
 }

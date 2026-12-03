@@ -303,6 +303,25 @@ export type GitHubAction = { "type": "opened", target: Item, } | { "type": "clos
 
 export type GitHubEntry = { source: "github", connection: string, id: string, timestamp: string, repository: string, } & ({ "type": "opened", target: Item, } | { "type": "closed", target: Item, } | { "type": "merged", pullRequest: PullRequestRef, } | { "type": "reviewed", pullRequest: PullRequestRef, state: GitHubReviewState, } | { "type": "commentedOn", target: CommentTarget, body?: string, } | { "type": "committed", sha: string, message?: string, branch: string, webUrl?: string, } | { "type": "released", release: ReleaseRef, });
 
+export type GitCommit = { hash: string, message: string, 
+/**
+ * The branch HEAD names, on the commit HEAD points at; absent on every other commit.
+ */
+branch?: string, gitlabEvent?: GitLabEntry, githubEvent?: Extract<GitHubEntry, { type: 'committed' }>, };
+
+export type GitStash = { 
+/**
+ * The stash's subject as `git stash list` shows it (`On main: wip`, `WIP on main: …`),
+ * verbatim: text for people, never read for its parts. Absent when git recorded none.
+ */
+message?: string, 
+/**
+ * The commit it was made on: the stash commit's first parent.
+ */
+base: string, };
+
+export type GitActivity = { "type": "committed" } & GitCommit | { "type": "stashed" } & GitStash;
+
 export type GitEntry = { source: "git", 
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
@@ -313,11 +332,12 @@ connection: string,
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
-id: string, timestamp: string, repo: string, hash: string, message: string, author: string, 
+id: string, timestamp: string, repo: string, 
 /**
- * The branch HEAD names, on the commit HEAD points at; absent on every other commit.
+ * The author's email: the commit's, or the stash commit's. The user's own work is told
+ * apart by it.
  */
-branch?: string, gitlabEvent?: GitLabEntry, githubEvent?: Extract<GitHubEntry, { type: 'committed' }>, };
+author: string, } & ({ "type": "committed" } & GitCommit | { "type": "stashed" } & GitStash);
 
 export type JiraEntry = { source: "jira", 
 /**

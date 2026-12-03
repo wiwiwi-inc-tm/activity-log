@@ -138,6 +138,7 @@ export const activityLog: ActivityLog = {
       id: 'abcdef123456',
       timestamp: '2026-05-18T09:00:00Z',
       repo: 'activity-log',
+      type: 'committed',
       hash: 'abcdef123456',
       message: 'Improve dashboard',
       author: 'Dev',
