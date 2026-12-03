@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { createEntryAdapter } from '../providers/provider-adapter'
+import type { EntryUiAdapter } from '../providers/types'
 import { activityLog, figmaEntries } from '../testing/activity-fixtures'
 import { entryGroupKind } from './entry-group'
 
-const autosave = (id: string, nextVersionId?: string) =>
-  createEntryAdapter({ ...figmaEntries.edited, id, versionId: id, nextVersionId })
+const autosave = (id: string, after?: string): EntryUiAdapter =>
+  createEntryAdapter({
+    ...figmaEntries.edited,
+    id,
+    versionId: id,
+    runStart: after === undefined ? undefined : { kind: 'afterVersion', versionId: after },
+  })
 
 describe('entryGroupKind', () => {
   it('names a group of one run by its entries', () => {

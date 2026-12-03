@@ -75,7 +75,7 @@ pub use common::{
     web_fix_action::WebFixAction,
 };
 pub use diagnostics::{log_entry::LogEntry, log_level::LogLevel, logs_response::LogsResponse};
-pub use figma::{FigmaActivity, FigmaEditor, FigmaEntry};
+pub use figma::{FigmaActivity, FigmaEditor, FigmaEntry, FigmaRunStart};
 pub use git::{
     git_activity::GitActivity, git_commit::GitCommit, git_entry::GitEntry, git_stash::GitStash,
 };

@@ -67,13 +67,14 @@ function activityView(activity: FigmaActivity): ActivityView {
 }
 
 /**
- * Autosaves of one file with the same next named version lie between the same two named versions,
- * which the backend tells, so a hidden named version still ends a run.
+ * Autosaves of one file whose runs start at the same place, which the backend tells, lie between
+ * the same two named versions, so a hidden named version still ends a run. One whose start the
+ * backend could not tell joins none.
  */
 function autosaveRun(entry: FigmaEntry): EntryRun | null {
-  if (entry.type !== 'edited') return null
+  if (entry.type !== 'edited' || !entry.runStart) return null
   return {
-    key: JSON.stringify([entry.connection, entry.fileKey, entry.nextVersionId ?? null]),
+    key: JSON.stringify([entry.connection, entry.fileKey, entry.runStart]),
     plural: 'autosaves',
   }
 }
