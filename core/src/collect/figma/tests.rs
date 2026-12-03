@@ -515,7 +515,7 @@ async fn keeps_the_owners_entries_in_range_and_resolves_replies_against_root_com
             reply_row["parent_id"] = json!("10");
             reply_row["message"] = json!("  ");
             reply_row["client_meta"] = Value::Null;
-            reply_row["order_id"] = json!("");
+            reply_row["order_id"] = Value::Null;
             let mut resolved = comment("11", MINE, "2020-11-23T08:15:00.123Z");
             resolved["resolved_at"] = json!(END);
             resolved["order_id"] = json!(3);
@@ -1028,6 +1028,7 @@ async fn a_comment_number_of_another_shape_fails_the_file_and_a_blank_project_is
         (json!("12"), true),
         (Value::Null, true),
         (json!("twelve"), false),
+        (json!(""), false),
         (json!(-1), false),
         (json!(1.5), false),
         (json!({"id": 12}), false),
