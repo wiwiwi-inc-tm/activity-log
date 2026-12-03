@@ -33,6 +33,10 @@ pub enum FigmaActivity {
         #[ts(optional)]
         node_id: Option<String>,
         resolved: bool,
+        /// The number Figma shows beside the thread.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        number: Option<u32>,
     },
     Replied {
         comment_id: String,
@@ -43,6 +47,10 @@ pub enum FigmaActivity {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         node_id: Option<String>,
+        /// The number of the thread replied in: its root comment's.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        thread_number: Option<u32>,
     },
 }
 
@@ -78,6 +86,7 @@ impl FigmaActivity {
             message,
             node_id,
             resolved,
+            number: None,
         }
     }
 
@@ -92,6 +101,7 @@ impl FigmaActivity {
             parent_id: parent_id.into(),
             message,
             node_id,
+            thread_number: None,
         }
     }
 }

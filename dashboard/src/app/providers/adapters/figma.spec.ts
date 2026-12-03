@@ -62,4 +62,15 @@ describe('Figma adapter', () => {
     expect(adapter.meta).toBe('FigJam · Autosave')
     expect(adapter.detailFields).toContainEqual({ label: 'Kind', value: 'FigJam' })
   })
+
+  it('places the entry in its project and numbers comments and replies by their thread', () => {
+    const comment = createEntryAdapter({ ...figmaEntries.commented, project: 'Shop', number: 14 })
+    const reply = createEntryAdapter({ ...figmaEntries.replied, project: 'Shop', threadNumber: 14 })
+
+    expect(comment.meta).toBe('Shop · Comment #14 · Resolved')
+    expect(comment.detailFields).toContainEqual({ label: 'Project', value: 'Shop' })
+    expect(comment.searchTerms).toContain('Shop')
+    expect(reply.meta).toBe('Shop · Reply in #14')
+    expect(reply.detailFields[0]).toEqual({ label: 'Activity', value: 'Reply in #14' })
+  })
 })
