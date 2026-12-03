@@ -529,6 +529,20 @@ fn collect_repo_entries(
     Ok(entries)
 }
 
+/// The stash stack: its top is this ref, the stashes below it are its reflog's lines.
+const STASH_REF: &str = "refs/stash";
+
+/// Whether `name` is the stash or a ref under it (`refs/stash/…`), whose commits are a stash's
+/// own (the work in progress, the index, the untracked files) and no commits of the history.
+fn is_stash_ref(name: &gix::refs::FullNameRef) -> bool {
+    let name = name.as_bstr();
+    name == STASH_REF
+        || name
+            .strip_prefix(STASH_REF.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b"/"))
+}
+
+/// The tips of every ref but the stash's.
 fn reachable_ref_tips(repo: &Repository) -> Result<Vec<ObjectId>> {
     let references = repo.references()?;
     let refs = references.all()?;
@@ -537,6 +551,9 @@ fn reachable_ref_tips(repo: &Repository) -> Result<Vec<ObjectId>> {
 
     for reference in refs.peeled()? {
         let reference = reference.map_err(|err| anyhow!(err.to_string()))?;
+        if is_stash_ref(reference.name()) {
+            continue;
+        }
         let Some(peeled) = reference.detach().peeled else {
             continue;
         };

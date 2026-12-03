@@ -300,3 +300,75 @@ fn the_script_runs_git_in_the_c_locale() {
 
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), "C");
 }
+
+/// Neither `refs/stash` nor a ref under it is history: the script lists none of a stash's own
+/// commits (its work in progress, index and untracked files).
+#[cfg(unix)]
+#[test]
+fn the_script_leaves_out_the_commits_of_the_stash() {
+    use std::process::Command;
+
+    use chrono::{TimeZone, Utc};
+
+    use super::{WslTarget, build_script};
+    use crate::tests::{git_command, isolate_git};
+
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = git_command(&repo)
+            .args(args)
+            .env("GIT_AUTHOR_EMAIL", "me@example.com")
+            .env("GIT_COMMITTER_EMAIL", "me@example.com")
+            .env("GIT_AUTHOR_DATE", "2026-03-10T09:00:00+00:00")
+            .env("GIT_COMMITTER_DATE", "2026-03-10T09:00:00+00:00")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "me@example.com"]);
+    git(&["config", "user.name", "Me"]);
+    std::fs::write(repo.join("file.txt"), "base").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Real commit"]);
+    std::fs::write(repo.join("file.txt"), "aside").unwrap();
+    std::fs::write(repo.join("new.txt"), "untracked").unwrap();
+    git(&["stash", "push", "-q", "-u", "-m", "WIP probe"]);
+    let stash = git(&["rev-parse", "refs/stash"]);
+
+    let target = WslTarget {
+        distro: "Test".to_string(),
+        dirs: vec![repo.display().to_string()],
+    };
+    let options = CollectOptions {
+        start: Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
+        end: Utc.with_ymd_and_hms(2026, 3, 12, 0, 0, 0).unwrap(),
+    };
+    let subjects = || {
+        let output = isolate_git(&mut Command::new("sh"))
+            .arg("-c")
+            .arg(build_script(
+                &target,
+                Some(Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap()),
+            ))
+            .output()
+            .unwrap();
+        let WslOutput::Scanned(scan) = parse_output(&String::from_utf8_lossy(&output.stdout))
+        else {
+            panic!("collecting failed");
+        };
+        repo_history("Test", scan.repos.into_iter().next().unwrap(), &options)
+            .commits
+            .iter()
+            .map(|commit| commit.message.clone())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(subjects(), ["Real commit"], "refs/stash");
+    git(&["stash", "clear"]);
+    git(&["update-ref", "refs/stash/backup", &stash]);
+    assert_eq!(subjects(), ["Real commit"], "refs/stash/backup");
+}
