@@ -26,15 +26,15 @@ export type OpenLocalFixRequest = { connection: ConnectionId, target: LocalFixTa
 
 export type ProviderFixAction = { "kind": "web", action: WebFixAction, } | { "kind": "local", target: LocalFixTarget, };
 
-export type ProviderInfo = { connection: ConnectionId, label: string, 
+export type ProviderInfo = { connection: ConnectionId, label: string,
 /**
  * Set for a Git connection inside a WSL distribution.
  */
-wslDistro?: string, status: ProviderStatus, usable: boolean, supportedOs: Array<SupportedOs>, reason?: string, 
+wslDistro?: string, status: ProviderStatus, usable: boolean, supportedOs: Array<SupportedOs>, reason?: string,
 /**
  * Set with `reason`: what kind of problem it describes.
  */
-problem?: ProviderProblem, 
+problem?: ProviderProblem,
 /**
  * Whether the UI offers to check it again: it has a problem other than `unsupported`.
  */
@@ -50,11 +50,11 @@ export type LegacyFileDto = { source: LegacySource, path: string, };
 
 export type LegacySkipReason = "invalid" | "noAddress" | "invalidWslRepo" | "readsEnvironment";
 
-export type LegacyImportSkipDto = { 
+export type LegacyImportSkipDto = {
 /**
  * The connection it was for; `None` for an item no connection was made from.
  */
-connection?: ConnectionId, 
+connection?: ConnectionId,
 /**
  * The key as 0.0.7 named it, `GITLAB_TOKEN`.
  */
@@ -62,7 +62,7 @@ field: string, reason: LegacySkipReason, };
 
 export type LegacyStoreWait = "unavailable" | "refused";
 
-export type LegacyImportReportDto = { "kind": "imported", file: LegacyFileDto, 
+export type LegacyImportReportDto = { "kind": "imported", file: LegacyFileDto,
 /**
  * The other file found, which the import did not read.
  */
@@ -72,7 +72,7 @@ export type NoStoreReason = "noOsStore";
 
 export type SecretStoreInfo = { "store": "os", state: OsStoreState, } | { "store": "file", why: KeyFileReason, } | { "store": "unavailable", why: NoStoreReason, };
 
-export type ProvidersResponse = { currentOs: SupportedOs, providers: Array<ProviderInfo>, 
+export type ProvidersResponse = { currentOs: SupportedOs, providers: Array<ProviderInfo>,
 /**
  * Where new secrets are sealed here.
  */
@@ -84,43 +84,43 @@ export type SecretStoreKindDto = "os" | "file";
 
 export type SecretStoredDto = { "kind": "sealed", store: SecretStoreKindDto, } | { "kind": "sealedForOtherServer", store: SecretStoreKindDto, } | { "kind": "sealedWithOtherKey", store: SecretStoreKindDto, } | { "kind": "savedByNewerVersion" } | { "kind": "unreadable" } | { "kind": "plainText" };
 
-export type ProviderConfigFieldValueDto = { "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string, } | { "shape": "secret", valueType: ProviderConfigValueTypeDto, stored: SecretStoredDto | null, } | { "shape": "list", itemType: ProviderConfigValueTypeDto, 
+export type ProviderConfigFieldValueDto = { "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string, } | { "shape": "secret", valueType: ProviderConfigValueTypeDto, stored: SecretStoredDto | null, } | { "shape": "list", itemType: ProviderConfigValueTypeDto,
 /**
  * The configured items, or the default the provider uses while the key is unset.
  */
 items: Array<string>, };
 
-export type ProviderConfigFieldStateDto = { key: string, label: string, placeholder?: string, required: boolean, isSet: boolean, fixAction?: WebFixAction, } & ({ "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string, } | { "shape": "secret", valueType: ProviderConfigValueTypeDto, stored: SecretStoredDto | null, } | { "shape": "list", itemType: ProviderConfigValueTypeDto, 
+export type ProviderConfigFieldStateDto = { key: string, label: string, placeholder?: string, required: boolean, isSet: boolean, fixAction?: WebFixAction, } & ({ "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string, } | { "shape": "secret", valueType: ProviderConfigValueTypeDto, stored: SecretStoredDto | null, } | { "shape": "list", itemType: ProviderConfigValueTypeDto,
 /**
  * The configured items, or the default the provider uses while the key is unset.
  */
 items: Array<string>, });
 
-export type ProviderConfigConnectionStateDto = { connection: ConnectionId, label: string, 
+export type ProviderConfigConnectionStateDto = { connection: ConnectionId, label: string,
 /**
  * Set for a Git connection inside a WSL distribution.
  */
 wslDistro?: string, fields: Array<ProviderConfigFieldStateDto>, };
 
-export type ProviderKindDto = { source: Source, label: string, 
+export type ProviderKindDto = { source: Source, label: string,
 /**
  * What the kind collects, in a few words.
  */
-description: string, 
+description: string,
 /**
  * Whether more than one connection of the kind can be added.
  */
-multiple: boolean, supportedOs: Array<SupportedOs>, 
+multiple: boolean, supportedOs: Array<SupportedOs>,
 /**
  * Whether the kind runs on this OS.
  */
-supported: boolean, 
+supported: boolean,
 /**
  * For Git on Windows: the WSL distributions a connection can read.
  */
 wslDistros: Array<string>, };
 
-export type ProviderConfigSnapshotDto = { 
+export type ProviderConfigSnapshotDto = {
 /**
  * Names the file as this snapshot read it; a save or removal sends it back as `basedOn`,
  * so a change another program made meanwhile is a conflict, not overwritten.
@@ -129,20 +129,20 @@ revision: string, kinds: Array<ProviderKindDto>, connections: Array<ProviderConf
 
 export type ProviderConfigValueDto = string | Array<string>;
 
-export type ProviderConfigSaveValueDto = { key: string, 
+export type ProviderConfigSaveValueDto = { key: string,
 /**
  * `None` clears the key, so its default applies again.
  */
 value: ProviderConfigValueDto | null, };
 
-export type ProviderConfigSaveRequestDto = { connection: ConnectionId, label?: string, values: Array<ProviderConfigSaveValueDto>, 
+export type ProviderConfigSaveRequestDto = { connection: ConnectionId, label?: string, values: Array<ProviderConfigSaveValueDto>,
 /**
  * The snapshot `revision` the draft was built from: a save of fields another program
  * changed since is a conflict.
  */
 basedOn: string, };
 
-export type ProviderConfigSaveResponseDto = { snapshot: ProviderConfigSnapshotDto, providersResponse: ProvidersResponse, 
+export type ProviderConfigSaveResponseDto = { snapshot: ProviderConfigSnapshotDto, providersResponse: ProvidersResponse,
 /**
  * Where the change became visible, see [`InstallReceipt`]; `null` when it was written but
  * the host shut down before it installed it: the file holds it, no revision shows it.
@@ -159,24 +159,24 @@ export type ProviderConfigFieldFixDto = { key: string, action: WebFixAction, };
 
 export type ProviderConfigCheckResponseDto = { issues: Array<ProviderConfigFieldIssueDto>, fieldFix?: ProviderConfigFieldFixDto, };
 
-export type AddConnectionRequestDto = { source: Source, 
+export type AddConnectionRequestDto = { source: Source,
 /**
  * Defaults to the kind's name, or the location for Git.
  */
-label?: string, 
+label?: string,
 /**
  * For Git: read this WSL distribution instead of this computer.
  */
 wslDistro?: string, };
 
-export type RemoveConnectionRequestDto = { 
+export type RemoveConnectionRequestDto = {
 /**
  * The snapshot `revision` the pane showed: removing a connection another program replaced
  * under the same name is a conflict.
  */
 basedOn: string, source: Source, name: string, };
 
-export type AddConnectionResponseDto = { created: ConnectionId, snapshot: ProviderConfigSnapshotDto, providersResponse: ProvidersResponse, 
+export type AddConnectionResponseDto = { created: ConnectionId, snapshot: ProviderConfigSnapshotDto, providersResponse: ProvidersResponse,
 /**
  * Where the change became visible, see [`InstallReceipt`]; `null` when it was written but
  * the host shut down before it installed it: the file holds it, no revision shows it.
@@ -195,7 +195,7 @@ export type MeetingWeight = "busy" | "tentative" | "none";
 
 export type TextSegment = { "kind": "text", text: string, strong?: boolean, emphasis?: boolean, } | { "kind": "link", text: string, href: string, };
 
-export type ListItem = { 
+export type ListItem = {
 /**
  * 0 for an item of the list itself, 1 for one under such an item, and so on.
  */
@@ -205,11 +205,11 @@ export type DescriptionBlock = { "kind": "paragraph", segments: Array<TextSegmen
 
 export type StackCut = "limit" | "unreadable" | "throttled" | "failed" | "cycle";
 
-export type StackedChange = { 
+export type StackedChange = {
 /**
  * The host's number for it in its repository (GitLab `iid`, GitHub `number`).
  */
-number: number, title: string, 
+number: number, title: string,
 /**
  * Its page: http(s), on the host's web origin, without user info.
  */
@@ -223,63 +223,63 @@ export type ChangeStackNode = { change: StackedChange, above: ChangeStackAbove, 
 
 export type ChangeStackAbove = { changes: Array<ChangeStackNode>, end: ChangeStackEnd, };
 
-export type ChangeStack = { 
+export type ChangeStack = {
 /**
  * The entry's own change as it is now.
  */
-current: StackedChange, 
+current: StackedChange,
 /**
  * What it builds on, from the stack's base up to the change whose source branch it
  * targets; empty when it is the base.
  */
 below: Array<StackedChange>, bottom: ChangeStackBottom, above: ChangeStackAbove, };
 
-export type GitLabEntry = { source: "gitlab", 
+export type GitLabEntry = { source: "gitlab",
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
  * cached or sent.
  */
-connection: string, 
+connection: string,
 /**
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
-id: string, type: GitLabType, timestamp: string, 
+id: string, type: GitLabType, timestamp: string,
 /**
  * The title of what the event is about; absent for a push, which has none.
  */
-title?: string, 
+title?: string,
 /**
  * What the event is about as GitLab names it (`MergeRequest`, `DiffNote`); absent for a
  * push.
  */
-targetType?: string, 
+targetType?: string,
 /**
  * The project the event is in (`project_id`): a merge request's or a comment's project is
  * the merge request's target project. Absent when GitLab sends none.
  */
-projectId?: number, 
+projectId?: number,
 /**
  * The current project path with namespace, looked up after the day cache.
  */
-project?: string, 
+project?: string,
 /**
  * A merge request or issue page on the configured web origin, added with the project.
  */
-webUrl?: string, 
+webUrl?: string,
 /**
  * The merge request the event is about, or the one a comment is on.
  */
-mrIid?: number, 
+mrIid?: number,
 /**
  * The issue the event is about, or the one a comment is on.
  */
-issueIid?: number, branch?: string, commitCount?: number, noteBody?: string, noteFile?: string, noteResolved?: boolean, 
+issueIid?: number, branch?: string, commitCount?: number, noteBody?: string, noteFile?: string, noteResolved?: boolean,
 /**
  * The commit a push (`pushedTo`, `pushedNew`) pushed (`push_data.commit_to`); it folds into
  * that commit.
  */
-pushedCommit?: string, 
+pushedCommit?: string,
 /**
  * Where the merge request the event is about stands among its project's open merge
  * requests now, as of the collection, not on the event's day. Never cached: it is looked
@@ -303,18 +303,18 @@ export type GitHubAction = { "type": "opened", target: Item, } | { "type": "clos
 
 export type GitHubEntry = { source: "github", connection: string, id: string, timestamp: string, repository: string, } & ({ "type": "opened", target: Item, } | { "type": "closed", target: Item, } | { "type": "merged", pullRequest: PullRequestRef, } | { "type": "reviewed", pullRequest: PullRequestRef, state: GitHubReviewState, } | { "type": "commentedOn", target: CommentTarget, body?: string, } | { "type": "committed", sha: string, message?: string, branch: string, webUrl?: string, } | { "type": "released", release: ReleaseRef, });
 
-export type GitCommit = { hash: string, message: string, 
+export type GitCommit = { hash: string, message: string,
 /**
  * The branch HEAD names, on the commit HEAD points at; absent on every other commit.
  */
 branch?: string, gitlabEvent?: GitLabEntry, githubEvent?: Extract<GitHubEntry, { type: 'committed' }>, };
 
-export type GitStash = { 
+export type GitStash = {
 /**
  * The stash's subject as `git stash list` shows it (`On main: wip`, `WIP on main: …`),
  * verbatim: text for people, never read for its parts. Absent when git recorded none.
  */
-message?: string, 
+message?: string,
 /**
  * The commit it was made on: the stash commit's first parent.
  */
@@ -322,112 +322,112 @@ base: string, };
 
 export type GitActivity = { "type": "committed" } & GitCommit | { "type": "stashed" } & GitStash;
 
-export type GitEntry = { source: "git", 
+export type GitEntry = { source: "git",
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
  * cached or sent.
  */
-connection: string, 
+connection: string,
 /**
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
-id: string, timestamp: string, repo: string, 
+id: string, timestamp: string, repo: string,
 /**
  * The author's email: the commit's, or the stash commit's. The user's own work is told
  * apart by it.
  */
 author: string, } & ({ "type": "committed" } & GitCommit | { "type": "stashed" } & GitStash);
 
-export type JiraEntry = { source: "jira", 
+export type JiraEntry = { source: "jira",
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
  * cached or sent.
  */
-connection: string, 
+connection: string,
 /**
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
 id: string, type: JiraEntryType, timestamp: string, key: string, title: string, status: string, issueType: string, fromStatus?: string, toStatus?: string, };
 
-export type OutlookEntry = { source: "outlook", 
+export type OutlookEntry = { source: "outlook",
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
  * cached or sent.
  */
-connection: string, 
+connection: string,
 /**
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
-id: string, timestamp: string, 
+id: string, timestamp: string,
 /**
  * Absent for a meeting without a subject; the UI and the export show a placeholder.
  */
-title?: string, location?: string, organizer?: string, 
+title?: string, location?: string, organizer?: string,
 /**
  * Whether the user organizes it; absent when Outlook did not say (a read it refused).
  */
-isOrganizer?: boolean, durationMinutes: number, busyStatus?: BusyStatus, 
+isOrganizer?: boolean, durationMinutes: number, busyStatus?: BusyStatus,
 /**
  * How the entry counts towards meeting time, from `busy_status`.
  */
-meetingWeight: MeetingWeight, 
+meetingWeight: MeetingWeight,
 /**
  * The description as plain text, without the online-meeting invitation and capped in
  * length.
  */
-description?: string, 
+description?: string,
 /**
  * `description` as paragraphs, headings and lists of text and links, for rendering.
  */
-descriptionBlocks?: Array<DescriptionBlock>, 
+descriptionBlocks?: Array<DescriptionBlock>,
 /**
  * The https link that joins the online meeting (Teams, Zoom, Google Meet, Webex).
  */
 joinUrl?: string, };
 
-export type SystemEntry = { source: "system", 
+export type SystemEntry = { source: "system",
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
  * cached or sent.
  */
-connection: string, 
+connection: string,
 /**
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
 id: string, type: SystemEntryType, timestamp: string, label: string, };
 
-export type CalendarEntry = { source: "calendar", 
+export type CalendarEntry = { source: "calendar",
 /**
  * The connection within its kind, such as `oss`; stamped by the runtime before the entry is
  * cached or sent.
  */
-connection: string, 
+connection: string,
 /**
  * The source's own id for the entry (a commit hash, an event id), unique within its
  * connection: `source`, `connection` and `id` identify an entry.
  */
-id: string, timestamp: string, 
+id: string, timestamp: string,
 /**
  * Absent for a meeting without a subject; the UI and the export show a placeholder.
  */
-title?: string, location?: string, organizer?: string, durationMinutes: number, busyStatus?: BusyStatus, 
+title?: string, location?: string, organizer?: string, durationMinutes: number, busyStatus?: BusyStatus,
 /**
  * How the entry counts towards meeting time, from `busy_status`.
  */
-meetingWeight: MeetingWeight, 
+meetingWeight: MeetingWeight,
 /**
  * The description as plain text, without the online-meeting invitation and capped in
  * length.
  */
-description?: string, 
+description?: string,
 /**
  * `description` as paragraphs, headings and lists of text and links, for rendering.
  */
-descriptionBlocks?: Array<DescriptionBlock>, 
+descriptionBlocks?: Array<DescriptionBlock>,
 /**
  * The https link that joins the online meeting (Teams, Zoom, Google Meet, Webex).
  */
@@ -441,7 +441,7 @@ export type FigmaEntry = { source: "figma", connection: string, id: string, time
 
 export type ActivityEntry = GitEntry | GitLabEntry | GitHubEntry | JiraEntry | OutlookEntry | SystemEntry | CalendarEntry | FigmaEntry;
 
-export type ActivityLogMeta = { generated: string, start: string, end: string, 
+export type ActivityLogMeta = { generated: string, start: string, end: string,
 /**
  * Connections still being checked or collected: the log is partial until this is empty.
  */
@@ -449,7 +449,7 @@ pending?: Array<ConnectionId>, };
 
 export type ConnectionCount = { connection: ConnectionId, count: number, };
 
-export type CollectedActivitySummary = { connections: Array<ConnectionCount>, 
+export type CollectedActivitySummary = { connections: Array<ConnectionCount>,
 /**
  * Git commits that absorbed their GitLab push event.
  */
@@ -463,7 +463,7 @@ export type CollectionFailedResponse = { start: string, end: string, error: stri
 
 export type BackendErrorKind = "noData" | "invalidRequest" | "notFound" | "alreadyExists" | "busy" | "conflict" | "noLocation" | "unprotectable" | "badConfig" | "tooLarge" | "secretStoreUnavailable" | "secretStoreRefused" | "internal";
 
-export type BackendError = { kind: BackendErrorKind, 
+export type BackendError = { kind: BackendErrorKind,
 /**
  * Sent as `error`, the field API error bodies always had.
  */
@@ -479,17 +479,17 @@ export type ExportOutcome = "saved" | "cancelled";
 
 export type LogLevel = "info" | "warn" | "error";
 
-export type LogEntry = { 
+export type LogEntry = {
 /**
  * Monotonic per process, so the UI can track rows across refreshes.
  */
-id: number, timestamp: string, level: LogLevel, 
+id: number, timestamp: string, level: LogLevel,
 /**
  * Area that emitted the entry, e.g. a provider id, `runtime` or `settings`.
  */
 scope: string, message: string, };
 
-export type LogsResponse = { 
+export type LogsResponse = {
 /**
  * Oldest first.
  */
@@ -513,7 +513,7 @@ export type ShownActivity = { "kind": "running" } & ActivityLog | { "kind": "rea
 
 export type CollectAnswer = { stamp: PartStamp, } & ({ "kind": "running" } & ActivityLog | { "kind": "ready" } & ActivityLog | { "kind": "failed" } & CollectionFailedResponse);
 
-export type RecheckAnswer = { stamp: PartStamp, currentOs: SupportedOs, providers: Array<ProviderInfo>, 
+export type RecheckAnswer = { stamp: PartStamp, currentOs: SupportedOs, providers: Array<ProviderInfo>,
 /**
  * Where new secrets are sealed here.
  */
