@@ -534,3 +534,26 @@ fn the_script_keeps_the_history_when_a_stash_base_is_gone() {
 
     assert_eq!(script_subjects(&repo), ["Real commit"]);
 }
+
+/// A symbolic ref that leads to the stash is the stash: none of its commits are listed, also
+/// as a tip recorded before `since`.
+#[cfg(unix)]
+#[test]
+fn the_script_leaves_out_a_ref_that_leads_to_the_stash() {
+    let (home, git) = repo_with_orphaned_stash();
+    let repo = home.path().join("repo");
+    git(&["symbolic-ref", "refs/remotes/origin/stash", "refs/stash"]);
+
+    assert_eq!(script_subjects(&repo), ["Real commit", "stash-only base"]);
+
+    // A stash recorded before `since`, which the script reads as an old tip with its parents.
+    std::fs::write(repo.join("file.txt"), "old aside").unwrap();
+    let status = crate::tests::git_command(&repo)
+        .args(["stash", "push", "-q", "-m", "old"])
+        .env("GIT_AUTHOR_DATE", "2026-03-10T09:00:00+00:00")
+        .env("GIT_COMMITTER_DATE", "2026-01-01T09:00:00+00:00")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(script_subjects(&repo), ["Real commit"]);
+}
