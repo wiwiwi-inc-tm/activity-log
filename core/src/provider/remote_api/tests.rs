@@ -599,14 +599,14 @@ fn identity_answers_become_evidence() {
     let named = |id: &str| {
         Ok(Some(RemoteIdentity {
             id: id.to_string(),
-            username: "jdoe".to_string(),
+            username: Some("jdoe".to_string()),
         }))
     };
     assert_eq!(
         identity_from(
             Ok(json!({ "id": 42, "username": "jdoe" })),
             Integer("id"),
-            "username"
+            Some("username")
         ),
         named("42")
     );
@@ -614,7 +614,7 @@ fn identity_answers_become_evidence() {
         identity_from(
             Ok(json!({ "key": "JIRAUSER10100", "name": "jdoe" })),
             Text("key"),
-            "name"
+            Some("name")
         ),
         named("JIRAUSER10100")
     );
@@ -628,7 +628,7 @@ fn identity_answers_become_evidence() {
         json!([1]),
     ] {
         assert_eq!(
-            identity_from(Ok(nameless.clone()), Integer("id"), "username"),
+            identity_from(Ok(nameless.clone()), Integer("id"), Some("username")),
             Ok(None),
             "{nameless}"
         );
@@ -639,7 +639,7 @@ fn identity_answers_become_evidence() {
         json!({ "key": 42 }),
     ] {
         assert_eq!(
-            identity_from(Ok(nameless.clone()), Text("key"), "name"),
+            identity_from(Ok(nameless.clone()), Text("key"), Some("name")),
             Ok(None),
             "{nameless}"
         );
@@ -648,16 +648,16 @@ fn identity_answers_become_evidence() {
         identity_from(
             Ok(json!({ "id": 7, "username": 3 })),
             Integer("id"),
-            "username"
+            Some("username")
         ),
         Ok(Some(RemoteIdentity {
             id: "7".to_string(),
-            username: String::new(),
+            username: None,
         }))
     );
     for failed in [ApiError::Decode, ApiError::Timeout, ApiError::Unreachable] {
         assert_eq!(
-            identity_from(Err(failed.clone()), Integer("id"), "username"),
+            identity_from(Err(failed.clone()), Integer("id"), Some("username")),
             Err(failed)
         );
     }
@@ -667,7 +667,7 @@ fn identity_answers_become_evidence() {
 fn checks_map_identity_answers() {
     let identity = RemoteIdentity {
         id: "42".to_string(),
-        username: "jdoe".to_string(),
+        username: Some("jdoe".to_string()),
     };
     let verified = identity_check("GitLab", Ok(Some(identity.clone())));
     assert_eq!(verified.outcome.status(), ProviderStatus::Available);
@@ -989,4 +989,35 @@ async fn a_refusal_keeps_its_oauth_code() {
     assert_eq!(refusal("body").await, Some(OAuthRefusal::InsufficientScope));
     assert_eq!(refusal("challenge").await, Some(OAuthRefusal::InvalidToken));
     assert_eq!(refusal("plain").await, None);
+}
+
+#[test]
+fn a_missing_or_empty_user_name_is_none_alike() {
+    use serde_json::json;
+
+    let answers = [
+        json!({ "id": 7 }),
+        json!({ "id": 7, "username": "" }),
+        json!({ "id": 7, "username": null }),
+    ];
+    for answer in answers {
+        assert_eq!(
+            identity_from(Ok(answer), super::IdField::Integer("id"), Some("username")),
+            Ok(Some(RemoteIdentity {
+                id: "7".to_string(),
+                username: None,
+            }))
+        );
+    }
+    assert_eq!(
+        identity_from(
+            Ok(json!({ "accountId": "abc", "name": "ignored" })),
+            super::IdField::Text("accountId"),
+            None
+        ),
+        Ok(Some(RemoteIdentity {
+            id: "abc".to_string(),
+            username: None,
+        }))
+    );
 }

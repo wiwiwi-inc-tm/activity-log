@@ -70,7 +70,7 @@ async fn startup_check_keeps_the_identity_evidence_from_figma_me() {
             None,
             IdentityEvidence::Verified(RemoteIdentity {
                 id: "1001".into(),
-                username: "ada".into(),
+                username: Some("ada".into()),
             }),
         ),
         (
@@ -148,7 +148,7 @@ async fn a_tabs_only_connection_accepts_open_tabs_or_a_recent_book_for_the_verif
     let write_book = |id: &str, days_old: i64| {
         let principal = RemoteIdentity {
             id: id.into(),
-            username: "ada".into(),
+            username: Some("ada".into()),
         };
         let book = file_book::path(&context, &principal).unwrap();
         let bytes = serde_json::to_vec(&serde_json::json!({

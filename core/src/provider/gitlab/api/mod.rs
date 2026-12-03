@@ -86,7 +86,7 @@ impl GitLabApi {
         identity_from(
             self.get_json(self.endpoint(&["user"])).await,
             IdField::Integer("id"),
-            "username",
+            Some("username"),
         )
     }
 }

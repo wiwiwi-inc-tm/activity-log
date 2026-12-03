@@ -41,6 +41,14 @@ impl ProviderConfig {
             .ok_or_else(|| anyhow!("Missing provider config: {}", key.name()))
     }
 
+    /// An `[optional]` value: `None` when unset or blank, else trimmed.
+    pub fn optional(&self, key: ProviderConfigKey) -> Option<String> {
+        self.get(key)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    }
+
     pub fn bool(&self, key: ProviderConfigKey) -> bool {
         self.get(key).and_then(parse_bool).unwrap_or(false)
     }
@@ -68,6 +76,11 @@ impl ProviderConfig {
     pub fn fingerprint(&self, requirements: &[ProviderConfigKey]) -> Result<u64, &'static str> {
         let mut text = String::new();
         for key in requirements.iter().filter(|key| !key.is_secret()) {
+            // An unset optional key writes nothing, so a key added later leaves the fingerprint
+            // of every connection without it as it was.
+            if key.optional && self.optional(*key).is_none() {
+                continue;
+            }
             let value = self.values.get(key.name).map(String::as_str).unwrap_or("");
             let value = match key.shape {
                 ProviderConfigShape::Single(ProviderConfigValueType::Url) => {
