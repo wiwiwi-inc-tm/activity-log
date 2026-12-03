@@ -35,7 +35,8 @@ pub fn select(
         return None;
     }
     if let Some(problem @ (ProviderProblem::Refused | ProviderProblem::ScopeMissing)) = info.problem
-        && let Some(setup) = super::adapter(connection.source()).credential_setup()
+        && let Some(setup) =
+            super::adapter(connection.source()).credential_setup(connection.values())
     {
         add_hint(info, &setup.recovery_hint(problem));
         return setup

@@ -9,7 +9,7 @@ use crate::{
         CredentialSetup,
         connection::Instances,
         provider_check_result::ProviderCheckResult,
-        provider_config::{ConfigBinding, ProviderConfigKey},
+        provider_config::{ConfigBinding, ConfigSource, ProviderConfigKey},
         provider_context::ProviderContext,
     },
 };
@@ -55,8 +55,17 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
 
-    fn credential_setup(&self) -> Option<&'static CredentialSetup> {
+    /// Where and how to create the kind's token, for a connection with `values` (a kind may
+    /// have one per way of signing in, as Jira Cloud and Data Center do).
+    fn credential_setup(&self, _values: &dyn ConfigSource) -> Option<&'static CredentialSetup> {
         None
+    }
+
+    /// What is wrong with `values` together, beyond each value's own check: each issue at the
+    /// setting to change. The settings check of a draft reports them; the startup check refuses
+    /// the same values before sending anything.
+    fn config_issues(&self, _values: &dyn ConfigSource) -> Vec<(ProviderConfigKey, &'static str)> {
+        Vec::new()
     }
 
     /// Help for a field that applies independently of its configured value.

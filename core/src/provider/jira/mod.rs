@@ -36,7 +36,10 @@ crate::provider! {
                 .map(|entries| entries.into_activity_entries())
         }
 
-        fn credential_setup(&self) -> Option<&'static crate::provider::CredentialSetup> {
+        fn credential_setup(
+            &self,
+            _values: &dyn crate::provider::provider_config::ConfigSource,
+        ) -> Option<&'static crate::provider::CredentialSetup> {
             Some(&config::CREDENTIAL_SETUP)
         }
 

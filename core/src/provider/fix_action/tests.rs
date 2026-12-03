@@ -4,8 +4,17 @@ use crate::{
         ConnectionId, LocalApp, LocalFixTarget, ProviderFixAction, ProviderInfo, ProviderProblem,
         ProviderStatus, Source, SupportedOs, SystemSettingsPane, WebFixAction,
     },
-    provider::connection::{Connection, ConnectionLocation},
+    provider::connection::{Connection, ConnectionLocation, ConnectionValues},
 };
+
+/// Values of a connection that sets only `set`.
+fn values(set: &[(&str, &str)]) -> ConnectionValues {
+    ConnectionValues::new(
+        set.iter()
+            .map(|(key, value)| ((*key).to_string(), Some((*value).to_string())))
+            .collect(),
+    )
+}
 
 #[test]
 fn calendar_guides_use_the_approved_public_destinations_and_explain_link_access() {
@@ -226,7 +235,7 @@ fn token_pages_use_the_provider_web_address_and_declared_permissions() {
     use std::collections::BTreeMap;
 
     let github = super::super::adapter(&Source::Github)
-        .credential_setup()
+        .credential_setup(&values(&[]))
         .unwrap();
     let WebFixAction::CreateToken {
         url,
@@ -320,7 +329,9 @@ fn token_pages_use_the_provider_web_address_and_declared_permissions() {
             ],
         ),
     ] {
-        let setup = super::super::adapter(&source).credential_setup().unwrap();
+        let setup = super::super::adapter(&source)
+            .credential_setup(&values(&[]))
+            .unwrap();
         let Some(WebFixAction::CreateToken {
             url,
             instructions,
@@ -359,8 +370,18 @@ fn token_recipes_match_the_registered_account_secrets_and_url_keys() {
             .copied()
             .filter(|key| key.is_secret() && key.account)
             .collect::<Vec<_>>();
-        let setup = provider.credential_setup();
+        // The kind's default way in (no optional value set) creates its token where the token
+        // is bound to; another way in (an email set: Jira Cloud) may use a page of its own.
+        let setup = provider.credential_setup(&values(&[]));
         assert_eq!(setup.is_some(), !account_secrets.is_empty(), "{source}");
+        let with_optional: Vec<(&str, &str)> = keys
+            .iter()
+            .filter(|key| key.optional)
+            .map(|key| (key.name, "someone@example.com"))
+            .collect();
+        if let Some(other) = provider.credential_setup(&values(&with_optional)) {
+            assert_eq!(account_secrets, [other.token], "{source}");
+        }
         if let Some(setup) = setup {
             assert_eq!(account_secrets, [setup.token], "{source}");
             let is_bound_url = |key: &crate::provider::provider_config::ProviderConfigKey| {
