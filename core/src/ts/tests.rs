@@ -199,3 +199,13 @@ fn names_the_desktop_commands_and_events() {
         "export const RUNTIME_EVENTS = [\"state\", \"activity\", \"providers\", \"ping\"] as const\n"
     ));
 }
+
+#[test]
+fn no_generated_line_ends_in_a_space() {
+    let output = activity_typescript();
+    let trailing = output
+        .lines()
+        .filter(|line| line.ends_with(char::is_whitespace))
+        .collect::<Vec<_>>();
+    assert!(trailing.is_empty(), "{trailing:#?}");
+}
