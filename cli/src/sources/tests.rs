@@ -293,3 +293,13 @@ fn adding_figma_prompts_for_a_hidden_token_and_file_and_team_lists() {
         Some(r#"["https://www.figma.com/files/team/100001/Design","200002"]"#)
     );
 }
+
+/// Piped answers that stop after the last required one leave the optional questions after
+/// it unanswered instead of failing the setup.
+#[test]
+fn piped_answers_may_stop_after_the_last_required_one() {
+    let mut piped = Lines(&b"test-figma-token\n"[..]);
+    let values = ask_values(&Source::Figma, &mut piped).unwrap();
+    let keys: Vec<_> = values.iter().map(|(key, _)| key.name).collect();
+    assert_eq!(keys, ["FIGMA_TOKEN"]);
+}
