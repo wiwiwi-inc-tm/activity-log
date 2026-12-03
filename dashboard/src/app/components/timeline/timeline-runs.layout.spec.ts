@@ -13,13 +13,13 @@ import { openApp } from '../../testing/app'
 const at = (hour: number, minute: number): string =>
   new Date(2026, 4, 18, hour, minute).toISOString()
 
-function autosave(id: string, hour: number, minute: number): FigmaEntry {
+function autosave(id: string, hour: number, minute: number, project = 'Foundations'): FigmaEntry {
   return {
     ...figmaEntries.edited,
     id: `FILEkey0001:version:${id}`,
     versionId: id,
     timestamp: at(hour, minute),
-    project: 'Foundations',
+    project,
     runStart: { kind: 'afterVersion', versionId: '90' },
   }
 }
@@ -65,7 +65,10 @@ function afterPaint(): Promise<void> {
   return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)))
 }
 
-async function open(width: number): Promise<MockBackendTransport> {
+async function open(width: number, project?: string): Promise<MockBackendTransport> {
+  const entries = project
+    ? [autosave('12', 11, 12, project), autosave('11', 10, 31, project), commit]
+    : [...run, commit]
   await page.viewport(width, 800)
   const backend = new MockBackendTransport()
   backend.providersResponse = {
@@ -75,8 +78,8 @@ async function open(width: number): Promise<MockBackendTransport> {
       { ...providerInfo[0]!, connection: { source: 'figma', name: 'design' }, label: 'Figma' },
     ],
   }
-  backend.activityResponse = log([...run, commit])
-  backend.activityResponses = [log([...run, commit])]
+  backend.activityResponse = log(entries)
+  backend.activityResponses = [log(entries)]
   await openApp('/timeline?from=2026-05-18&to=2026-05-18', { backend })
   await expect.poll(() => row(runKey)).not.toBeNull()
   await expect.poll(() => document.querySelector('.day-rise')).toBeNull()
@@ -102,6 +105,20 @@ describe('a run of autosaves in the Timeline', () => {
       expect(Math.abs(box.height - other.getBoundingClientRect().height)).toBeLessThanOrEqual(1)
     })
   }
+
+  it('keeps the run’s times whole on a phone and cuts the project instead', async () => {
+    await open(390, 'Foundations, shared components and the marketing site')
+    const button = row(runKey)!
+    const span = button.querySelector<HTMLElement>('.run-span')!
+    const meta = button.querySelector<HTMLElement>('.entry-meta-text')!
+
+    expect(span.textContent?.trim()).toMatch(/^\d{2}:\d{2}–\d{2}:\d{2}$/)
+    expect(span.scrollWidth).toBeLessThanOrEqual(span.clientWidth + 1)
+    expect(span.getBoundingClientRect().right).toBeLessThanOrEqual(
+      button.getBoundingClientRect().right
+    )
+    expect(meta.scrollWidth).toBeGreaterThan(meta.clientWidth)
+  })
 
   it('keeps its row, with no removal left behind, as a newer autosave joins it', async () => {
     const backend = await open(1280)
