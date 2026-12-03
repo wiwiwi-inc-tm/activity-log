@@ -102,19 +102,41 @@ pub(crate) enum Myself {
     CloudAccount,
 }
 
-/// A Jira Cloud search page as it arrived: the account Jira says it read it as, and its body,
-/// which is decoded only once the account has been compared, so a page of another account is a
-/// change of account whatever its body holds.
-pub(crate) struct CloudPage {
-    /// `X-AAccountId`, when present and not blank.
-    pub account: Option<String>,
-    body: Value,
+/// Why a Jira Cloud search page was not taken: the request failed, or its headers say it was
+/// not read as the verified account. The headers are read before the body, so a page of another
+/// account is told whatever its body holds.
+#[derive(Debug)]
+pub(crate) enum CloudPageError {
+    Response(JiraResponseError),
+    Account(PageAccount),
 }
 
-impl CloudPage {
-    pub(crate) fn decode(self) -> Result<JiraCloudSearchResponse, ApiError> {
-        serde_json::from_value(self.body).map_err(|_| ApiError::Decode)
+/// What a Cloud page's `X-AAccountId` said, when it was not the verified account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PageAccount {
+    /// None, or a blank one.
+    Missing,
+    /// Another account than the verified one.
+    Other(String),
+}
+
+impl From<JiraResponseError> for CloudPageError {
+    fn from(error: JiraResponseError) -> Self {
+        Self::Response(error)
     }
+}
+
+impl From<ApiError> for CloudPageError {
+    fn from(error: ApiError) -> Self {
+        Self::Response(JiraResponseError::Remote(error))
+    }
+}
+
+/// Jira's own header for an unauthenticated answer (Data Center; Cloud does not send it).
+fn anonymous(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-ausername")
+        .is_some_and(|user| user == "anonymous")
 }
 
 pub(crate) struct JiraApi {
@@ -185,10 +207,7 @@ impl JiraApi {
             .remote
             .get_json_with_headers(url, Retry::OnceShort)
             .await?;
-        if headers
-            .get("x-ausername")
-            .is_some_and(|user| user == "anonymous")
-        {
+        if anonymous(&headers) {
             return Err(JiraResponseError::Anonymous);
         }
         Ok((value, headers))
@@ -212,12 +231,14 @@ impl JiraApi {
     }
 
     /// One Jira Cloud search page: the first without a token, then each by the token the page
-    /// before named.
+    /// before named. It is taken only as `verified`'s, told by its `X-AAccountId` before its body
+    /// is read.
     pub(crate) async fn search_cloud(
         &self,
         jql: &str,
         token: Option<&str>,
-    ) -> Result<CloudPage, JiraResponseError> {
+        verified: &str,
+    ) -> Result<JiraCloudSearchResponse, CloudPageError> {
         let mut url = self.endpoint(&["search", "jql"]);
         {
             let mut query = url.query_pairs_mut();
@@ -230,17 +251,27 @@ impl JiraApi {
                 query.append_pair("nextPageToken", token);
             }
         }
-        let (value, headers) = self.get_json(url).await?;
-        let account = headers
-            .get("x-aaccountid")
-            .and_then(|value| value.to_str().ok())
-            .map(str::trim)
-            .filter(|account| !account.is_empty())
-            .map(str::to_string);
-        Ok(CloudPage {
-            account,
-            body: value,
-        })
+        let (value, _) = self
+            .remote
+            .get_json_checked::<Value, _>(url, Retry::OnceShort, |headers| {
+                if anonymous(headers) {
+                    return Err(CloudPageError::Response(JiraResponseError::Anonymous));
+                }
+                let account = headers
+                    .get("x-aaccountid")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::trim)
+                    .filter(|account| !account.is_empty());
+                match account {
+                    None => Err(CloudPageError::Account(PageAccount::Missing)),
+                    Some(account) if account != verified => Err(CloudPageError::Account(
+                        PageAccount::Other(account.to_string()),
+                    )),
+                    Some(_) => Ok(()),
+                }
+            })
+            .await??;
+        serde_json::from_value(value).map_err(|_| ApiError::Decode.into())
     }
 
     /// Who the token belongs to: Data Center's `key` and `name`, Cloud's `accountId` (Cloud

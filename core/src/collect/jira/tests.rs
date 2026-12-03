@@ -820,3 +820,43 @@ async fn a_page_of_another_account_is_a_change_of_account_whatever_its_body_hold
         })
     ));
 }
+
+#[tokio::test]
+async fn a_page_of_another_account_is_a_change_of_account_even_when_it_is_no_json() {
+    let (result, _server) = cloud_collect(|_| {
+        Reply::html(200, "<html>temporarily unavailable</html>")
+            .with_header("X-AAccountId", "another-account")
+    })
+    .await;
+    let error = result.unwrap_err();
+    assert_eq!(
+        crate::provider::source_failure::collection_identity_of(&error, ProviderProblem::Refused),
+        verified("another-account")
+    );
+    assert_eq!(
+        problem_of(&error),
+        Some(ClassifiedProblem::plain(ProviderProblem::Refused))
+    );
+
+    // Without the header there is no evidence; read as the verified account it is unreadable.
+    let (result, _server) =
+        cloud_collect(|_| Reply::html(200, "<html>temporarily unavailable</html>")).await;
+    assert_eq!(
+        result
+            .unwrap_err()
+            .downcast_ref::<super::CloudSearchError>(),
+        Some(&super::CloudSearchError::NoAccountEvidence)
+    );
+    let (result, _server) = cloud_collect(|_| {
+        Reply::html(200, "<html>temporarily unavailable</html>")
+            .with_header("X-AAccountId", ACCOUNT)
+    })
+    .await;
+    assert!(matches!(
+        result.unwrap_err().downcast_ref::<RemoteFailure>(),
+        Some(RemoteFailure {
+            error: ApiError::Decode,
+            ..
+        })
+    ));
+}

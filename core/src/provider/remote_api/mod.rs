@@ -1,7 +1,7 @@
 //! Shared HTTP plumbing keeps credentials on the configured origin, builds paths from
 //! segments and sends remote failures through `remote_error`.
 
-use std::time::Duration;
+use std::{convert::Infallible, time::Duration};
 
 use chrono::{DateTime, Utc};
 use reqwest::{
@@ -239,12 +239,37 @@ impl RemoteClient {
         QueryAnswer::read(response, &self.secrets()).map_err(PostJsonError::from)
     }
 
+    /// [`Self::get_json_with_headers`], with `check` run on a successful answer's headers before
+    /// its body is read: what it refuses is `Ok(Err(…))`, whatever the body would have held. A
+    /// failed answer is classified as any other, without `check`.
+    pub(crate) async fn get_json_checked<T: DeserializeOwned, E>(
+        &self,
+        url: Url,
+        retry: Retry,
+        check: impl FnOnce(&HeaderMap) -> Result<(), E>,
+    ) -> Result<Result<(T, HeaderMap), E>, ApiError> {
+        self.request_checked(Request::Get, url, retry, check).await
+    }
+
     async fn request_json<T: DeserializeOwned>(
         &self,
         request: Request,
         url: Url,
         retry: Retry,
     ) -> Result<(T, HeaderMap), ApiError> {
+        let Ok(answer) = self
+            .request_checked(request, url, retry, |_| Ok::<(), Infallible>(()))
+            .await?;
+        Ok(answer)
+    }
+
+    async fn request_checked<T: DeserializeOwned, E>(
+        &self,
+        request: Request,
+        url: Url,
+        retry: Retry,
+        check: impl FnOnce(&HeaderMap) -> Result<(), E>,
+    ) -> Result<Result<(T, HeaderMap), E>, ApiError> {
         // Only `endpoint` builds URLs, so this holds; it keeps the credentials at home if a
         // caller ever changes that.
         if url.origin() != self.base.origin() {
@@ -273,7 +298,7 @@ impl RemoteClient {
             let retried = async {
                 tokio::time::sleep(wait).await;
                 let response = self.send(&request, &url).await?;
-                self.read_response(response, Utc::now()).await
+                self.read_response(response, Utc::now(), check).await
             };
             return match fallback {
                 Some((left, busy)) => tokio::time::timeout(left, retried)
@@ -282,7 +307,7 @@ impl RemoteClient {
                 None => retried.await,
             };
         }
-        self.read_response(response, received_at).await
+        self.read_response(response, received_at, check).await
     }
 
     async fn send(&self, request: &Request, url: &Url) -> Result<Response, ApiError> {
@@ -301,11 +326,12 @@ impl RemoteClient {
             .map_err(|err| ApiError::from_transport(&err))
     }
 
-    async fn read_response<T: DeserializeOwned>(
+    async fn read_response<T: DeserializeOwned, E>(
         &self,
         response: Response,
         received_at: DateTime<Utc>,
-    ) -> Result<(T, HeaderMap), ApiError> {
+        check: impl FnOnce(&HeaderMap) -> Result<(), E>,
+    ) -> Result<Result<(T, HeaderMap), E>, ApiError> {
         let status = response.status();
         let headers = response.headers().clone();
         if !status.is_success() {
@@ -318,12 +344,15 @@ impl RemoteClient {
                 &self.secrets(),
             ));
         }
+        if let Err(refused) = check(&headers) {
+            return Ok(Err(refused));
+        }
         let body = response
             .bytes()
             .await
             .map_err(|err| ApiError::from_transport(&err))?;
         let value = serde_json::from_slice(&body).map_err(|_| ApiError::Decode)?;
-        Ok((value, headers))
+        Ok(Ok((value, headers)))
     }
 }
 
