@@ -463,3 +463,51 @@ fn credential_recovery_uses_the_same_permissions_on_web_and_desktop() {
         }
     }
 }
+
+#[test]
+fn a_refused_jira_token_links_to_the_page_of_its_way_in() {
+    let config = crate::settings::ConfigFile::parse(
+        "config.toml",
+        b"[[jira]]\nlabel = 'Server'\nurl = 'https://jira.example.org/jira'\ntoken = 'example-secret'\n\n[[jira]]\nlabel = 'Cloud'\nurl = 'https://example.atlassian.net'\ntoken = 'example-secret'\nemail = 'someone@example.com'\n",
+    )
+    .unwrap();
+    let connections = config.connections().connections;
+    for (connection, expected) in [
+        (
+            &connections[0],
+            "https://jira.example.org/jira/secure/ViewProfile.jspa",
+        ),
+        (
+            &connections[1],
+            "https://id.atlassian.com/manage-profile/security/api-tokens",
+        ),
+    ] {
+        let mut info = ProviderInfo {
+            connection: connection.id.clone(),
+            label: connection.label.clone(),
+            wsl_distro: None,
+            status: ProviderStatus::Unavailable,
+            usable: false,
+            supported_os: vec![SupportedOs::Linux],
+            reason: None,
+            problem: Some(ProviderProblem::Refused),
+            fix_action: None,
+            recheckable: true,
+            checked_at: "2026-12-03T00:00:00Z".into(),
+        };
+        let action = select(
+            FixSurface::Web,
+            &SupportedOs::Linux,
+            connection,
+            &mut info,
+            None,
+        );
+        let Some(ProviderFixAction::Web {
+            action: WebFixAction::CreateToken { url, .. },
+        }) = action
+        else {
+            panic!("expected token recovery for {}", connection.label);
+        };
+        assert_eq!(url, expected);
+    }
+}

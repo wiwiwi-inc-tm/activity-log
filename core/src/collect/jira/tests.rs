@@ -573,3 +573,216 @@ fn an_edit_right_after_a_status_change_is_its_own_entry() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].entry_type, JiraEntryType::IssueUpdated);
 }
+
+const ACCOUNT: &str = "5b10ac8d82e05b22cc7d4ef5";
+
+fn verified(account: &str) -> crate::model::IdentityEvidence {
+    crate::model::IdentityEvidence::Verified(crate::model::RemoteIdentity {
+        id: account.to_string(),
+        username: None,
+    })
+}
+
+/// A Jira Cloud collection of March against a loopback TLS server answering `reply`, as the
+/// startup check's verified account.
+async fn cloud_collect(
+    reply: impl Fn(&crate::provider::remote_api::test_server::Request) -> Reply + Send + 'static,
+) -> (anyhow::Result<Vec<crate::model::JiraEntry>>, TestServer) {
+    let server = TestServer::start_tls(reply);
+    let config = JiraConfig {
+        url: server.url.clone(),
+        token: TOKEN.to_string(),
+        insecure: false,
+        email: Some("someone@example.com".to_string()),
+    };
+    let api = crate::provider::jira::api::JiraApi::with_client(
+        &config,
+        crate::provider::remote_api::test_server::tls_client_builder(),
+    )
+    .unwrap();
+    let result = super::collect_with(&api, &march(), &verified(ACCOUNT)).await;
+    (result, server)
+}
+
+/// A Cloud search page of `keys`, with `next` as its token, read as `ACCOUNT`.
+fn cloud_page(keys: &[&str], next: Option<&str>, is_last: Option<bool>) -> Reply {
+    let issues: Vec<_> = keys.iter().map(|key| issue_json(key)).collect();
+    let mut page = json!({ "issues": issues });
+    if let Some(next) = next {
+        page["nextPageToken"] = json!(next);
+    }
+    if let Some(is_last) = is_last {
+        page["isLast"] = json!(is_last);
+    }
+    Reply::json(200, page.to_string()).with_header("X-AAccountId", ACCOUNT)
+}
+
+#[tokio::test]
+async fn a_cloud_search_follows_its_page_tokens() {
+    let (result, server) = cloud_collect(|request| match request.query("nextPageToken") {
+        None => cloud_page(&["ABC-1"], Some("t1"), Some(false)),
+        Some(token) if token == "t1" => cloud_page(&[], Some("t2"), Some(false)),
+        Some(token) if token == "t2" => cloud_page(&["ABC-2"], None, None),
+        Some(_) => Reply::json(400, "{}"),
+    })
+    .await;
+
+    let keys: Vec<_> = result.unwrap().into_iter().map(|entry| entry.key).collect();
+    assert_eq!(keys, ["ABC-1", "ABC-2"]);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        assert_eq!(request.path(), "/rest/api/3/search/jql");
+        assert_eq!(
+            request.query("fields").as_deref(),
+            Some("summary,status,issuetype,created,updated")
+        );
+        assert_eq!(request.query("expand").as_deref(), Some("changelog"));
+        assert_eq!(request.query("startAt"), None);
+    }
+    assert_eq!(requests[1].query("nextPageToken").as_deref(), Some("t1"));
+}
+
+#[tokio::test]
+async fn a_last_cloud_page_ends_the_search_even_with_a_token() {
+    let (result, server) = cloud_collect(|_| cloud_page(&["ABC-1"], Some("t1"), Some(true))).await;
+    assert_eq!(result.unwrap().len(), 1);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_cloud_page_that_promises_more_without_a_token_fails() {
+    for token in [None, Some(" ")] {
+        let (result, _server) =
+            cloud_collect(move |_| cloud_page(&["ABC-1"], token, Some(false))).await;
+        let error = result.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<super::CloudSearchError>(),
+            Some(&super::CloudSearchError::NoNextPage),
+            "{token:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_a_repeated_cloud_token_is_out_of_step() {
+    // The same issues again under fresh tokens are kept once; the token sent twice stops it.
+    let (result, server) = cloud_collect(|request| match request.query("nextPageToken") {
+        None => cloud_page(&["ABC-1"], Some("t1"), None),
+        Some(token) if token == "t1" => cloud_page(&["ABC-1"], Some("t2"), None),
+        Some(_) => cloud_page(&["ABC-1"], Some("t1"), None),
+    })
+    .await;
+    let error = result.unwrap_err();
+    assert!(error.is::<super::PagesOutOfStep>(), "{error:#}");
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn a_cloud_search_that_never_ends_stops_at_its_page_budget() {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (result, server) = cloud_collect(move |_| {
+        let token = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        cloud_page(&[], Some(&format!("t{token}")), Some(false))
+    })
+    .await;
+    let error = result.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<super::CloudSearchError>(),
+        Some(&super::CloudSearchError::PageLimit)
+    );
+    assert!(!error.is::<super::PagesOutOfStep>());
+    assert_eq!(server.requests().len(), super::CLOUD_PAGE_LIMIT);
+}
+
+#[tokio::test]
+async fn a_cloud_page_without_account_evidence_fails_without_a_problem_of_its_own() {
+    for header in [None, Some(" ")] {
+        let (result, _server) = cloud_collect(move |_| {
+            let reply = Reply::json(200, json!({ "issues": [issue_json("ABC-1")] }).to_string());
+            match header {
+                Some(value) => reply.with_header("X-AAccountId", value),
+                None => reply,
+            }
+        })
+        .await;
+        let error = result.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<super::CloudSearchError>(),
+            Some(&super::CloudSearchError::NoAccountEvidence)
+        );
+        // No refusal: the entries already shown stay theirs.
+        assert_eq!(problem_of(&error), None);
+    }
+}
+
+#[tokio::test]
+async fn a_cloud_page_read_as_another_account_is_a_change_of_account() {
+    let (result, _server) = cloud_collect(|_| {
+        Reply::json(200, json!({ "issues": [issue_json("ABC-1")] }).to_string())
+            .with_header("X-AAccountId", "another-account")
+    })
+    .await;
+    let error = result.unwrap_err();
+    assert_eq!(
+        problem_of(&error),
+        Some(ClassifiedProblem::plain(ProviderProblem::Refused))
+    );
+    assert_eq!(
+        crate::provider::source_failure::collection_identity_of(&error, ProviderProblem::Refused),
+        verified("another-account")
+    );
+}
+
+#[tokio::test]
+async fn a_cloud_collection_needs_the_verified_account() {
+    let server = TestServer::start_tls(|_| cloud_page(&["ABC-1"], None, None));
+    let config = JiraConfig {
+        url: server.url.clone(),
+        token: TOKEN.to_string(),
+        insecure: false,
+        email: Some("someone@example.com".to_string()),
+    };
+    let api = crate::provider::jira::api::JiraApi::with_client(
+        &config,
+        crate::provider::remote_api::test_server::tls_client_builder(),
+    )
+    .unwrap();
+    let error = super::collect_with(&api, &march(), &crate::model::IdentityEvidence::None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<super::CloudSearchError>(),
+        Some(&super::CloudSearchError::NoAccountEvidence)
+    );
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_cloud_connection_over_http_is_refused_before_any_search() {
+    let server = TestServer::start(|_| cloud_page(&["ABC-1"], None, None));
+    let connection = Connection::new(
+        ConnectionId::new(Source::Jira, "work"),
+        "Work Jira",
+        ConnectionLocation::Local,
+        ConnectionValues::new(
+            [
+                ("JIRA_URL".to_string(), Some(server.url.clone())),
+                ("JIRA_TOKEN".to_string(), Some(TOKEN.to_string())),
+                (
+                    "JIRA_EMAIL".to_string(),
+                    Some("someone@example.com".to_string()),
+                ),
+            ]
+            .into(),
+        ),
+    );
+    let mut context = ProviderContext::for_connection(&connection, JiraConfig::requirements());
+    context.with_typed::<JiraConfig>().unwrap();
+    let error = collect_jira(&march(), &context).await.unwrap_err();
+    assert_eq!(
+        problem_of(&error),
+        Some(ClassifiedProblem::plain(ProviderProblem::NotConfigured))
+    );
+    assert!(server.requests().is_empty());
+}

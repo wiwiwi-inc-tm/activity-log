@@ -1,4 +1,5 @@
 pub(crate) mod jira_changelog;
+pub(crate) mod jira_cloud_search_response;
 pub mod jira_entry;
 pub mod jira_entry_type;
 pub(crate) mod jira_history;

@@ -175,6 +175,9 @@ pub fn problem_of(err: &anyhow::Error) -> Option<ClassifiedProblem> {
         if let Some(failure) = cause.downcast_ref::<SourceFailure>() {
             return Some(failure.classification);
         }
+        if cause.is::<crate::provider::jira::access::JiraModeProblem>() {
+            return Some(ClassifiedProblem::plain(ProviderProblem::NotConfigured));
+        }
         // The key store gave no key, whatever it took: never a slow server or a timeout.
         if cause.is::<crate::secrets::StoreError>() {
             return Some(ClassifiedProblem::plain(ProviderProblem::SecretUnavailable));

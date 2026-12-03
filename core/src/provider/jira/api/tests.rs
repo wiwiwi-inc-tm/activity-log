@@ -52,6 +52,7 @@ fn endpoints_sit_below_the_context_path() {
         url: "https://example.org/jira//".to_string(),
         token: TOKEN.to_string(),
         insecure: false,
+        email: None,
     };
     let api = JiraApi::new(&config).unwrap();
     assert_eq!(
@@ -353,4 +354,181 @@ async fn check_busy_retry(
 
     let result = with_startup_timeout(JiraProvider.startup_check(context), timeout).await;
     (result, server)
+}
+
+const EMAIL: &str = "someone@example.com";
+
+fn cloud_config(url: &str) -> JiraConfig {
+    JiraConfig {
+        url: url.to_string(),
+        token: TOKEN.to_string(),
+        insecure: false,
+        email: Some(EMAIL.to_string()),
+    }
+}
+
+/// The startup check of a Cloud connection (an email set) against a loopback TLS server.
+async fn cloud_check(
+    reply: impl Fn(&crate::provider::remote_api::test_server::Request) -> Reply + Send + 'static,
+) -> (
+    crate::provider::provider_check_result::ProviderCheckResult,
+    TestServer,
+) {
+    let server = TestServer::start_tls(reply);
+    let api = JiraApi::with_client(
+        &cloud_config(&server.url),
+        crate::provider::remote_api::test_server::tls_client_builder(),
+    )
+    .unwrap();
+    (crate::provider::jira::check(&api).await, server)
+}
+
+#[tokio::test]
+async fn a_cloud_check_signs_in_with_basic_auth_and_names_the_account_id() {
+    let (result, server) = cloud_check(|_| {
+        Reply::json(
+            200,
+            r#"{"accountId":"5b10ac8d82e05b22cc7d4ef5","displayName":"Someone","emailAddress":null}"#,
+        )
+    })
+    .await;
+
+    assert_eq!(result.outcome.status(), ProviderStatus::Available);
+    assert_eq!(
+        result.identity,
+        IdentityEvidence::Verified(RemoteIdentity {
+            id: "5b10ac8d82e05b22cc7d4ef5".into(),
+            username: None,
+        })
+    );
+    let requests = server.requests();
+    assert_eq!(requests[0].path(), "/rest/api/3/myself");
+    use base64::Engine;
+    let expected = base64::engine::general_purpose::STANDARD.encode(format!("{EMAIL}:{TOKEN}"));
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some(format!("Basic {expected}").as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_cloud_answer_without_an_account_id_is_refused() {
+    for body in [
+        r#"{"key":"JIRAUSER10100","name":"jdoe"}"#,
+        r#"{"accountId":" "}"#,
+        r#"{"accountId":7}"#,
+    ] {
+        let (result, _server) = cloud_check(move |_| Reply::json(200, body)).await;
+        assert_eq!(
+            result.outcome.problem(),
+            Some(ProviderProblem::Refused),
+            "{body}"
+        );
+        assert_eq!(result.identity, IdentityEvidence::None);
+    }
+}
+
+#[tokio::test]
+async fn a_cloud_refusal_keeps_its_kind_and_denies_the_account() {
+    let (refused, _server) = cloud_check(|_| Reply::json(401, "{}")).await;
+    assert_eq!(refused.outcome.problem(), Some(ProviderProblem::Refused));
+    assert_eq!(refused.identity, IdentityEvidence::Denied);
+
+    let (busy, _server) =
+        cloud_check(|_| Reply::json(503, "{}").with_header("Retry-After", "60")).await;
+    assert_eq!(busy.outcome.problem(), Some(ProviderProblem::Throttled));
+    assert_eq!(busy.identity, IdentityEvidence::None);
+}
+
+#[tokio::test]
+async fn an_email_on_a_data_center_site_points_at_the_mode() {
+    // Data Center has no REST v3: `/myself` there is not found.
+    let (result, _server) = cloud_check(|_| Reply::json(404, "{}")).await;
+    assert_eq!(
+        result.outcome.problem(),
+        Some(ProviderProblem::NotConfigured)
+    );
+    assert_eq!(result.identity, IdentityEvidence::None);
+}
+
+#[tokio::test]
+async fn a_cloud_account_without_an_email_points_at_the_email() {
+    let (runtime, _server) =
+        check(|| Reply::json(200, r#"{"accountId":"5b10ac8d82e05b22cc7d4ef5"}"#)).await;
+    assert_eq!(runtime.info().problem, Some(ProviderProblem::NotConfigured));
+    assert_eq!(runtime.identity(), &IdentityEvidence::None);
+}
+
+#[tokio::test]
+async fn a_data_center_404_stays_a_plain_failure() {
+    let (runtime, _server) = check(|| Reply::json(404, "{}")).await;
+    assert_ne!(runtime.info().problem, Some(ProviderProblem::NotConfigured));
+}
+
+#[tokio::test]
+async fn mode_problems_are_reported_before_anything_is_sent() {
+    let server = TestServer::start(|_| Reply::json(200, r#"{"key":"x"}"#));
+    for (url, email, insecure) in [
+        // A Cloud site without its email.
+        ("https://example.atlassian.net".to_string(), None, None),
+        // Cloud over plain http.
+        (server.url.clone(), Some(EMAIL), None),
+        // Cloud with certificate checks off.
+        (
+            server.url.replace("http://", "https://"),
+            Some(EMAIL),
+            Some("true"),
+        ),
+    ] {
+        let connection = Connection::new(
+            ConnectionId::new(Source::Jira, "work"),
+            "Work Jira",
+            ConnectionLocation::Local,
+            ConnectionValues::new(
+                [
+                    ("JIRA_URL".to_string(), Some(url.clone())),
+                    ("JIRA_TOKEN".to_string(), Some(TOKEN.to_string())),
+                    ("JIRA_EMAIL".to_string(), email.map(str::to_string)),
+                    ("JIRA_INSECURE".to_string(), insecure.map(str::to_string)),
+                ]
+                .into(),
+            ),
+        );
+        let runtime = ProviderRuntime::inspect(
+            Arc::new(JiraProvider),
+            &connection,
+            &crate::secrets::Secrets::none(),
+        )
+        .await;
+        assert_eq!(
+            runtime.info().problem,
+            Some(ProviderProblem::NotConfigured),
+            "{url}"
+        );
+        assert!(runtime.info().recheckable, "{url}");
+    }
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn neither_form_of_the_cloud_credential_reaches_a_message() {
+    use base64::Engine;
+    let credentials = base64::engine::general_purpose::STANDARD.encode(format!("{EMAIL}:{TOKEN}"));
+    let body = format!(
+        r#"{{"errorMessages":["Basic {credentials} for token {TOKEN} is in maintenance"]}}"#
+    );
+    let (result, _server) = cloud_check(move |_| Reply::json(500, body.clone())).await;
+    let reason = result.outcome.reason().unwrap().to_string();
+    assert!(!reason.contains(TOKEN), "{reason}");
+    assert!(!reason.contains(&credentials), "{reason}");
+    assert!(reason.contains("maintenance"), "{reason}");
+}
+
+#[tokio::test]
+async fn cloud_credentials_never_follow_a_redirect_elsewhere() {
+    let elsewhere = TestServer::start(|_| Reply::json(200, r#"{"accountId":"x"}"#));
+    let target = format!("{}/rest/api/3/myself", elsewhere.url);
+    let (result, _server) = cloud_check(move |_| Reply::redirect(target.clone())).await;
+    assert_ne!(result.outcome.status(), ProviderStatus::Available);
+    assert!(elsewhere.requests().is_empty());
 }

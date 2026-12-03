@@ -930,3 +930,136 @@ fn figma_settings_offer_file_and_team_lists_and_a_token_with_no_address_to_bind(
     let base = SaveBase::Known(configured.edit_base(&request.connection, &[]).unwrap());
     assert!(check_issues(&request, base, Some(&configured)).is_empty());
 }
+
+/// The email Jira Cloud signs in with is no part of what a sealed Jira token is bound to: a
+/// token sealed before the email existed opens with one set, cleared or changed. The address
+/// and the TLS setting still are.
+#[test]
+fn a_jira_email_edit_keeps_a_sealed_token_and_an_address_edit_does_not() {
+    let sealed = "v1:os:2c9b4508:e5add042:Z6q9UyLkNkvLurag57DDwPh66TvP6jkJwkov3dxk6g";
+    for email in ["", "email = 'old@example.com'\n"] {
+        let read = file(&format!(
+            "[[jira]]\nname = 'work'\nurl = 'https://jira.example.org'\ntoken = {{ sealed = \"{sealed}\" }}\n{email}"
+        ));
+        let id = "jira/work".parse::<ConnectionId>().unwrap();
+        let base = || SaveBase::Known(read.edit_base(&id, &[]).unwrap());
+        let rebound = |values| {
+            check_issues(&save("jira/work", values), base(), Some(&read))
+                .into_iter()
+                .filter(|issue| {
+                    issue.field
+                        == ProviderConfigFieldRefDto::Value {
+                            key: "JIRA_TOKEN".to_string(),
+                        }
+                })
+                .count()
+        };
+        assert_eq!(
+            rebound(vec![("JIRA_EMAIL", text("someone@example.com"))]),
+            0
+        );
+        assert_eq!(rebound(vec![("JIRA_EMAIL", None)]), 0);
+        assert_eq!(
+            rebound(vec![("JIRA_URL", text("https://other.example.org"))]),
+            1
+        );
+        assert_eq!(rebound(vec![("JIRA_INSECURE", text("true"))]), 1);
+    }
+}
+
+#[test]
+fn a_jira_draft_that_cannot_sign_in_says_so_at_the_field_to_change() {
+    let read = file(
+        "[[jira]]\nname = 'work'\nurl = 'https://jira.example.org'\ntoken = 'example-secret'\n",
+    );
+    let id = "jira/work".parse::<ConnectionId>().unwrap();
+    let base = || SaveBase::Known(read.edit_base(&id, &[]).unwrap());
+    let at = |values| {
+        check_issues(&save("jira/work", values), base(), Some(&read))
+            .into_iter()
+            .map(|issue| (issue.field, issue.problem))
+            .collect::<Vec<_>>()
+    };
+    let invalid = |key: &str| {
+        (
+            ProviderConfigFieldRefDto::Value {
+                key: key.to_string(),
+            },
+            ProviderConfigIssueKindDto::Invalid,
+        )
+    };
+    // The address alone settles nothing for Data Center.
+    assert_eq!(at(vec![("JIRA_URL", text("http://jira.example.org"))]), []);
+    assert_eq!(
+        at(vec![("JIRA_URL", text("https://example.atlassian.net"))]),
+        [invalid("JIRA_EMAIL")]
+    );
+    assert_eq!(
+        at(vec![
+            ("JIRA_URL", text("http://jira.example.org")),
+            ("JIRA_EMAIL", text("someone@example.com")),
+        ]),
+        [invalid("JIRA_URL")]
+    );
+    assert_eq!(
+        at(vec![
+            ("JIRA_INSECURE", text("true")),
+            ("JIRA_EMAIL", text("someone@example.com")),
+        ]),
+        [invalid("JIRA_INSECURE")]
+    );
+    assert_eq!(
+        at(vec![
+            ("JIRA_URL", text("https://example.atlassian.net")),
+            ("JIRA_EMAIL", text("someone@example.com")),
+        ]),
+        []
+    );
+}
+
+#[test]
+fn the_jira_token_link_follows_the_drafts_email() {
+    let url_of = |checked: crate::model::ProviderConfigCheckResponseDto| match checked
+        .field_fix
+        .map(|fix| fix.action)
+    {
+        Some(WebFixAction::CreateToken { url, .. }) => Some(url),
+        _ => None,
+    };
+    let data_center = "https://jira.example.org/secure/ViewProfile.jspa";
+    let cloud = "https://id.atlassian.com/manage-profile/security/api-tokens";
+    for (saved_email, values, expected) in [
+        ("", vec![], data_center),
+        ("", vec![("JIRA_EMAIL", text("someone@example.com"))], cloud),
+        ("email = 'someone@example.com'\n", vec![], cloud),
+        (
+            "email = 'someone@example.com'\n",
+            vec![("JIRA_EMAIL", None)],
+            data_center,
+        ),
+    ] {
+        let read = file(&format!(
+            "[[jira]]\nname = 'work'\nurl = 'https://jira.example.org'\ntoken = 'example-secret'\n{saved_email}"
+        ));
+        let id = "jira/work".parse::<ConnectionId>().unwrap();
+        let base = SaveBase::Known(read.edit_base(&id, &[]).unwrap());
+        let checked = check_save(&save("jira/work", values.clone()), base, Some(&read));
+        assert_eq!(
+            url_of(checked).as_deref(),
+            Some(expected),
+            "{saved_email} {values:?}"
+        );
+        if values.is_empty() {
+            let state = connection_state(&read, "jira/work");
+            let saved = state
+                .fields
+                .iter()
+                .find_map(|field| field.fix_action.clone())
+                .and_then(|action| match action {
+                    WebFixAction::CreateToken { url, .. } => Some(url),
+                    _ => None,
+                });
+            assert_eq!(saved.as_deref(), Some(expected), "saved {saved_email}");
+        }
+    }
+}
