@@ -182,4 +182,48 @@ describe('decodeRuntimeMessage', () => {
     expect(decodeRuntimeMessage('activity', withLog({ ...activityLog, summary }))).toBeNull()
     expect(decodeRuntimeMessage('activity', withLog({ ...activityLog, meta }))).toBeNull()
   })
+
+  describe('a Git entry', () => {
+    const commit = {
+      source: 'git',
+      connection: 'default',
+      id: 'abc',
+      timestamp: '2026-03-10T10:00:00Z',
+      repo: 'api',
+      author: 'me@example.com',
+      hash: 'abc',
+      message: 'Fix',
+    }
+    const stash = {
+      source: 'git',
+      connection: 'default',
+      id: 'def',
+      timestamp: '2026-03-10T11:00:00Z',
+      repo: 'api',
+      author: 'me@example.com',
+      type: 'stashed',
+      base: 'abc',
+    }
+    const withEntry = (entry: object): object => withLog({ ...activityLog, entries: [entry] })
+
+    it.each([
+      ['a commit', { ...commit, type: 'committed' }],
+      ['a commit from a server before Git entries had a type', commit],
+      ['a stash', { ...stash, message: 'On main: WIP' }],
+      ['a stash without a subject', stash],
+    ])('takes %s', (_name, entry) => {
+      expect(decodeRuntimeMessage('activity', withEntry(entry))).not.toBeNull()
+    })
+
+    it.each([
+      ['of a kind this dashboard does not know', { ...commit, type: 'future' }],
+      ['whose kind is null', { ...commit, type: null }],
+      ['of a stash without its base', { ...stash, message: 'On main: WIP', base: undefined }],
+      ['of a stash whose subject is no text', { ...stash, message: 7 }],
+      ['of a commit without its hash', { ...commit, type: 'committed', hash: undefined }],
+    ])('refuses one %s', (_name, entry) => {
+      expect(decodeRuntimeMessage('activity', withEntry(entry))).toBeNull()
+      expect(decodeRuntimeMessage('state', { activity: withEntry(entry), providers })).toBeNull()
+    })
+  })
 })

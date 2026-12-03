@@ -177,6 +177,25 @@ function isListOf<T>(value: unknown, item: (value: unknown) => value is T): valu
   return Array.isArray(value) && value.every(entry => item(entry))
 }
 
+/**
+ * Whether an entry is fit for what the views take apart first: a Git entry's kind (`type`;
+ * none from an older server, read as a commit, as the backend reads it) and that kind's own
+ * fields. Other kinds are their adapters' to read.
+ */
+function isEntryRead(value: unknown): boolean {
+  if (!isRecord(value) || value['source'] !== 'git') return true
+  const optionalText = (field: unknown): boolean => field === undefined || typeof field === 'string'
+  switch (value['type']) {
+    case undefined:
+    case 'committed':
+      return typeof value['hash'] === 'string' && typeof value['message'] === 'string'
+    case 'stashed':
+      return typeof value['base'] === 'string' && optionalText(value['message'])
+    default:
+      return false
+  }
+}
+
 /** A log as the coordinator takes it apart: its range, pending connections, counts, entries. */
 function isLog(value: unknown): boolean {
   if (!isRecord(value)) return false
@@ -188,7 +207,8 @@ function isLog(value: unknown): boolean {
     (meta['pending'] === undefined || isListOf(meta['pending'], isConnectionId)) &&
     isRecord(summary) &&
     isListOf(summary['connections'], isConnectionCount) &&
-    Array.isArray(value['entries'])
+    Array.isArray(value['entries']) &&
+    value['entries'].every(isEntryRead)
   )
 }
 
