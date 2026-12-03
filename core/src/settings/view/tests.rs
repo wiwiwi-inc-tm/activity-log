@@ -1063,3 +1063,15 @@ fn the_jira_token_link_follows_the_drafts_email() {
         }
     }
 }
+
+#[test]
+fn a_jira_email_with_a_colon_is_an_issue_at_the_email() {
+    let key = key_of(Source::Jira, "JIRA_EMAIL");
+    assert!(normalize(key, Submitted::Text("review:alias@example.org")).is_err());
+    assert_eq!(
+        normalize(key, Submitted::Text(" someone@example.org ")),
+        Ok(Some("someone@example.org".to_string()))
+    );
+    assert_eq!(normalize(key, Submitted::Text("   ")), Ok(None));
+    assert!(problem(Source::Jira, "JIRA_EMAIL", "review:alias@example.org").is_some());
+}

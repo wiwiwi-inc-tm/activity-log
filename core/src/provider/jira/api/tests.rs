@@ -532,3 +532,57 @@ async fn cloud_credentials_never_follow_a_redirect_elsewhere() {
     assert_ne!(result.outcome.status(), ProviderStatus::Available);
     assert!(elsewhere.requests().is_empty());
 }
+
+fn connection_with(url: &str, email: &str) -> Connection {
+    Connection::new(
+        ConnectionId::new(Source::Jira, "work"),
+        "Work Jira",
+        ConnectionLocation::Local,
+        ConnectionValues::new(
+            [
+                ("JIRA_URL".to_string(), Some(url.to_string())),
+                ("JIRA_TOKEN".to_string(), Some(TOKEN.to_string())),
+                ("JIRA_EMAIL".to_string(), Some(email.to_string())),
+            ]
+            .into(),
+        ),
+    )
+}
+
+#[tokio::test]
+async fn a_blank_email_is_no_email() {
+    let server = TestServer::start(|_| Reply::json(200, r#"{"key":"JIRAUSER1","name":"jdoe"}"#));
+    for email in ["", "   ", "\t"] {
+        let runtime = ProviderRuntime::inspect(
+            Arc::new(JiraProvider),
+            &connection_with(&server.url, email),
+            &crate::secrets::Secrets::none(),
+        )
+        .await;
+        assert_eq!(
+            runtime.info().status,
+            ProviderStatus::Available,
+            "{email:?}"
+        );
+    }
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|request| request.path() == "/rest/api/2/myself")
+    );
+}
+
+#[tokio::test]
+async fn an_email_with_a_colon_is_refused_before_anything_is_sent() {
+    let server = TestServer::start_tls(|_| Reply::json(200, r#"{"accountId":"x"}"#));
+    let runtime = ProviderRuntime::inspect(
+        Arc::new(JiraProvider),
+        &connection_with(&server.url, "review:alias@example.org"),
+        &crate::secrets::Secrets::none(),
+    )
+    .await;
+    assert_eq!(runtime.info().problem, Some(ProviderProblem::NotConfigured));
+    assert_eq!(runtime.identity(), &IdentityEvidence::None);
+    assert!(server.requests().is_empty());
+}
