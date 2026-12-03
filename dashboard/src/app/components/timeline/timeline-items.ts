@@ -7,7 +7,7 @@ type TimelineItem =
   | { readonly kind: 'gap'; readonly key: string; readonly dayIndex: number }
   | {
       readonly kind: 'row'
-      readonly key: TimelineRow['entry']['trackKey']
+      readonly key: TimelineRow['key']
       readonly dayIndex: number
       readonly row: TimelineRow
     }
@@ -33,9 +33,9 @@ export function timelineItems(days: readonly TimelineDay[]): TimelineItems {
     indexes.set(day.date, header)
     items.push({ kind: 'header', key: day.date, dayIndex })
     for (const row of day.rows) {
-      const key = row.entry.trackKey
-      indexes.set(key, items.length)
-      items.push({ kind: 'row', key, dayIndex, row })
+      // Every entry of a run finds the run's row: focus, the place kept and the details' row.
+      for (const member of row.members) indexes.set(member.trackKey, items.length)
+      items.push({ kind: 'row', key: row.key, dayIndex, row })
     }
     const gap = items.length
     items.push({ kind: 'gap', key: `gap/${day.date}`, dayIndex })

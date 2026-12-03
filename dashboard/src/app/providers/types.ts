@@ -47,6 +47,17 @@ export interface EntryDetailSection {
   fields: readonly ProviderDetailField[]
 }
 
+/**
+ * What an entry shares with its neighbours in a run: entries of one key that lie next to each
+ * other in a list may show as one row. The key comes from the backend's data, so where a run ends
+ * does not depend on what a view leaves out.
+ */
+export interface EntryRun {
+  readonly key: string
+  /** What the run's entries are, in the plural: `autosaves`. */
+  readonly plural: string
+}
+
 export interface EntryUiAdapterInit {
   title: string
   meta: string
@@ -66,6 +77,8 @@ export interface EntryUiAdapterInit {
   /** Changes only: where the change stands among its repository's open changes, if anywhere. */
   changeStack?: ChangeStackVm | null
   detailLink?: ExternalDetailLink | null
+  /** Entries that may show as one row with their neighbours; null for the others. */
+  run?: EntryRun | null
   detailFields: readonly ProviderDetailField[]
   badge: EntryBadgeVm
   badges: readonly EntryBadgeVm[]
@@ -118,6 +131,8 @@ export abstract class EntryUiAdapter<TEntry extends ActivityEntry = ActivityEntr
   /** The change's stack as of the last collection; null for other entries and outside one. */
   readonly changeStack: ChangeStackVm | null
   readonly detailLink: ExternalDetailLink | null
+  /** The run the entry may show in with its neighbours; null for entries that show alone. */
+  readonly run: EntryRun | null
   readonly detailFields: readonly ProviderDetailField[]
   readonly badge: EntryBadgeVm
   readonly badges: readonly EntryBadgeVm[]
@@ -158,6 +173,7 @@ export abstract class EntryUiAdapter<TEntry extends ActivityEntry = ActivityEntr
     this.joinUrl = init.joinUrl ?? null
     this.changeStack = init.changeStack ?? null
     this.detailLink = init.detailLink ?? null
+    this.run = init.run ?? null
     this.detailFields = init.detailFields
     this.badge = init.badge
     this.badges = init.badges
