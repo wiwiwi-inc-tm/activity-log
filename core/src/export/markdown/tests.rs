@@ -218,6 +218,50 @@ fn github_release_export_uses_the_tag_and_escapes_the_name() {
 }
 
 #[test]
+fn figma_markdown_names_the_escaped_project_and_the_thread_numbers() {
+    use crate::model::{FigmaActivity, FigmaEntry};
+    let entry = |activity, project: Option<&str>| {
+        let mut entry = FigmaEntry::new(
+            "entry",
+            "2026-03-10T09:00:00Z".into(),
+            "F1",
+            "[Checkout]",
+            "https://www.figma.com/file/F1",
+            activity,
+        );
+        entry.project = project.map(str::to_owned);
+        ActivityEntry::Figma(entry)
+    };
+    let mut comment = FigmaActivity::commented("9", Some("Tighter".into()), None, false);
+    if let FigmaActivity::Commented { number, .. } = &mut comment {
+        *number = Some(14);
+    }
+    let mut reply = FigmaActivity::replied("10", "9", Some("Done".into()), None);
+    if let FigmaActivity::Replied { thread_number, .. } = &mut reply {
+        *thread_number = Some(14);
+    }
+    let log = log_of(vec![
+        entry(comment, Some("*Shop*")),
+        entry(reply, None),
+        entry(FigmaActivity::edited("8"), Some("Shop")),
+    ]);
+
+    let markdown = to_markdown(&log, &FixedOffset::east_opt(0).unwrap());
+    let entries: Vec<_> = markdown
+        .lines()
+        .filter(|line| line.starts_with("- **[figma]**"))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            r"- **[figma]** \[Checkout\] in \*Shop\*: commented #14: Tighter (09:00)",
+            r"- **[figma]** \[Checkout\]: replied in #14: Done (09:00)",
+            r"- **[figma]** \[Checkout\] in Shop: edited (09:00)",
+        ]
+    );
+}
+
+#[test]
 fn figma_markdown_escapes_the_file_name_and_text_of_each_activity() {
     use crate::model::{FigmaActivity, FigmaEntry};
     let entry = |activity| {
