@@ -102,11 +102,19 @@ pub(crate) enum Myself {
     CloudAccount,
 }
 
-/// A Jira Cloud search page and the account Jira says it read it as.
+/// A Jira Cloud search page as it arrived: the account Jira says it read it as, and its body,
+/// which is decoded only once the account has been compared, so a page of another account is a
+/// change of account whatever its body holds.
 pub(crate) struct CloudPage {
-    pub page: JiraCloudSearchResponse,
     /// `X-AAccountId`, when present and not blank.
     pub account: Option<String>,
+    body: Value,
+}
+
+impl CloudPage {
+    pub(crate) fn decode(self) -> Result<JiraCloudSearchResponse, ApiError> {
+        serde_json::from_value(self.body).map_err(|_| ApiError::Decode)
+    }
 }
 
 pub(crate) struct JiraApi {
@@ -229,8 +237,10 @@ impl JiraApi {
             .map(str::trim)
             .filter(|account| !account.is_empty())
             .map(str::to_string);
-        let page = serde_json::from_value(value).map_err(|_| ApiError::Decode)?;
-        Ok(CloudPage { page, account })
+        Ok(CloudPage {
+            account,
+            body: value,
+        })
     }
 
     /// Who the token belongs to: Data Center's `key` and `name`, Cloud's `accountId` (Cloud
