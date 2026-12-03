@@ -786,3 +786,37 @@ async fn a_cloud_connection_over_http_is_refused_before_any_search() {
     );
     assert!(server.requests().is_empty());
 }
+
+#[tokio::test]
+async fn a_page_of_another_account_is_a_change_of_account_whatever_its_body_holds() {
+    // An issue without its `fields` does not decode; the account is compared first.
+    let (result, _server) = cloud_collect(|_| {
+        Reply::json(200, json!({ "issues": [{ "key": "ABC-1" }] }).to_string())
+            .with_header("X-AAccountId", "another-account")
+    })
+    .await;
+    let error = result.unwrap_err();
+    assert_eq!(
+        problem_of(&error),
+        Some(ClassifiedProblem::plain(ProviderProblem::Refused))
+    );
+    assert_eq!(
+        crate::provider::source_failure::collection_identity_of(&error, ProviderProblem::Refused),
+        verified("another-account")
+    );
+
+    // The same body read as the verified account is an unreadable answer, nothing more.
+    let (result, _server) = cloud_collect(|_| {
+        Reply::json(200, json!({ "issues": [{ "key": "ABC-1" }] }).to_string())
+            .with_header("X-AAccountId", ACCOUNT)
+    })
+    .await;
+    let error = result.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<RemoteFailure>(),
+        Some(RemoteFailure {
+            error: ApiError::Decode,
+            ..
+        })
+    ));
+}

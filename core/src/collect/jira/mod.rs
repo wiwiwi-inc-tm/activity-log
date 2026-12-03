@@ -175,28 +175,30 @@ async fn search_cloud(
             .search_cloud(jql, token.as_deref())
             .await
             .map_err(search_failure)?;
-        match read.account {
+        match &read.account {
             None => bail!(CloudSearchError::NoAccountEvidence),
-            Some(account) if account != verified.id => {
+            Some(account) if *account != verified.id => {
                 bail!(CollectionIdentityError::Changed(RemoteIdentity {
-                    id: account,
+                    id: account.clone(),
                     username: None,
                 }))
             }
             Some(_) => {}
         }
+        let page = read.decode().map_err(|error| {
+            anyhow::Error::new(RemoteFailure {
+                service: JiraApi::SERVICE.into(),
+                error,
+            })
+        })?;
         // Results are eventually consistent: an issue that moved between pages is kept once.
         issues.extend(
-            read.page
-                .issues
+            page.issues
                 .into_iter()
                 .filter(|issue| seen.insert(issue.key.clone())),
         );
-        let next = read
-            .page
-            .next_page_token
-            .filter(|next| !next.trim().is_empty());
-        match (next, read.page.is_last) {
+        let next = page.next_page_token.filter(|next| !next.trim().is_empty());
+        match (next, page.is_last) {
             (_, Some(true)) | (None, None) => return Ok(issues),
             (None, Some(false)) => bail!(CloudSearchError::NoNextPage),
             (Some(next), _) => {
