@@ -22,6 +22,8 @@ export interface TimelineRow {
   /** The run's size; null for a single entry. */
   readonly count: number | null
   readonly meta: string
+  /** A run's times, oldest to newest, `09:58–11:40`, which the row keeps whole; null alone. */
+  readonly span: string | null
   readonly ariaLabel: string
   /** The source's logo for the badge; null when it shows `entry.badge.icon` instead. */
   readonly logo: BrandIcon | null
@@ -52,6 +54,7 @@ export function timelineRow(entry: EntryUiAdapter): TimelineRow {
     key: entry.trackKey,
     count: null,
     meta: entry.meta,
+    span: null,
     ariaLabel: `Open ${badgeLabels(entry)} event: ${entry.title}${details} at ${entry.timeLabel}`,
     logo: sourceLogo(entry.badge.source),
     busy: marker && { label: BUSY_TAGS[marker], className: `busy-tag is-${marker}` },
@@ -62,14 +65,14 @@ export function timelineRow(entry: EntryUiAdapter): TimelineRow {
 function runRow(members: Readonly<Members>): TimelineRow {
   const newest = members[0]
   const oldest = members.at(-1) ?? newest
-  const span = `${oldest.timeLabel}–${newest.timeLabel}`
   const plural = newest.run?.plural ?? 'events'
   return {
     entry: newest,
     members,
     key: oldest.trackKey,
     count: members.length,
-    meta: newest.meta ? `${newest.meta} · ${span}` : span,
+    meta: newest.meta,
+    span: `${oldest.timeLabel}–${newest.timeLabel}`,
     ariaLabel: `Open ${members.length} ${badgeLabels(newest)} ${plural}: ${newest.title}, ${oldest.timeLabel} to ${newest.timeLabel}`,
     logo: sourceLogo(newest.badge.source),
     busy: null,
