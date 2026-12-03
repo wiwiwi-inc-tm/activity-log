@@ -1039,7 +1039,7 @@ fn a_broken_stash_ref_keeps_the_history() {
     ] {
         let (repo, base) = repo_with_base();
         fs::write(repo.path().join(".git/refs/stash"), contents).unwrap();
-        let scope = ConnectionId::new(Source::Git, &format!("broken-stash-{name}"));
+        let scope = ConnectionId::new(Source::Git, format!("broken-stash-{name}"));
         let read = diagnostics::in_connection_sync(Some(scope), || {
             super::collect_local_repos(&march(), &config_of(&repo), &Default::default())
         })
