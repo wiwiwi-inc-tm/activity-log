@@ -640,3 +640,62 @@ async fn a_tip_recorded_long_before_the_range_still_leads_to_its_history() {
         ["Tip recorded in February", "Parent in the range"]
     );
 }
+
+fn git_output(repo: &Path, args: &[&str]) -> String {
+    let output = git_command(repo).args(args).output().expect("run git");
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// Neither `refs/stash` nor a ref under it is history: their commits (the work in progress, the
+/// index, the untracked files) are a stash's own.
+#[tokio::test]
+async fn refs_of_the_stash_are_no_history() {
+    let repo = init_repo();
+    set_repo_email(repo.path(), "me@example.com");
+    commit_file(
+        repo.path(),
+        "base.txt",
+        "base",
+        "Real commit",
+        None,
+        "me@example.com",
+        utc_time(2026, 3, 5, 9, 0, 0),
+    );
+    let base = git_output(repo.path(), &["rev-parse", "HEAD"]);
+    fs::write(repo.path().join("base.txt"), "kept aside").unwrap();
+    fs::write(repo.path().join("new.txt"), "untracked").unwrap();
+    run_git_with_env(
+        repo.path(),
+        &["stash", "push", "-u", "-m", "WIP probe"],
+        &[
+            ("GIT_AUTHOR_EMAIL", "me@example.com".to_string()),
+            ("GIT_AUTHOR_DATE", git_time(utc_time(2026, 3, 6, 9, 0, 0))),
+            ("GIT_COMMITTER_EMAIL", "me@example.com".to_string()),
+            (
+                "GIT_COMMITTER_DATE",
+                git_time(utc_time(2026, 3, 6, 9, 0, 0)),
+            ),
+        ],
+    );
+    let config = GitConfig::with_dirs(vec![repo.path().to_path_buf()]);
+    let hashes = |entries: Vec<GitEntry>| {
+        entries
+            .into_iter()
+            .map(|entry| entry.hash)
+            .collect::<Vec<_>>()
+    };
+
+    let entries = collect(&options("2026-03-01", "2026-03-31"), &config)
+        .await
+        .unwrap();
+    assert_eq!(hashes(entries), vec![base.clone()], "refs/stash");
+
+    let stash = git_output(repo.path(), &["rev-parse", "refs/stash"]);
+    run_git(repo.path(), &["stash", "clear"]);
+    run_git(repo.path(), &["update-ref", "refs/stash/backup", &stash]);
+    let entries = collect(&options("2026-03-01", "2026-03-31"), &config)
+        .await
+        .unwrap();
+    assert_eq!(hashes(entries), vec![base], "refs/stash/backup");
+}

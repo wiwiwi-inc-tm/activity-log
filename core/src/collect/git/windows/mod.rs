@@ -186,7 +186,8 @@ seen=' '
   fi
   email=$(git -C "$repo" config --get user.email 2>/dev/null)
   printf '\036R\037%s\037%s\n' "$main" "$email"
-  git -C "$repo" log --all --since="$since" --format="$format" 2>/dev/null
+  # A stash's commits are not history.
+  git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' --all --since="$since" --format="$format" 2>/dev/null
   # `--since` leaves out a tip recorded before it, and what is behind it: such a tip is read
   # with its parents' history.
   {{ git -C "$repo" for-each-ref --format='%(objectname) %(committerdate:unix)' refs/heads refs/remotes refs/tags 2>/dev/null; git -C "$repo" log -1 --format='%H %ct' HEAD 2>/dev/null; }} |
