@@ -121,7 +121,12 @@ describe('TimelineRows runs', () => {
     const [day] = new TimelineRows().days(groups(['2026-05-18', [c, b, a, git]]), '2026-05-18')
 
     expect(day?.rows.map(row => row.members)).toEqual([[c, b, a], [git]])
-    expect(day?.rows[0]).toMatchObject({ entry: c, key: a.trackKey, count: 3 })
+    expect(day?.rows[0]).toMatchObject({
+      entry: c,
+      key: a.trackKey,
+      count: 3,
+      span: `${a.timeLabel}–${c.timeLabel}`,
+    })
     expect(day?.rows[1]).toMatchObject({ key: git.trackKey, count: null })
     expect(day?.count).toBe('4 events')
   })
