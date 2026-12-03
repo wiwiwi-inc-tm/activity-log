@@ -219,41 +219,27 @@ fn github_release_export_uses_the_tag_and_escapes_the_name() {
 
 #[test]
 fn figma_markdown_escapes_the_file_name_and_text_of_each_activity() {
-    use crate::model::{ConnectionName, FigmaActivity, FigmaEntry, FigmaTag};
+    use crate::model::{FigmaActivity, FigmaEntry};
     let entry = |activity| {
-        ActivityEntry::Figma(FigmaEntry {
-            source: FigmaTag,
-            connection: ConnectionName::unstamped(),
-            id: "entry".into(),
-            timestamp: "2026-03-10T09:00:00Z".into(),
-            file_key: "F1".into(),
-            file_name: "[Checkout]".into(),
-            editor: None,
-            file_url: "https://www.figma.com/file/F1".into(),
+        ActivityEntry::Figma(FigmaEntry::new(
+            "entry",
+            "2026-03-10T09:00:00Z".into(),
+            "F1",
+            "[Checkout]",
+            "https://www.figma.com/file/F1",
             activity,
-        })
+        ))
     };
     let log = log_of(vec![
-        entry(FigmaActivity::VersionSaved {
-            version_id: "7".into(),
-            label: "*Final*".into(),
-            description: None,
-        }),
-        entry(FigmaActivity::Edited {
-            version_id: "8".into(),
-        }),
-        entry(FigmaActivity::Commented {
-            comment_id: "9".into(),
-            message: Some("One\n## Two".into()),
-            node_id: None,
-            resolved: false,
-        }),
-        entry(FigmaActivity::Replied {
-            comment_id: "10".into(),
-            parent_id: "9".into(),
-            message: None,
-            node_id: None,
-        }),
+        entry(FigmaActivity::version_saved("7", "*Final*", None)),
+        entry(FigmaActivity::edited("8")),
+        entry(FigmaActivity::commented(
+            "9",
+            Some("One\n## Two".into()),
+            None,
+            false,
+        )),
+        entry(FigmaActivity::replied("10", "9", None, None)),
     ]);
 
     let markdown = to_markdown(&log, &FixedOffset::east_opt(0).unwrap());

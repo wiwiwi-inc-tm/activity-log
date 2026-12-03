@@ -15,8 +15,8 @@ use crate::{
     collect::web_link::{Unshown, web_link},
     diagnostics,
     model::{
-        CollectOptions, ConnectionName, FigmaActivity, FigmaEditor, FigmaEntry, FigmaTag,
-        IdentityEvidence, Source, Timestamp,
+        CollectOptions, FigmaActivity, FigmaEditor, FigmaEntry, IdentityEvidence, Source,
+        Timestamp,
         figma::{FigmaComment, FigmaVersion},
     },
     provider::{
@@ -331,15 +331,15 @@ async fn collect_file(
     let editor = meta.editor_type.parse::<FigmaEditor>().ok();
     let (url, rejected_link) = file_link(key, meta.url.as_deref());
     let entry = |id, timestamp, activity, url: &Url| FigmaEntry {
-        id,
-        timestamp,
-        activity,
-        source: FigmaTag,
-        connection: ConnectionName::unstamped(),
-        file_key: key.as_str().to_owned(),
-        file_name: meta.name.clone(),
         editor,
-        file_url: url.as_str().to_owned(),
+        ..FigmaEntry::new(
+            id,
+            timestamp,
+            key.as_str(),
+            &meta.name,
+            url.as_str(),
+            activity,
+        )
     };
 
     let mut entries: Vec<_> = versions
