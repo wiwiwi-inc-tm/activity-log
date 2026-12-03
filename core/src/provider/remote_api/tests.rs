@@ -1021,3 +1021,28 @@ fn a_missing_or_empty_user_name_is_none_alike() {
         }))
     );
 }
+
+#[tokio::test]
+async fn a_header_check_runs_before_the_body_and_only_on_success() {
+    let server = TestServer::start(|request| match request.path() {
+        "/ok" => Reply::html(200, "not json").with_header("X-Mark", "refuse"),
+        _ => Reply::json(401, "{}").with_header("X-Mark", "refuse"),
+    });
+    let api = client(&server.url);
+    let refused = api
+        .get_json_checked::<serde_json::Value, _>(api.endpoint(&["ok"]), Retry::Never, |headers| {
+            match headers.get("x-mark") {
+                Some(_) => Err("marked"),
+                None => Ok(()),
+            }
+        })
+        .await;
+    assert!(matches!(refused, Ok(Err("marked"))));
+
+    let failed = api
+        .get_json_checked::<serde_json::Value, _>(api.endpoint(&["denied"]), Retry::Never, |_| {
+            Err("never asked")
+        })
+        .await;
+    assert!(matches!(failed, Err(ApiError::Status { .. })));
+}
