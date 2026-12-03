@@ -45,3 +45,53 @@ pub enum FigmaActivity {
         node_id: Option<String>,
     },
 }
+
+/// Each kind with what it always carries. Fields added later start absent, so callers outside
+/// the collector need not name them.
+impl FigmaActivity {
+    pub fn version_saved(
+        version_id: impl Into<String>,
+        label: impl Into<String>,
+        description: Option<String>,
+    ) -> Self {
+        Self::VersionSaved {
+            version_id: version_id.into(),
+            label: label.into(),
+            description,
+        }
+    }
+
+    pub fn edited(version_id: impl Into<String>) -> Self {
+        Self::Edited {
+            version_id: version_id.into(),
+        }
+    }
+
+    pub fn commented(
+        comment_id: impl Into<String>,
+        message: Option<String>,
+        node_id: Option<String>,
+        resolved: bool,
+    ) -> Self {
+        Self::Commented {
+            comment_id: comment_id.into(),
+            message,
+            node_id,
+            resolved,
+        }
+    }
+
+    pub fn replied(
+        comment_id: impl Into<String>,
+        parent_id: impl Into<String>,
+        message: Option<String>,
+        node_id: Option<String>,
+    ) -> Self {
+        Self::Replied {
+            comment_id: comment_id.into(),
+            parent_id: parent_id.into(),
+            message,
+            node_id,
+        }
+    }
+}

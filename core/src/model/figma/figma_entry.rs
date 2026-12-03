@@ -26,3 +26,28 @@ pub struct FigmaEntry {
     #[ts(flatten)]
     pub activity: FigmaActivity,
 }
+
+impl FigmaEntry {
+    /// An entry with only what every Figma entry has; `editor` and the other optional fields
+    /// are absent until set.
+    pub fn new(
+        id: impl Into<String>,
+        timestamp: Timestamp,
+        file_key: impl Into<String>,
+        file_name: impl Into<String>,
+        file_url: impl Into<String>,
+        activity: FigmaActivity,
+    ) -> Self {
+        Self {
+            source: FigmaTag,
+            connection: ConnectionName::unstamped(),
+            id: id.into(),
+            timestamp,
+            file_key: file_key.into(),
+            file_name: file_name.into(),
+            editor: None,
+            file_url: file_url.into(),
+            activity,
+        }
+    }
+}
