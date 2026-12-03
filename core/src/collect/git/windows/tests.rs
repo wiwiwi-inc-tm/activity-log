@@ -1,4 +1,7 @@
-use super::{WslCommit, WslOutput, WslRepoReport, WslScan, parse_output, repo_history, repo_name};
+use super::{
+    UnreadableStashBase, WslCommit, WslOutput, WslRepoReport, WslScan, parse_output, repo_history,
+    repo_name,
+};
 use crate::model::CollectOptions;
 
 #[test]
@@ -8,6 +11,7 @@ fn parses_repos_commits_and_ignores_other_output() {
         \u{1e}R\u{1f}/home/me/api\u{1f}me@example.com\n\
         \u{1e}C\u{1f}abc\u{1f}2026-03-05T09:00:00+01:00\u{1f}me@example.com\u{1f}Fix | pipes\u{1f}HEAD -> main, origin/main\n\
         \u{1e}C\u{1f}def\u{1f}2026-03-04T09:00:00+01:00\u{1f}other@example.com\u{1f}Older\u{1f}\n\
+        \u{1e}B\u{1f}5ta5h\u{1f}ba5e\n\
         \u{1e}R\u{1f}/home/me/no-email\u{1f}\n";
 
     assert_eq!(
@@ -34,11 +38,16 @@ fn parses_repos_commits_and_ignores_other_output() {
                             branch: None,
                         },
                     ],
+                    unreadable_bases: vec![UnreadableStashBase {
+                        stash: "5ta5h".to_string(),
+                        base: "ba5e".to_string(),
+                    }],
                 },
                 WslRepoReport {
                     path: "/home/me/no-email".to_string(),
                     email: None,
                     commits: Vec::new(),
+                    unreadable_bases: Vec::new(),
                 },
             ]
         })
@@ -176,6 +185,7 @@ fn repo_history_keeps_every_author_in_the_range_and_labels_the_distro() {
             // Committed in the range (so `--since` printed it) but authored before.
             commit("rebased", "2026-02-27T09:00:00+01:00", "me@example.com"),
         ],
+        unreadable_bases: Vec::new(),
     };
     let options = CollectOptions {
         start: "2026-03-01T00:00:00Z".parse().unwrap(),
@@ -523,15 +533,67 @@ fn repo_with_orphaned_stash() -> (tempfile::TempDir, impl Fn(&[&str]) -> String)
     (home, git)
 }
 
-/// A stash made on a commit the repository no longer has costs the rest of the history nothing.
+/// A stash made on a commit the repository no longer has costs the rest of the history nothing,
+/// and is warned of once, as the local collector does.
 #[cfg(unix)]
 #[test]
 fn the_script_keeps_the_history_when_a_stash_base_is_gone() {
+    use crate::{
+        diagnostics,
+        model::{ConnectionId, LogLevel, Source},
+    };
+
     let (home, git) = repo_with_orphaned_stash();
     let repo = home.path().join("repo");
     let gone = git(&["rev-parse", "refs/stash^1"]);
     std::fs::remove_file(repo.join(".git/objects").join(&gone[..2]).join(&gone[2..])).unwrap();
 
+    let scope = ConnectionId::new(Source::Git, "wsl-stash-base-gone");
+    let subjects = diagnostics::in_connection_sync(Some(scope), || script_subjects(&repo));
+
+    assert_eq!(subjects, ["Real commit"]);
+    let warnings = diagnostics::entries()
+        .into_iter()
+        .filter(|entry| entry.scope == "git/wsl-stash-base-gone" && entry.level == LogLevel::Warn)
+        .count();
+    assert_eq!(warnings, 1);
+}
+
+/// HEAD that leads to the stash, itself or through a branch that is a symbolic ref to it, is the
+/// stash: none of its commits are listed, also as a tip recorded before `since`.
+#[cfg(unix)]
+#[test]
+fn the_script_leaves_out_a_head_that_leads_to_the_stash() {
+    for through_branch in [false, true] {
+        let (home, git) = repo_with_orphaned_stash();
+        let repo = home.path().join("repo");
+        if through_branch {
+            git(&["symbolic-ref", "refs/heads/probe", "refs/stash"]);
+            git(&["symbolic-ref", "HEAD", "refs/heads/probe"]);
+        } else {
+            git(&["symbolic-ref", "HEAD", "refs/stash"]);
+        }
+
+        assert_eq!(
+            script_subjects(&repo),
+            ["Real commit", "stash-only base"],
+            "through a branch: {through_branch}"
+        );
+    }
+
+    // A stash recorded before `since`, which HEAD leads to, read as an old tip.
+    let (home, git) = repo_with_orphaned_stash();
+    let repo = home.path().join("repo");
+    git(&["checkout", "-q", "main"]);
+    std::fs::write(repo.join("file.txt"), "old aside").unwrap();
+    let status = crate::tests::git_command(&repo)
+        .args(["stash", "push", "-q", "-m", "old"])
+        .env("GIT_AUTHOR_DATE", "2026-03-10T09:00:00+00:00")
+        .env("GIT_COMMITTER_DATE", "2026-01-01T09:00:00+00:00")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    git(&["symbolic-ref", "HEAD", "refs/stash"]);
     assert_eq!(script_subjects(&repo), ["Real commit"]);
 }
 
