@@ -38,30 +38,30 @@ impl fmt::Debug for JiraAccess {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JiraModeProblem {
     /// A Jira Cloud site without the account email its API tokens sign in with.
-    CloudNeedsEmail,
+    EmailMissing,
     /// Jira Cloud over plain `http`: the email and token would cross the network readable.
-    CloudNeedsHttps,
+    PlainHttp,
     /// Jira Cloud with certificate checks off (`insecure`), which Cloud never needs.
-    CloudNeedsCertificateChecks,
+    CertificateChecksOff,
 }
 
 impl JiraModeProblem {
     /// The setting to change.
     pub(crate) fn field(self) -> ProviderConfigKey {
         match self {
-            Self::CloudNeedsEmail => JIRA_EMAIL,
-            Self::CloudNeedsHttps => JIRA_URL,
-            Self::CloudNeedsCertificateChecks => JIRA_INSECURE,
+            Self::EmailMissing => JIRA_EMAIL,
+            Self::PlainHttp => JIRA_URL,
+            Self::CertificateChecksOff => JIRA_INSECURE,
         }
     }
 
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::CloudNeedsEmail => {
+            Self::EmailMissing => {
                 "Jira Cloud signs in with your Atlassian account email and an API token; enter the email."
             }
-            Self::CloudNeedsHttps => "Jira Cloud needs an https address.",
-            Self::CloudNeedsCertificateChecks => {
+            Self::PlainHttp => "Jira Cloud needs an https address.",
+            Self::CertificateChecksOff => {
                 "Jira Cloud needs certificate checks; turn Jira Insecure off."
             }
         }
@@ -118,13 +118,13 @@ impl Mode {
         let cloud = email.is_some() || on_cloud_site;
         let mut problems = Vec::new();
         if cloud && parsed.as_ref().is_some_and(|url| url.scheme() != "https") {
-            problems.push(JiraModeProblem::CloudNeedsHttps);
+            problems.push(JiraModeProblem::PlainHttp);
         }
         if cloud && insecure {
-            problems.push(JiraModeProblem::CloudNeedsCertificateChecks);
+            problems.push(JiraModeProblem::CertificateChecksOff);
         }
         if on_cloud_site && email.is_none() {
-            problems.push(JiraModeProblem::CloudNeedsEmail);
+            problems.push(JiraModeProblem::EmailMissing);
         }
         Self { problems }
     }
