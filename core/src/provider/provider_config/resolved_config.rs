@@ -20,13 +20,21 @@ impl std::fmt::Debug for ProviderConfig {
 }
 
 impl ProviderConfig {
+    /// `requirements`' values from `source`. An `[optional]` value is trimmed and a blank one
+    /// is unset, before anything checks or reads it.
     pub fn resolve(source: &dyn ConfigSource, requirements: &[ProviderConfigKey]) -> Self {
         let values = requirements
             .iter()
             .filter_map(|key| {
-                source
-                    .get(key.name)
-                    .map(|value| (key.name.to_string(), value))
+                let value = source.get(key.name)?;
+                let value = if key.optional {
+                    Some(value.trim())
+                        .filter(|value| !value.is_empty())?
+                        .to_string()
+                } else {
+                    value
+                };
+                Some((key.name.to_string(), value))
             })
             .collect();
         Self { values }
@@ -41,12 +49,9 @@ impl ProviderConfig {
             .ok_or_else(|| anyhow!("Missing provider config: {}", key.name()))
     }
 
-    /// An `[optional]` value: `None` when unset or blank, else trimmed.
+    /// An `[optional]` value: `None` when unset or blank ([`Self::resolve`]), else trimmed.
     pub fn optional(&self, key: ProviderConfigKey) -> Option<String> {
-        self.get(key)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
+        self.get(key).map(str::to_string)
     }
 
     pub fn bool(&self, key: ProviderConfigKey) -> bool {
@@ -78,7 +83,7 @@ impl ProviderConfig {
         for key in requirements.iter().filter(|key| !key.is_secret()) {
             // An unset optional key writes nothing, so a key added later leaves the fingerprint
             // of every connection without it as it was.
-            if key.optional && self.optional(*key).is_none() {
+            if key.optional && self.get(*key).is_none() {
                 continue;
             }
             let value = self.values.get(key.name).map(String::as_str).unwrap_or("");
