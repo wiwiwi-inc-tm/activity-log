@@ -1,0 +1,5 @@
+# Files that tests and checks compare byte for byte: LF in every checkout, whatever
+# core.autocrlf says (it is true on Windows runners), so a Windows checkout matches the bytes
+# the code writes.
+*.golden.json text eol=lf
+dashboard/src/app/generated/** text eol=lf
