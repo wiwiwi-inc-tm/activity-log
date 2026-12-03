@@ -486,3 +486,42 @@ fn a_figma_file_list_and_stdin_token_save_in_one_edit() {
     ));
     assert!(!written.contains("test-figma-token"));
 }
+
+/// `sources add jira` from piped answers: the three a Data Center script gave before Jira
+/// Cloud, four for Cloud, and too few, which saves nothing.
+#[test]
+fn jira_connections_add_from_piped_answers() {
+    use activity_log_core::{provider::provider_config::ConfigSource, settings::ConfigFile};
+
+    for (input, email) in [
+        (&b"https://jira.example.org\njira-token\n\n"[..], None),
+        (
+            &b"https://example.atlassian.net\napi-token\n\nsomeone@example.com\n"[..],
+            Some("someone@example.com"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let key_file = dir.path().join("secret.key");
+        let output = sources_with_input(dir.path(), &key_file, &["add", "jira"], Some(input));
+        assert!(output.status.success(), "{}", stderr(&output));
+        let config = ConfigFile::load(&path).unwrap();
+        let connections = config.connections().connections;
+        let [connection] = connections.as_slice() else {
+            panic!("expected one connection");
+        };
+        assert_eq!(connection.values().get("JIRA_EMAIL").as_deref(), email);
+        assert!(connection.values().get_stored("JIRA_TOKEN").is_some());
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let key_file = dir.path().join("secret.key");
+    let output = sources_with_input(
+        dir.path(),
+        &key_file,
+        &["add", "jira"],
+        Some(b"https://jira.example.org\n"),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(!dir.path().join("config.toml").exists());
+}

@@ -143,7 +143,7 @@ fn sets_lists_and_single_values_and_unsets_them() {
     assert!(
         unknown
             .to_string()
-            .ends_with("use one of: url, token, insecure")
+            .ends_with("use one of: url, token, insecure, email")
     );
 }
 
@@ -302,4 +302,28 @@ fn piped_answers_may_stop_after_the_last_required_one() {
     let values = ask_values(&Source::Figma, &mut piped).unwrap();
     let keys: Vec<_> = values.iter().map(|(key, _)| key.name).collect();
     assert_eq!(keys, ["FIGMA_TOKEN"]);
+}
+
+/// A Data Center script written before Jira Cloud gives three answers (address, token,
+/// insecure); the email question after them meets the end of its input and is left unset.
+#[test]
+fn a_jira_script_without_the_email_still_adds_its_connection() {
+    let mut piped = Lines(&b"https://jira.example.org\njira-token\n\n"[..]);
+    let values = ask_values(&Source::Jira, &mut piped).unwrap();
+    let keys: Vec<_> = values.iter().map(|(key, _)| key.name).collect();
+    assert_eq!(keys, ["JIRA_URL", "JIRA_TOKEN"]);
+
+    let mut piped =
+        Lines(&b"https://example.atlassian.net\napi-token\n\nsomeone@example.com\n"[..]);
+    let values = ask_values(&Source::Jira, &mut piped).unwrap();
+    let keys: Vec<_> = values.iter().map(|(key, _)| key.name).collect();
+    assert_eq!(keys, ["JIRA_URL", "JIRA_TOKEN", "JIRA_EMAIL"]);
+}
+
+#[test]
+fn input_that_ends_before_a_required_answer_still_fails() {
+    for input in [&b""[..], &b"https://jira.example.org\n"[..]] {
+        let err = ask_values(&Source::Jira, &mut Lines(input)).unwrap_err();
+        assert!(err.is::<super::InputEnded>(), "{err:#}");
+    }
 }

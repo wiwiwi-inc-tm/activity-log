@@ -121,7 +121,8 @@ pub(crate) struct RemoteClient {
     client: Client,
     auth_name: HeaderName,
     auth_value: HeaderValue,
-    secret: String,
+    /// Redacted from every remote message: the token, and any other form of it sent.
+    secrets: Vec<String>,
 }
 
 impl RemoteClient {
@@ -150,8 +151,19 @@ impl RemoteClient {
             client,
             auth_name,
             auth_value,
-            secret: secret.to_string(),
+            secrets: vec![secret.to_string()],
         })
+    }
+
+    /// Also redacts `text` from remote messages: another form of the credentials sent, such as
+    /// an encoded `Basic` value.
+    pub(crate) fn redacting(mut self, text: &str) -> Self {
+        self.secrets.push(text.to_string());
+        self
+    }
+
+    fn secrets(&self) -> Vec<&str> {
+        self.secrets.iter().map(String::as_str).collect()
     }
 
     /// The configured origin, the only one credentials are sent to.
@@ -213,7 +225,7 @@ impl RemoteClient {
         retry: Retry,
     ) -> Result<T, PostJsonError> {
         let response = self.post_json(url, body, retry).await?;
-        query_data(response, &[&self.secret]).map_err(PostJsonError::from)
+        query_data(response, &self.secrets()).map_err(PostJsonError::from)
     }
 
     /// Gives a provider its response envelope to apply its own partial-answer policy.
@@ -224,7 +236,7 @@ impl RemoteClient {
         retry: Retry,
     ) -> Result<QueryAnswer, PostJsonError> {
         let response = self.post_json(url, body, retry).await?;
-        QueryAnswer::read(response, &[&self.secret]).map_err(PostJsonError::from)
+        QueryAnswer::read(response, &self.secrets()).map_err(PostJsonError::from)
     }
 
     async fn request_json<T: DeserializeOwned>(
@@ -253,7 +265,7 @@ impl RemoteClient {
                     response.headers(),
                     received_at,
                     "",
-                    &[&self.secret],
+                    &self.secrets(),
                 );
                 (left, error)
             });
@@ -303,7 +315,7 @@ impl RemoteClient {
                 &headers,
                 received_at,
                 &body,
-                &[&self.secret],
+                &self.secrets(),
             ));
         }
         let body = response

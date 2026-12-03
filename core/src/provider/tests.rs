@@ -1786,3 +1786,38 @@ async fn a_token_without_its_key_is_secret_unavailable() {
     assert!(runtime.info().recheckable);
     assert!(!runtime.usable());
 }
+
+#[test]
+fn a_data_center_jira_connection_keeps_its_pre_cloud_fingerprint() {
+    use crate::provider::jira::JiraConfig;
+    use crate::provider::provider_config::ProviderConfigResolve;
+
+    let keys = JiraConfig::requirements();
+    let fingerprint = |values: &[(&str, &str)]| {
+        let mut source = TestConfigSource::default();
+        for (key, value) in values {
+            source.values.insert((*key).into(), (*value).into());
+        }
+        ProviderConfig::resolve(&source, keys)
+            .fingerprint(keys)
+            .unwrap()
+    };
+    let url = ("JIRA_URL", "https://jira.example.org/jira/");
+    let token = ("JIRA_TOKEN", "example-token");
+    // The values 0.0.x hashed before the email existed: `JIRA_URL=…\nJIRA_INSECURE=…\n`.
+    assert_eq!(fingerprint(&[url, token]), 0xac0a_8b1d_d9a8_e50c);
+    assert_eq!(
+        fingerprint(&[url, token, ("JIRA_INSECURE", "true")]),
+        0x1b92_fff6_2912_dd38
+    );
+    assert_eq!(
+        fingerprint(&[url, token, ("JIRA_EMAIL", "  ")]),
+        0xac0a_8b1d_d9a8_e50c,
+        "a blank email is none"
+    );
+    assert_ne!(
+        fingerprint(&[url, token, ("JIRA_EMAIL", "someone@example.com")]),
+        0xac0a_8b1d_d9a8_e50c,
+        "an email joins the fingerprint"
+    );
+}
