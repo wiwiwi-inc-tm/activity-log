@@ -152,6 +152,7 @@ pub fn check_save(
         && let Some(current) = current
     {
         issues = binding_issues(&changes, current);
+        issues.extend(combined_issues(current, &changes));
     }
     let conflict = match (base.precondition(), current) {
         (Err(conflict), _) => Some(conflict),
@@ -170,34 +171,58 @@ fn draft_field_fix(
     changes: &SaveChanges,
     issues: &[ProviderConfigFieldIssueDto],
 ) -> Option<ProviderConfigFieldFixDto> {
-    let setup = adapter(&changes.connection.source).credential_setup()?;
-    let connection = current
-        .connections()
-        .connections
-        .into_iter()
-        .find(|connection| connection.id == changes.connection)?;
-    let address = if let Some(key) = setup.address_key() {
-        if issues.iter().any(|issue| {
-            matches!(&issue.field, ProviderConfigFieldRefDto::Value { key: invalid } if invalid == key.name)
-        }) {
+    // The draft as it would be saved: which way of signing in, and the address, are read from
+    // its values over the file's.
+    let drafted = drafted_connection(current, changes)?;
+    let setup = adapter(&changes.connection.source).credential_setup(drafted.values())?;
+    let address = match setup.address_key() {
+        Some(key)
+            if issues.iter().any(|issue| {
+                matches!(&issue.field, ProviderConfigFieldRefDto::Value { key: invalid } if invalid == key.name)
+            }) =>
+        {
             return None;
         }
-        match changes
-            .values
-            .iter()
-            .rev()
-            .find(|(edited, _)| *edited == key)
-        {
-            Some((_, value)) => value.clone(),
-            None => connection.values().get(key.name),
-        }
-    } else {
-        None
+        Some(key) => drafted.values().get(key.name),
+        None => None,
     };
     Some(ProviderConfigFieldFixDto {
         key: setup.token.name.to_owned(),
         action: setup.action(address.as_deref())?,
     })
+}
+
+/// The connection as `changes` would leave it in `current`; `None` when it is gone.
+fn drafted_connection(current: &ConfigFile, changes: &SaveChanges) -> Option<Connection> {
+    let mut drafted = current.clone();
+    apply_save(&mut drafted, changes).ok()?;
+    drafted
+        .connections()
+        .connections
+        .into_iter()
+        .find(|connection| connection.id == changes.connection)
+}
+
+/// What the kind finds wrong with the draft's values together, each at its setting.
+fn combined_issues(
+    current: &ConfigFile,
+    changes: &SaveChanges,
+) -> Vec<ProviderConfigFieldIssueDto> {
+    let Some(drafted) = drafted_connection(current, changes) else {
+        return Vec::new();
+    };
+    adapter(&changes.connection.source)
+        .config_issues(drafted.values())
+        .into_iter()
+        .map(|(key, message)| {
+            issue(
+                ProviderConfigFieldRefDto::Value {
+                    key: key.name.to_string(),
+                },
+                message,
+            )
+        })
+        .collect()
 }
 
 /// A save that changes what a sealed secret is bound to (its server's address, Jira's TLS
@@ -396,7 +421,7 @@ pub fn build_snapshot(
                 .iter()
                 .find(|adapter| adapter.id() == *connection.source())?;
             let field_fix = adapter
-                .credential_setup()
+                .credential_setup(connection.values())
                 .and_then(|setup| Some((setup.token, setup.saved(connection)?)))
                 .or_else(|| adapter.field_help());
             Some(ProviderConfigConnectionStateDto {

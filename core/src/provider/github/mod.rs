@@ -42,7 +42,10 @@ crate::provider! {
             Box::pin(stack::annotate(entries, context))
         }
 
-        fn credential_setup(&self) -> Option<&'static crate::provider::CredentialSetup> {
+        fn credential_setup(
+            &self,
+            _values: &dyn crate::provider::provider_config::ConfigSource,
+        ) -> Option<&'static crate::provider::CredentialSetup> {
             Some(&config::CREDENTIAL_SETUP)
         }
 
