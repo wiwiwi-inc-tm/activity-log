@@ -13,6 +13,7 @@ function day(date: number, names: readonly string[]): GitEntry[] {
     source: 'git',
     connection: 'default',
     id: name,
+    type: 'committed',
     hash: name,
     timestamp: new Date(2026, 4, date, 17, i * -2).toISOString(),
     message: name,

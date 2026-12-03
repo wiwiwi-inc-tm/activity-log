@@ -4,8 +4,12 @@
 use super::ActivityEntry;
 use crate::model::Source;
 
-const GIT: &str = r#"{"source":"git","connection":"work","id":"1f3a","timestamp":"2026-11-17T09:30:00+01:00","repo":"api","hash":"1f3a","message":"Fix the parser","author":"dev@example.org","branch":"main"}"#;
-const GIT_WITH_PUSH: &str = r#"{"source":"git","connection":"work","id":"1f3a","timestamp":"2026-11-17T09:30:00+01:00","repo":"api","hash":"1f3a","message":"Fix the parser","author":"dev@example.org","branch":"main","gitlabEvent":{"source":"gitlab","connection":"oss","id":"77","type":"pushedTo","timestamp":"2026-11-17T08:31:00.000Z","title":"","targetType":"unknown","branch":"main","commitCount":1,"pushedCommit":"1f3a"}}"#;
+const GIT: &str = r#"{"source":"git","connection":"work","id":"1f3a","timestamp":"2026-11-17T09:30:00+01:00","repo":"api","author":"dev@example.org","type":"committed","hash":"1f3a","message":"Fix the parser","branch":"main"}"#;
+const GIT_WITH_PUSH: &str = r#"{"source":"git","connection":"work","id":"1f3a","timestamp":"2026-11-17T09:30:00+01:00","repo":"api","author":"dev@example.org","type":"committed","hash":"1f3a","message":"Fix the parser","branch":"main","gitlabEvent":{"source":"gitlab","connection":"oss","id":"77","type":"pushedTo","timestamp":"2026-11-17T08:31:00.000Z","title":"","targetType":"unknown","branch":"main","commitCount":1,"pushedCommit":"1f3a"}}"#;
+const GIT_STASH: &str = r#"{"source":"git","connection":"work","id":"9c0d","timestamp":"2026-11-17T11:00:00+01:00","repo":"api","author":"dev@example.org","type":"stashed","message":"On main: WIP probe","base":"1f3a"}"#;
+const GIT_STASH_BARE: &str = r#"{"source":"git","connection":"work","id":"9c0e","timestamp":"2026-11-17T11:05:00+01:00","repo":"api","author":"dev@example.org","type":"stashed","base":"1f3a"}"#;
+/// A commit as sent before Git entries had a `type`: still read, as a commit.
+const GIT_TYPELESS: &str = r#"{"source":"git","connection":"work","id":"1f3a","timestamp":"2026-11-17T09:30:00+01:00","repo":"api","hash":"1f3a","message":"Fix the parser","author":"dev@example.org","branch":"main"}"#;
 const GITLAB: &str = r#"{"source":"gitlab","connection":"oss","id":"78","type":"commentedOn","timestamp":"2026-11-17T08:40:00.000Z","title":"Parser fix","targetType":"DiffNote","projectId":42,"mrIid":12,"noteBody":"Looks good","noteFile":"src/parser.rs","noteResolved":false}"#;
 const GITLAB_LINKED: &str = r#"{"source":"gitlab","connection":"oss","id":"78","type":"commentedOn","timestamp":"2026-11-17T08:40:00.000Z","title":"Parser fix","targetType":"DiffNote","projectId":42,"project":"acme/widgets","webUrl":"https://gitlab.example.org/acme/widgets/-/merge_requests/12","mrIid":12,"noteBody":"Looks good","noteFile":"src/parser.rs","noteResolved":false}"#;
 /// A merge request in a stack: one below, the base reached; above, a level cut for each reason
@@ -50,6 +54,8 @@ fn round_trip(fixture: &str, source: Source) {
 fn every_kind_keeps_its_wire_shape() {
     round_trip(GIT, Source::Git);
     round_trip(GIT_WITH_PUSH, Source::Git);
+    round_trip(GIT_STASH, Source::Git);
+    round_trip(GIT_STASH_BARE, Source::Git);
     round_trip(GITLAB, Source::Gitlab);
     round_trip(GITLAB_LINKED, Source::Gitlab);
     round_trip(GITLAB_STACKED, Source::Gitlab);
@@ -117,6 +123,56 @@ fn a_folded_github_event_must_be_a_github_commit() {
     missing_sha.as_object_mut().unwrap().remove("sha");
     let folded = format!(r#"{base},"githubEvent":{missing_sha}}}"#);
     assert!(serde_json::from_str::<ActivityEntry>(&folded).is_err());
+}
+
+#[test]
+fn a_git_entry_without_a_type_is_read_as_a_commit_and_written_with_one() {
+    let git = |fixture: &str| match serde_json::from_str::<ActivityEntry>(fixture).unwrap() {
+        ActivityEntry::Git(git) => git,
+        other => panic!("expected Git, got {other:?}"),
+    };
+    let typeless = git(GIT_TYPELESS);
+    let commit = typeless.commit().expect("a commit");
+    assert_eq!(
+        (commit.hash.as_str(), commit.branch.as_deref()),
+        ("1f3a", Some("main"))
+    );
+    assert_eq!(serde_json::to_string(&typeless).unwrap(), GIT);
+
+    let base = GIT_TYPELESS.strip_suffix('}').unwrap();
+    let folded = format!(r#"{base},"githubEvent":{GITHUB_COMMITTED}}}"#);
+    assert!(git(&folded).has_host_event());
+}
+
+#[test]
+fn a_git_entry_of_another_or_a_malformed_type_is_refused() {
+    for refused in [
+        GIT.replace(r#""type":"committed""#, r#""type":"pushed""#),
+        GIT.replace(r#""type":"committed""#, r#""type":null"#),
+        GIT_STASH.replace(r#","base":"1f3a""#, ""),
+        GIT.replace(r#""type":"committed""#, r#""type":"stashed""#)
+            .replace(r#","base":"1f3a""#, ""),
+        GIT_TYPELESS.replace(r#","hash":"1f3a""#, ""),
+    ] {
+        assert!(
+            serde_json::from_str::<ActivityEntry>(&refused).is_err(),
+            "{refused}"
+        );
+    }
+}
+
+/// A stash is no commit: a host's event for its commit has nowhere to fold.
+#[test]
+fn a_stash_carries_no_commit_and_no_host_event() {
+    let base = GIT_STASH.strip_suffix('}').unwrap();
+    let with_event = format!(r#"{base},"hash":"1f3a","githubEvent":{GITHUB_COMMITTED}}}"#);
+    let ActivityEntry::Git(stash) = serde_json::from_str::<ActivityEntry>(&with_event).unwrap()
+    else {
+        panic!("expected Git")
+    };
+    assert!(stash.commit().is_none());
+    assert!(!stash.has_host_event());
+    assert_eq!(serde_json::to_string(&stash).unwrap(), GIT_STASH);
 }
 
 /// B38: an entry is read as the kind its `source` names, or not at all.

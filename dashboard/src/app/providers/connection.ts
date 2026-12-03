@@ -44,7 +44,8 @@ export function parseEntryKey(value: string): EntryKey | null {
 /** The entry's own connection followed by the connections that supplied any folded events. */
 export function entryConnectionKeys(entry: ActivityEntry): ConnectionKey[] {
   const keys: ConnectionKey[] = [`${entry.source}/${entry.connection}`]
-  if (entry.source === 'git') {
+  // An older server sends commits without `type`: anything but a stash is a commit.
+  if (entry.source === 'git' && entry.type !== 'stashed') {
     if (entry.gitlabEvent) keys.push(`gitlab/${entry.gitlabEvent.connection}`)
     if (entry.githubEvent) keys.push(`github/${entry.githubEvent.connection}`)
   }
