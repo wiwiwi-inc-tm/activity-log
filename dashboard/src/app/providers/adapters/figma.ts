@@ -1,5 +1,10 @@
 import type { FigmaActivity, FigmaEditor, FigmaEntry } from '../../generated/activity'
-import { EntryUiAdapter, ProviderUiAdapterDefinition, type EntryUiAdapterInit } from '../types'
+import {
+  EntryUiAdapter,
+  ProviderUiAdapterDefinition,
+  type EntryUiAdapterInit,
+  type ProviderDetailField,
+} from '../types'
 import { createBadge, toDefinedStrings } from '../utils'
 
 const editorLabels: Readonly<Record<FigmaEditor, string>> = {
@@ -13,9 +18,16 @@ const editorLabels: Readonly<Record<FigmaEditor, string>> = {
 
 const NO_COMMENT = '(No comment text)'
 
-function activityView(
-  activity: FigmaActivity
-): Pick<EntryUiAdapterInit, 'meta' | 'searchTerms' | 'detailFields'> {
+interface ActivityView {
+  /** What happened, as the row and the details' Activity field say it. */
+  readonly action: string
+  /** A state the row adds after the action, such as a resolved comment's. */
+  readonly state: string | null
+  readonly searchTerms: readonly string[]
+  readonly detailFields: readonly ProviderDetailField[]
+}
+
+function activityView(activity: FigmaActivity): ActivityView {
   switch (activity.type) {
     case 'versionSaved': {
       const detailFields = [{ label: 'Version', value: activity.label }]
@@ -23,20 +35,18 @@ function activityView(
         detailFields.push({ label: 'Description', value: activity.description })
       }
       return {
-        meta: `Saved version “${activity.label}”`,
+        action: `Saved version “${activity.label}”`,
+        state: null,
         searchTerms: toDefinedStrings([activity.label, activity.description]),
         detailFields,
       }
     }
     case 'edited':
-      return {
-        meta: 'Edited',
-        searchTerms: [],
-        detailFields: [],
-      }
+      return { action: 'Autosave', state: null, searchTerms: [], detailFields: [] }
     case 'commented':
       return {
-        meta: 'Commented',
+        action: 'Comment',
+        state: activity.resolved ? 'Resolved' : null,
         searchTerms: toDefinedStrings([activity.message]),
         detailFields: [
           { label: 'Comment', value: activity.message ?? NO_COMMENT },
@@ -45,7 +55,8 @@ function activityView(
       }
     case 'replied':
       return {
-        meta: 'Replied',
+        action: 'Reply',
+        state: null,
         searchTerms: toDefinedStrings([activity.message]),
         detailFields: [{ label: 'Comment', value: activity.message ?? NO_COMMENT }],
       }
@@ -59,18 +70,25 @@ class FigmaEntryUiAdapter extends EntryUiAdapter<FigmaEntry> {
     const entryIcon = provider.providerIcon
     const badge = createBadge(provider.source, provider.label, entryIcon)
     const activity = activityView(entry)
-    const fileFields = [{ label: 'File', value: entry.fileName }]
+    // The title is the file's name, so the details do not repeat it as a field.
+    const fileFields: ProviderDetailField[] = []
     if (entry.editor) {
       fileFields.push({ label: 'Kind', value: editorLabels[entry.editor] })
     }
+    // Design is Figma's own editor; the others are named where they differ.
+    const editor = entry.editor && entry.editor !== 'figma' ? editorLabels[entry.editor] : null
 
     super(provider, entry, {
       title: entry.fileName,
-      meta: activity.meta,
+      meta: toDefinedStrings([editor, activity.action, activity.state]).join(' · '),
       entryIcon,
-      searchTerms: [entry.fileName, activity.meta, ...activity.searchTerms],
+      searchTerms: [entry.fileName, activity.action, ...activity.searchTerms],
       calendarDurationMinutes: null,
-      detailFields: [...fileFields, ...activity.detailFields],
+      detailFields: [
+        { label: 'Activity', value: activity.action },
+        ...activity.detailFields,
+        ...fileFields,
+      ],
       detailLink: { label: 'Open in Figma', url: entry.fileUrl },
       badge,
       badges: [badge],
