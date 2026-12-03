@@ -24,15 +24,16 @@ impl FigmaComment {
     }
 }
 
-/// Absent, `null` or empty text is no number (Figma writes an empty text for "none", as it does
-/// for `parent_id`); a number or its digits as text is one. Any other value is refused, so a
-/// changed answer fails the read instead of losing the number unnoticed.
+/// Absent or `null` is no number; a number or its digits as text is one. Any other value, empty
+/// text included, is refused, so a changed answer fails the read instead of losing the number
+/// unnoticed.
 fn thread_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
     let number = match Value::deserialize(deserializer)? {
         Value::Null => return Ok(None),
-        Value::String(text) if text.is_empty() => return Ok(None),
         Value::Number(number) => number.as_u64().and_then(|n| u32::try_from(n).ok()),
-        Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+        Value::String(text)
+            if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
             text.parse::<u32>().ok()
         }
         _ => None,
