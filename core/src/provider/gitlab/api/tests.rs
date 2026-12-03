@@ -51,7 +51,7 @@ async fn the_check_names_the_token_owner_not_the_configured_user() {
         runtime.identity(),
         &IdentityEvidence::Verified(RemoteIdentity {
             id: "42".to_string(),
-            username: "jdoe".to_string(),
+            username: Some("jdoe".to_string()),
         })
     );
     let requests = server.requests();

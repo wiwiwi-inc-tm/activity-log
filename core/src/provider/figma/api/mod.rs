@@ -108,7 +108,7 @@ impl FigmaApi {
         identity_from(
             self.remote.get_json(url).await,
             IdField::Text("id"),
-            "handle",
+            Some("handle"),
         )
     }
 

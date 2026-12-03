@@ -29,7 +29,7 @@ fn id() -> ConnectionId {
 fn verified(account: &str) -> IdentityEvidence {
     IdentityEvidence::Verified(RemoteIdentity {
         id: account.to_string(),
-        username: account.to_string(),
+        username: Some(account.to_string()),
     })
 }
 

@@ -859,7 +859,7 @@ async fn the_discovered_file_probe_preserves_only_definite_account_evidence() {
             ProviderProblem::Refused,
             IdentityEvidence::Verified(RemoteIdentity {
                 id: OTHER.into(),
-                username: "bea".into(),
+                username: Some("bea".into()),
             }),
         ),
         (200, "{}", ProviderProblem::Refused, IdentityEvidence::None),

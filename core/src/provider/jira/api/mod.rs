@@ -97,7 +97,8 @@ impl JiraApi {
     /// Who the token belongs to: `/myself`'s `key` and `name`.
     pub(crate) async fn myself(&self) -> Result<Option<RemoteIdentity>, JiraResponseError> {
         let value = self.get_json(self.endpoint(&["myself"])).await?;
-        identity_from(Ok(value), IdField::Text("key"), "name").map_err(JiraResponseError::from)
+        identity_from(Ok(value), IdField::Text("key"), Some("name"))
+            .map_err(JiraResponseError::from)
     }
 }
 

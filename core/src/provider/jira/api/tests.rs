@@ -75,7 +75,7 @@ async fn the_check_names_the_token_owner() {
         runtime.identity(),
         &IdentityEvidence::Verified(RemoteIdentity {
             id: "JIRAUSER10100".to_string(),
-            username: "jdoe".to_string(),
+            username: Some("jdoe".to_string()),
         })
     );
     let requests = server.requests();
@@ -100,7 +100,7 @@ async fn a_named_header_verifies_the_account() {
             runtime.identity(),
             &IdentityEvidence::Verified(RemoteIdentity {
                 id: "JIRAUSER10100".into(),
-                username: name.into(),
+                username: Some(name.into()),
             })
         );
     }
@@ -313,7 +313,7 @@ async fn a_busy_check_retries_and_can_verify_the_identity() {
         result.identity,
         IdentityEvidence::Verified(RemoteIdentity {
             id: "JIRAUSER1".into(),
-            username: "jdoe".into(),
+            username: Some("jdoe".into()),
         })
     );
 }

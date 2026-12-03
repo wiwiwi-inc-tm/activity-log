@@ -904,7 +904,7 @@ impl ProviderAdapter for CachedTestProvider {
 fn verified(id: &str) -> IdentityEvidence {
     IdentityEvidence::Verified(RemoteIdentity {
         id: id.to_string(),
-        username: format!("{id}-name"),
+        username: Some(format!("{id}-name")),
     })
 }
 

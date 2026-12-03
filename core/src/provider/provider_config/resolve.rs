@@ -58,17 +58,18 @@ macro_rules! provider_config {
                     label: $label,
                     placeholder: $crate::provider_config!(@placeholder $( $placeholder )?),
                     check: $crate::provider_config!(@check $( $check )?),
-                    required: $crate::provider_config!(@required $vtype $( , $default )? ),
+                    required: $crate::provider_config!(@required $vtype $( , $default )? ; $( $( $mark )+ )?),
                     shape: $crate::provider_config!(@shape $vtype),
                     account: $crate::provider_config!(@account $( $( $mark )+ )?),
                     binds: $crate::provider_config!(@binds $( $( $mark )+ )?),
+                    optional: $crate::provider_config!(@optional $( $( $mark )+ )?),
                 };
             $( $( $crate::provider_config!(@mark $mark); )+ )?
         )*
 
         #[derive(Clone)]
         $vis struct $name {
-            $( $field_vis $field: $crate::provider_config!(@field_type $vtype $( , $default )? ), )*
+            $( $field_vis $field: $crate::provider_config!(@field_type $vtype $( , $default )? ; $( $( $mark )+ )?), )*
         }
 
         impl ::std::fmt::Debug for $name {
@@ -97,7 +98,7 @@ macro_rules! provider_config {
                 config: &$crate::provider::provider_config::ProviderConfig,
             ) -> ::anyhow::Result<Self> {
                 Ok(Self {
-                    $( $field: $crate::provider_config!(@resolve config, $key, $vtype $( , $default )? ), )*
+                    $( $field: $crate::provider_config!(@resolve config, $key, $vtype $( , $default )? ; $( $( $mark )+ )?), )*
                 })
             }
         }
@@ -131,6 +132,7 @@ macro_rules! provider_config {
     // Each mark is one of these; another does not compile.
     (@mark account) => {};
     (@mark binds) => {};
+    (@mark optional) => {};
     (@placeholder) => { None };
     (@placeholder $value:literal) => { Some($value) };
     (@check) => { None };
@@ -141,8 +143,22 @@ macro_rules! provider_config {
     (@binds) => { false };
     (@binds binds $( $rest:ident )*) => { true };
     (@binds $other:ident $( $rest:ident )*) => { $crate::provider_config!(@binds $( $rest )*) };
+    (@optional) => { false };
+    (@optional optional $( $rest:ident )*) => { true };
+    (@optional $other:ident $( $rest:ident )*) => { $crate::provider_config!(@optional $( $rest )*) };
 
     // ── Required inference ────────────────────────────────────────────────
+    // `[optional]` is for a single value of a text type without a default: one `Option`.
+    (@required $vtype:ident ; optional $( $rest:ident )*) => { false };
+    (@required $vtype:tt $( , $default:literal )? ; optional $( $rest:ident )*) => {
+        compile_error!("`optional` is for a single value without a default")
+    };
+    (@required $vtype:tt $( , $default:literal )? ; $other:ident $( $rest:ident )*) => {
+        $crate::provider_config!(@required $vtype $( , $default )? ; $( $rest )*)
+    };
+    (@required $vtype:tt $( , $default:literal )? ;) => {
+        $crate::provider_config!(@required $vtype $( , $default )?)
+    };
     (@required Bool)                  => { false };
     (@required [String])              => { false };
     (@required $vtype:ident , $default:literal) => { false };
@@ -153,6 +169,13 @@ macro_rules! provider_config {
     (@debug $value:expr, $vtype:tt) => { &$value };
 
     // ── Rust field type ───────────────────────────────────────────────────
+    (@field_type $vtype:ident ; optional $( $rest:ident )*) => { Option<String> };
+    (@field_type $vtype:tt $( , $default:literal )? ; $other:ident $( $rest:ident )*) => {
+        $crate::provider_config!(@field_type $vtype $( , $default )? ; $( $rest )*)
+    };
+    (@field_type $vtype:tt $( , $default:literal )? ;) => {
+        $crate::provider_config!(@field_type $vtype $( , $default )?)
+    };
     (@field_type Bool)                            => { bool };
     (@field_type [String])                        => { Option<Vec<String>> };
     (@field_type Int)                             => { i64 };
@@ -161,6 +184,15 @@ macro_rules! provider_config {
     (@field_type $vtype:ident)                    => { String };
 
     // ── from_config resolution ────────────────────────────────────────────
+    (@resolve $config:ident, $key:ident, $vtype:ident ; optional $( $rest:ident )*) => {
+        $config.optional($key)
+    };
+    (@resolve $config:ident, $key:ident, $vtype:tt $( , $default:literal )? ; $other:ident $( $rest:ident )*) => {
+        $crate::provider_config!(@resolve $config, $key, $vtype $( , $default )? ; $( $rest )*)
+    };
+    (@resolve $config:ident, $key:ident, $vtype:tt $( , $default:literal )? ;) => {
+        $crate::provider_config!(@resolve $config, $key, $vtype $( , $default )?)
+    };
     (@resolve $config:ident, $key:ident, Bool) => {
         $config.bool($key)
     };

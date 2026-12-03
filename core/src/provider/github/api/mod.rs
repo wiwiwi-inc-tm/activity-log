@@ -88,7 +88,7 @@ impl GitHubApi {
         identity_from(
             self.remote.get_json(self.user.clone()).await,
             IdField::Integer("id"),
-            "login",
+            Some("login"),
         )
     }
 
