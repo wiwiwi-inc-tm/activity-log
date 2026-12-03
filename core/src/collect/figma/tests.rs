@@ -1224,3 +1224,103 @@ async fn an_autosave_with_no_named_version_within_reach_joins_no_run() {
         .count();
     assert_eq!(version_pages, 2 + EXTRA_VERSION_PAGES);
 }
+
+/// A file with the principal's comment and an autosave in range whose run start lies on an older
+/// page, which fails. `own` says whose autosave it is.
+fn file_with_a_failing_older_page(own: bool) -> TestServer {
+    let author = if own { MINE } else { OTHER };
+    TestServer::start(move |request| match request.path() {
+        "/v1/files/Keep/meta" => meta("Keep", "figma", END, "https://www.figma.com/file/Keep"),
+        "/v1/files/Keep/versions" if request.query("before").is_none() => reply(json!({
+            "versions": [
+                version("21", author, START, None),
+                version("20", OTHER, OLDER, None),
+            ],
+            "pagination": {"next_page": "https://api.figma.com/next"}
+        })),
+        "/v1/files/Keep/versions" => Reply::json(500, "{}"),
+        "/v1/files/Keep/comments" => reply(json!({"comments": [comment("50", MINE, START)]})),
+        _ => Reply::json(404, "{}"),
+    })
+}
+
+fn version_requests(server: &TestServer) -> usize {
+    server
+        .requests()
+        .iter()
+        .filter(|request| request.path() == "/v1/files/Keep/versions")
+        .count()
+}
+
+#[tokio::test]
+async fn another_authors_autosave_asks_for_no_older_versions() {
+    let server = file_with_a_failing_older_page(false);
+
+    let entries = collect(&server, &["Keep"]).await.unwrap();
+    let ids: Vec<_> = entries.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, ["Keep:comment:50"]);
+    assert_eq!(version_requests(&server), 1);
+}
+
+#[tokio::test]
+async fn an_older_page_that_fails_leaves_the_run_start_unknown_and_keeps_every_entry() {
+    let server = file_with_a_failing_older_page(true);
+
+    let id = ConnectionId::new(Source::Figma, "boundary-failure-test");
+    let entries = diagnostics::in_connection(id.clone(), collect(&server, &["Keep"]))
+        .await
+        .unwrap();
+    let ids: Vec<_> = entries.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, ["Keep:comment:50", "Keep:version:21"]);
+    assert!(matches!(
+        &entries[1].activity,
+        FigmaActivity::Edited {
+            run_start: None,
+            ..
+        }
+    ));
+    assert_eq!(version_requests(&server), 2);
+    let warnings = diagnostics::entries()
+        .into_iter()
+        .filter(|line| line.scope == id.to_string() && line.level == LogLevel::Warn)
+        .count();
+    assert_eq!(warnings, 1);
+}
+
+fn history(rows: Value, end: HistoryEnd) -> VersionHistory {
+    VersionHistory {
+        rows: serde_json::from_value(rows).unwrap(),
+        end,
+    }
+}
+
+#[test]
+fn versions_saved_in_one_instant_follow_the_number_their_ids_name() {
+    // `00142` names 142: after autosave 141 and before autosave 143, whatever the spelling.
+    let starts = run_starts(&history(
+        json!([
+            version("143", MINE, START, None),
+            version("00142", OTHER, START, Some("Review")),
+            version("141", MINE, START, None),
+        ]),
+        HistoryEnd::Reached,
+    ));
+    assert_eq!(starts["141"], Some(FigmaRunStart::FileStart));
+    assert_eq!(starts["143"], after("00142"));
+}
+
+#[test]
+fn only_a_walk_that_reached_the_files_first_version_starts_a_run_there() {
+    let rows = || json!([version("31", MINE, START, None)]);
+    for (end, start) in [
+        (HistoryEnd::Reached, Some(FigmaRunStart::FileStart)),
+        (HistoryEnd::Stopped(StopReason::EmptyPage), None),
+        (HistoryEnd::Stopped(StopReason::Allowance), None),
+        (
+            HistoryEnd::Stopped(StopReason::Failed(VersionsError::Repeated)),
+            None,
+        ),
+    ] {
+        assert_eq!(run_starts(&history(rows(), end))["31"], start);
+    }
+}

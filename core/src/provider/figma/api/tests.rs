@@ -159,7 +159,7 @@ async fn versions_walk_the_oldest_cursor_and_stop_after_crossing_the_start() {
     let rows = &history.rows;
     let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, ["143", "00142", "141"]);
-    assert!(!history.complete);
+    assert_eq!(history.end, HistoryEnd::Stopped(StopReason::Enough));
     let oldest = &rows[1];
     assert_eq!(oldest.user.id, "1001");
     assert_eq!(oldest.created_at, START);
@@ -176,9 +176,14 @@ async fn versions_walk_the_oldest_cursor_and_stop_after_crossing_the_start() {
 
 #[tokio::test]
 async fn versions_stop_on_an_empty_page_or_without_a_next_page() {
-    for (empty, next) in [(true, true), (false, false)] {
+    // An empty page ends the walk, but only a page without a next one proves the file's start.
+    for (empty, next, end) in [
+        (true, true, HistoryEnd::Stopped(StopReason::EmptyPage)),
+        (true, false, HistoryEnd::Reached),
+        (false, false, HistoryEnd::Reached),
+    ] {
         let server = TestServer::start(move |_| {
-            let rows = if empty {
+            let rows: Vec<Value> = if empty {
                 vec![]
             } else {
                 vec![version("143", AFTER)]
@@ -191,7 +196,7 @@ async fn versions_stop_on_an_empty_page_or_without_a_next_page() {
             .await
             .unwrap();
         assert_eq!(history.rows.is_empty(), empty);
-        assert!(history.complete);
+        assert_eq!(history.end, end);
         assert_eq!(server.requests().len(), 1);
     }
 }
@@ -216,8 +221,61 @@ async fn versions_read_older_pages_while_asked_and_at_most_the_extra_allowance()
             .unwrap();
         assert_eq!(server.requests().len(), pages);
         assert_eq!(history.rows.len(), pages);
-        assert!(!history.complete);
+        let reason = if wanted {
+            StopReason::Allowance
+        } else {
+            StopReason::Enough
+        };
+        assert_eq!(history.end, HistoryEnd::Stopped(reason));
     }
+}
+
+#[tokio::test]
+async fn an_empty_page_after_rows_that_names_a_next_page_does_not_reach_the_files_start() {
+    let server = TestServer::start(|request| match request.query("before").as_deref() {
+        None => page(vec![version("143", AFTER), version("142", BEFORE)], true),
+        Some("142") => page(vec![], true),
+        _ => Reply::json(404, "{}"),
+    });
+    let api = FigmaApi::at(&server.url, &config()).unwrap();
+
+    let history = api
+        .versions_since(&file(), Timestamp::from(START).utc(), |_| true)
+        .await
+        .unwrap();
+    assert_eq!(history.rows.len(), 2);
+    assert_eq!(history.end, HistoryEnd::Stopped(StopReason::EmptyPage));
+}
+
+#[tokio::test]
+async fn a_page_past_the_start_that_fails_ends_the_walk_and_one_before_it_fails_it() {
+    let server = TestServer::start(|request| match request.query("before").as_deref() {
+        None => page(vec![version("143", AFTER), version("142", BEFORE)], true),
+        _ => Reply::json(500, "{}"),
+    });
+    let api = FigmaApi::at(&server.url, &config()).unwrap();
+    let history = api
+        .versions_since(&file(), Timestamp::from(START).utc(), |_| true)
+        .await
+        .unwrap();
+    assert_eq!(history.rows.len(), 2);
+    assert!(matches!(
+        history.end,
+        HistoryEnd::Stopped(StopReason::Failed(VersionsError::Request(
+            ApiError::Status { .. }
+        )))
+    ));
+
+    let before_start = TestServer::start(|request| match request.query("before").as_deref() {
+        None => page(vec![version("143", AFTER)], true),
+        _ => Reply::json(500, "{}"),
+    });
+    let api = FigmaApi::at(&before_start.url, &config()).unwrap();
+    assert!(matches!(
+        api.versions_since(&file(), Timestamp::from(START).utc(), |_| true)
+            .await,
+        Err(VersionsError::Request(ApiError::Status { .. }))
+    ));
 }
 
 #[tokio::test]

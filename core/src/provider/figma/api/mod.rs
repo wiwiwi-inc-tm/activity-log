@@ -35,11 +35,32 @@ pub(crate) struct FigmaApi {
 /// How many pages `versions_since` reads past `start` while its caller asks for older rows.
 pub(crate) const EXTRA_VERSION_PAGES: usize = 3;
 
-/// Every version read, newest first, also those older than the start that were on the pages read.
+/// Every version read, newest first, also those older than the start that were on the pages read,
+/// and how the walk ended.
 pub(crate) struct VersionHistory {
     pub(crate) rows: Vec<FigmaVersion>,
-    /// Figma had no older page: the file's first version is among `rows`.
-    pub(crate) complete: bool,
+    pub(crate) end: HistoryEnd,
+}
+
+/// How a walk of a file's versions ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HistoryEnd {
+    /// Figma named no older page: the file's first version is among the rows.
+    Reached,
+    /// Older versions may exist that were not read.
+    Stopped(StopReason),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StopReason {
+    /// Past the start, the caller asked for no older rows.
+    Enough,
+    /// Past the start, `EXTRA_VERSION_PAGES` were read.
+    Allowance,
+    /// A page held no rows, so there is no cursor to go on with, whatever it said of a next page.
+    EmptyPage,
+    /// A page past the start could not be read; the rows before it are kept.
+    Failed(VersionsError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,8 +210,10 @@ impl FigmaApi {
     }
 
     /// Reads versions back to `start`, then on while `more` asks for older rows, at most
-    /// `EXTRA_VERSION_PAGES` pages past the one that crossed `start`. The next-page URL is only
-    /// a signal to continue.
+    /// `EXTRA_VERSION_PAGES` pages past the one that crossed `start`. A page up to the start
+    /// that fails fails the walk; one past it ends the walk with what was read
+    /// (`StopReason::Failed`), since only the caller's extra question needed it. The next-page URL
+    /// is only a signal to continue.
     pub(crate) async fn versions_since(
         &self,
         file: &FigmaFileKey,
@@ -200,44 +223,79 @@ impl FigmaApi {
         let mut guard = PageGuard::new();
         let mut before = None;
         let mut rows = Vec::new();
-        let mut extra = 0;
+        let mut extra = None;
         loop {
-            guard
-                .begin(before.clone())
-                .map_err(|_| VersionsError::Repeated)?;
-            let page = self
-                .version_page(file, before.as_deref())
+            let stopped = |rows, reason| VersionHistory {
+                rows,
+                end: HistoryEnd::Stopped(reason),
+            };
+            let page = match self
+                .next_version_page(file, &mut guard, before.as_deref())
                 .await
-                .map_err(VersionsError::Request)?;
+            {
+                Ok(page) => page,
+                Err(error) if extra.is_some() => {
+                    return Ok(stopped(rows, StopReason::Failed(error)));
+                }
+                Err(error) => return Err(error),
+            };
+            let reached = page.pagination.next_page.is_none();
             let Some(oldest) = page
                 .versions
                 .iter()
                 .rev()
                 .min_by_key(|row| row.created_at.utc())
             else {
-                return Ok(VersionHistory {
-                    rows,
-                    complete: true,
-                });
+                let end = if reached {
+                    HistoryEnd::Reached
+                } else {
+                    HistoryEnd::Stopped(StopReason::EmptyPage)
+                };
+                return Ok(VersionHistory { rows, end });
             };
             let crossed = oldest.created_at.utc() < start;
-            let complete = page.pagination.next_page.is_none();
-            before = Some(oldest.id.clone());
-            rows.extend(
-                guard
-                    .new_rows(page.versions, |row| row.id.clone())
-                    .map_err(|_| VersionsError::Repeated)?,
-            );
-            if complete {
-                return Ok(VersionHistory { rows, complete });
-            }
-            if crossed {
-                if extra == EXTRA_VERSION_PAGES || !more(&rows) {
-                    return Ok(VersionHistory { rows, complete });
+            before = Some(oldest.id.as_str().to_owned());
+            let new_rows = guard
+                .new_rows(page.versions, |row| row.id.as_str().to_owned())
+                .map_err(|_| VersionsError::Repeated);
+            match new_rows {
+                Ok(new_rows) => rows.extend(new_rows),
+                Err(error) if extra.is_some() => {
+                    return Ok(stopped(rows, StopReason::Failed(error)));
                 }
-                extra += 1;
+                Err(error) => return Err(error),
+            }
+            if reached {
+                return Ok(VersionHistory {
+                    rows,
+                    end: HistoryEnd::Reached,
+                });
+            }
+            if crossed || extra.is_some() {
+                let read = extra.unwrap_or(0);
+                if !more(&rows) {
+                    return Ok(stopped(rows, StopReason::Enough));
+                }
+                if read == EXTRA_VERSION_PAGES {
+                    return Ok(stopped(rows, StopReason::Allowance));
+                }
+                extra = Some(read + 1);
             }
         }
+    }
+
+    async fn next_version_page(
+        &self,
+        file: &FigmaFileKey,
+        guard: &mut PageGuard<Option<String>, String>,
+        before: Option<&str>,
+    ) -> Result<FigmaVersionsPage, VersionsError> {
+        guard
+            .begin(before.map(str::to_owned))
+            .map_err(|_| VersionsError::Repeated)?;
+        self.version_page(file, before)
+            .await
+            .map_err(VersionsError::Request)
     }
 
     async fn version_page(
