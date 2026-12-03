@@ -15,6 +15,7 @@ mod figma_pagination;
 mod figma_run_start;
 mod figma_user;
 mod figma_version;
+mod figma_version_id;
 mod figma_versions_page;
 
 pub use {

@@ -22,7 +22,7 @@ use crate::{
     provider::{
         figma::{
             FigmaConfig,
-            api::{FigmaApi, VersionHistory, VersionsError},
+            api::{FigmaApi, HistoryEnd, StopReason, VersionHistory, VersionsError},
             scope::{FigmaFileKey, FigmaScope},
         },
         provider_context::ProviderContext,
@@ -205,6 +205,8 @@ async fn collect_files(
     let mut unknown_editors = 0;
     let mut rejected_links = 0;
     let mut first_other_origin = None;
+    let mut boundary_failures = 0;
+    let mut first_boundary_failure = None;
 
     while let Some(result) = reads.next().await {
         let Some((selected, file)) = result? else {
@@ -221,6 +223,10 @@ async fn collect_files(
         }
         entries.extend(file.entries);
         unknown_editors += usize::from(file.unknown_editor);
+        if let Some(failure) = file.boundary_failure {
+            boundary_failures += 1;
+            first_boundary_failure.get_or_insert(failure);
+        }
         if let Some(rejection) = file.rejected_link {
             rejected_links += 1;
             if let Unshown::Elsewhere(origin) = rejection {
@@ -244,6 +250,24 @@ async fn collect_files(
         diagnostics::warn(
             source,
             format!("Figma returned unrecognized editor types ({unknown_editors} files affected)"),
+        );
+    }
+    if let Some(failure) = first_boundary_failure {
+        let cause = match failure {
+            VersionsError::Request(error) => RemoteFailure {
+                service: FigmaApi::SERVICE.into(),
+                error,
+            }
+            .to_string(),
+            VersionsError::Repeated => "Figma repeated a page of versions".to_owned(),
+        };
+        diagnostics::warn(
+            source,
+            format!(
+                "Could not read older Figma versions to group autosaves into runs \
+                 ({boundary_failures} files affected); their autosaves show one by one. \
+                 The first failure: {cause}"
+            ),
         );
     }
     if rejected_links > 0 {
@@ -308,6 +332,9 @@ struct CollectedFile {
     entries: Vec<FigmaEntry>,
     unknown_editor: bool,
     rejected_link: Option<Unshown>,
+    /// Older versions read only to place the principal's autosaves in runs could not be read;
+    /// those autosaves keep no run start, and every entry is kept.
+    boundary_failure: Option<VersionsError>,
 }
 
 async fn collect_file(
@@ -318,17 +345,23 @@ async fn collect_file(
 ) -> Result<CollectedFile, FileError> {
     let meta = api.file_meta(key).await?;
     let versions = if meta.last_touched_at.utc() >= options.start {
-        api.versions_since(key, options.start, |rows| needs_older(rows, options.start))
-            .await
-            .map_err(|error| match error {
-                VersionsError::Request(error) => FileError::Request(error),
-                VersionsError::Repeated => FileError::RepeatedVersions,
-            })?
+        api.versions_since(key, options.start, |rows| {
+            needs_older(rows, options.start, principal)
+        })
+        .await
+        .map_err(|error| match error {
+            VersionsError::Request(error) => FileError::Request(error),
+            VersionsError::Repeated => FileError::RepeatedVersions,
+        })?
     } else {
         VersionHistory {
             rows: Vec::new(),
-            complete: false,
+            end: HistoryEnd::Stopped(StopReason::Enough),
         }
+    };
+    let boundary_failure = match &versions.end {
+        HistoryEnd::Stopped(StopReason::Failed(error)) => Some(error.clone()),
+        _ => None,
     };
     let comments = api.comments(key).await?;
     let editor = meta.editor_type.parse::<FigmaEditor>().ok();
@@ -353,8 +386,8 @@ async fn collect_file(
         .into_iter()
         .filter(|row| row.user.id == principal && options.contains(row.created_at.utc()))
         .map(|version| {
-            let id = format!("{}:version:{}", key.as_str(), version.id);
-            let run_start = run_starts.get(&version.id).cloned().flatten();
+            let id = format!("{}:version:{}", key.as_str(), version.id.as_str());
+            let run_start = run_starts.get(version.id.as_str()).cloned().flatten();
             let (timestamp, activity) = version_activity(version, run_start);
             entry(id, timestamp, activity, &url)
         })
@@ -391,6 +424,7 @@ async fn collect_file(
         entries,
         unknown_editor: editor.is_none(),
         rejected_link,
+        boundary_failure,
     })
 }
 
@@ -398,18 +432,19 @@ fn named(version: &FigmaVersion) -> bool {
     present(version.label.as_deref()).is_some()
 }
 
-/// Versions in the order they were saved; ids are numeric and grow with time, so they order
-/// versions saved in the same instant.
-fn saved_order(version: &FigmaVersion) -> (DateTime<FixedOffset>, usize, &str) {
-    (version.created_at.instant(), version.id.len(), &version.id)
+/// Versions in the order they were saved (Figma orders them by creation); ids are numbers that
+/// grow with time, so the number an id names orders versions saved in the same instant.
+fn saved_order(version: &FigmaVersion) -> (DateTime<FixedOffset>, u64) {
+    (version.created_at.instant(), version.id.number())
 }
 
-/// Whether an autosave at or after `start` has no named version before it among `rows`, so its
-/// run's start needs older pages.
-fn needs_older(rows: &[FigmaVersion], start: DateTime<Utc>) -> bool {
+/// Whether one of the principal's own autosaves at or after `start`, which become entries, has no
+/// named version before it among `rows`, so its run's start needs older pages. Other people's
+/// autosaves ask for none; every author's named versions count as boundaries.
+fn needs_older(rows: &[FigmaVersion], start: DateTime<Utc>, principal: &str) -> bool {
     let Some(oldest_autosave) = rows
         .iter()
-        .filter(|row| !named(row) && row.created_at.utc() >= start)
+        .filter(|row| !named(row) && row.user.id == principal && row.created_at.utc() >= start)
         .map(saved_order)
         .min()
     else {
@@ -421,22 +456,22 @@ fn needs_older(rows: &[FigmaVersion], start: DateTime<Utc>) -> bool {
 }
 
 /// For each autosave read, where its run starts: after the newest named version saved before it,
-/// by anyone, or at the file's start once Figma had no older page. What lies before an autosave
-/// does not change, so a day cached before a later named version keeps a true value, which a
-/// later autosave's run start then differs from. `None` where the pages read did not reach that
-/// far: such an autosave joins no run.
+/// by anyone, or at the file's start once the walk reached it (`HistoryEnd::Reached`). A version
+/// saved later does not change it, so a day cached before a later named version keeps a true
+/// value, which a later autosave's run start then differs from. `None` where the pages read did
+/// not reach that far: such an autosave joins no run.
 fn run_starts(history: &VersionHistory) -> HashMap<String, Option<FigmaRunStart>> {
     let mut oldest_first: Vec<_> = history.rows.iter().collect();
-    oldest_first.sort_by(|a, b| saved_order(a).cmp(&saved_order(b)));
-    let mut start = history.complete.then_some(FigmaRunStart::FileStart);
+    oldest_first.sort_by_key(|version| saved_order(version));
+    let mut start = (history.end == HistoryEnd::Reached).then_some(FigmaRunStart::FileStart);
     let mut found = HashMap::new();
     for version in oldest_first {
         if named(version) {
             start = Some(FigmaRunStart::AfterVersion {
-                version_id: version.id.clone(),
+                version_id: version.id.as_str().to_owned(),
             });
         } else {
-            found.insert(version.id.clone(), start.clone());
+            found.insert(version.id.as_str().to_owned(), start.clone());
         }
     }
     found
@@ -455,12 +490,12 @@ fn version_activity(
     } = version;
     let activity = match label.filter(|label| present(Some(label)).is_some()) {
         Some(label) => FigmaActivity::VersionSaved {
-            version_id: id,
+            version_id: id.as_str().to_owned(),
             label,
             description: description.filter(|text| present(Some(text)).is_some()),
         },
         None => FigmaActivity::Edited {
-            version_id: id,
+            version_id: id.as_str().to_owned(),
             run_start,
         },
     };
