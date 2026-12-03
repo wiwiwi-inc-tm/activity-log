@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 
 #[cfg(target_os = "windows")]
 use super::RepoCommits;
-use super::{RepoHistory, WslTarget};
+use super::{RepoHistory, UnreadableStashBase, WslTarget, warn_unreadable_refs};
 use crate::model::{CollectOptions, GitEntry, Timestamp};
 #[cfg(target_os = "windows")]
 use crate::{diagnostics, platform::run_wsl_script};
@@ -26,6 +26,8 @@ pub(crate) struct WslRepoReport {
     pub path: String,
     pub email: Option<String>,
     pub commits: Vec<WslCommit>,
+    /// Stashes whose base the repository cannot read, left out of the history as native does.
+    pub unreadable_bases: Vec<UnreadableStashBase>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,13 +82,18 @@ pub(crate) fn collect_wsl(
 }
 
 /// One reported repository, with the commits whose author time is in the range (`--since`
-/// selects by commit time, from `history_cutoff`).
+/// selects by commit time, from `history_cutoff`); the stash bases it could not read are
+/// warned of once, as the local collector does.
 pub(crate) fn repo_history(
     distro: &str,
     repo: WslRepoReport,
     options: &CollectOptions,
 ) -> RepoHistory {
     let name = repo_name(&repo.path).to_string();
+    let label = format!("{distro}:{name}");
+    if let Some(first) = repo.unreadable_bases.first() {
+        warn_unreadable_refs(&label, repo.unreadable_bases.len(), first);
+    }
     // The script prints a commit twice when an old tip's history meets the rest.
     let mut seen = std::collections::HashSet::new();
     let entries = repo
@@ -107,7 +114,7 @@ pub(crate) fn repo_history(
         })
         .collect();
     RepoHistory {
-        label: format!("{distro}:{name}"),
+        label,
         email: repo.email,
         entries,
     }
@@ -172,6 +179,11 @@ repos() {{
     fi
   done
 }}
+# Whether the ref $2 of the repository $1 leads to a stash's ref through symbolic refs.
+leads_to_stash() {{
+  case $(git -C "$1" symbolic-ref -q "$2" 2>/dev/null) in refs/stash|refs/stash/*) return 0 ;; esac
+  return 1
+}}
 seen=' '
 {{ if [ -z "$since" ]; then repos; else repos | sort -u; fi; }} | while IFS= read -r repo; do
   [ -n "$repo" ] && [ -e "$repo/.git" ] || continue
@@ -186,17 +198,31 @@ seen=' '
   fi
   email=$(git -C "$repo" config --get user.email 2>/dev/null)
   printf '\036R\037%s\037%s\n' "$main" "$email"
-  # A stash's own commits are no history, what it was made on is: the stash's refs, and refs
-  # that lead to them, are read from their first parents, where that commit can be read (stashes
-  # themselves are not read here yet).
-  bases=$(git -C "$repo" for-each-ref --format='%(objectname)' refs/stash 2>/dev/null | while read -r tip; do git -C "$repo" rev-parse -q --verify "$tip^1^{{commit}}" 2>/dev/null; done)
-  aliases=$(git -C "$repo" for-each-ref --format='%(refname) %(symref)' 2>/dev/null | while read -r name target; do case $target in refs/stash|refs/stash/*) printf ' --exclude=%s' "$name" ;; esac; done)
+  # A stash's own commits are no history, what it was made on is: the stash's refs, and the
+  # refs and HEAD that lead to them through symbolic refs, are read from their first parents
+  # (stashes themselves are not read here yet). A first parent the repository cannot read is
+  # reported, not read.
+  bases=
+  for tip in $(git -C "$repo" for-each-ref --format='%(objectname)' refs/stash 2>/dev/null); do
+    base=$(git -C "$repo" rev-parse -q --verify "$tip^1" 2>/dev/null) || continue
+    if git -C "$repo" cat-file -e "$base^{{commit}}" 2>/dev/null; then
+      bases="$bases $base"
+    else
+      printf '\036B\037%s\037%s\n' "$tip" "$base"
+    fi
+  done
+  aliases=$(git -C "$repo" for-each-ref --format='%(refname) %(symref)' 2>/dev/null | while read -r name target; do [ -n "$target" ] && leads_to_stash "$repo" "$name" && printf ' --exclude=%s' "$name"; done)
+  head=HEAD
+  if leads_to_stash "$repo" HEAD; then
+    aliases="$aliases --exclude=HEAD"
+    head=
+  fi
   git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' $aliases --all $bases --since="$since" --format="$format" 2>/dev/null
   # `--since` leaves out a tip recorded before it, and what is behind it: such a tip is read
   # with its parents' history.
-  {{ git -C "$repo" for-each-ref --format='%(objectname) %(committerdate:unix) %(symref)' refs/heads refs/remotes refs/tags 2>/dev/null; git -C "$repo" log -1 --format='%H %ct' HEAD 2>/dev/null; for base in $bases; do git -C "$repo" log -1 --format='%H %ct' "$base" 2>/dev/null; done; }} |
-  while read -r tip date target; do
-    case $target in refs/stash|refs/stash/*) continue ;; esac
+  {{ git -C "$repo" for-each-ref --format='%(objectname) %(committerdate:unix) %(refname)' refs/heads refs/remotes refs/tags 2>/dev/null; [ -z "$head" ] || git -C "$repo" log -1 --format='%H %ct' HEAD 2>/dev/null; for base in $bases; do git -C "$repo" log -1 --format='%H %ct' "$base" 2>/dev/null; done; }} |
+  while read -r tip date name; do
+    case "$aliases " in *" --exclude=$name "*) continue ;; esac
     [ -n "$date" ] && [ "$date" -lt "$since_unix" ] || continue
     git -C "$repo" log -1 --format="$format" "$tip" 2>/dev/null
     parents=$(git -C "$repo" rev-parse "$tip^@" 2>/dev/null)
@@ -228,6 +254,18 @@ pub(crate) fn parse_output(stdout: &str) -> WslOutput {
                     path,
                     email,
                     commits: Vec::new(),
+                    unreadable_bases: Vec::new(),
+                });
+            }
+            Some("B") => {
+                let (Some(repo), [Some(stash), Some(base)]) =
+                    (scan.repos.last_mut(), [fields.next(), fields.next()])
+                else {
+                    continue;
+                };
+                repo.unreadable_bases.push(UnreadableStashBase {
+                    stash: stash.to_string(),
+                    base: base.to_string(),
                 });
             }
             Some("C") => {
