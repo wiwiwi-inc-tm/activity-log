@@ -565,6 +565,33 @@ fn is_stash_ref(name: &gix::refs::FullNameRef) -> bool {
             .is_some_and(|rest| rest.starts_with(b"/"))
 }
 
+/// How many symbolic refs a name is followed through, as git does.
+const SYMREF_HOPS: usize = 5;
+
+/// Whether `reference` is the stash, a ref under it, or a symbolic ref that leads to one
+/// (`refs/remotes/origin/stash` → `refs/stash`), told by names, before any object is read.
+fn names_a_stash(reference: &gix::Reference<'_>) -> Result<bool> {
+    let mut current = reference.clone();
+    for _ in 0..=SYMREF_HOPS {
+        if is_stash_ref(current.name()) {
+            return Ok(true);
+        }
+        match current.target() {
+            gix::refs::TargetRef::Object(_) => return Ok(false),
+            gix::refs::TargetRef::Symbolic(name) if is_stash_ref(name) => return Ok(true),
+            gix::refs::TargetRef::Symbolic(_) => {}
+        }
+        current = match current.follow() {
+            Some(next) => next?,
+            None => return Ok(false),
+        };
+    }
+    bail!(
+        "{} leads through more than {SYMREF_HOPS} symbolic refs",
+        reference.name().as_bstr()
+    )
+}
+
 /// Where the commit walk starts.
 struct WalkRoots {
     tips: Vec<ObjectId>,
@@ -574,7 +601,7 @@ struct WalkRoots {
     unreadable: Option<anyhow::Error>,
 }
 
-/// The commit each ref names, but for a stash's ref the commit the stash
+/// The commit each ref names, but for a stash's ref (or one that leads to it) the commit the stash
 /// was made on: a stash's own commits (its work in progress, index and untracked files) are no
 /// history, while what it was made on is, even once no branch holds it. A reference that cannot
 /// be read or peeled, or a stash whose base cannot be read (a shallow or partial clone), is
@@ -592,7 +619,7 @@ fn walk_roots(repo: &Repository) -> Result<WalkRoots> {
         let tip = reference
             .map_err(anyhow::Error::from)
             .and_then(|mut reference| {
-                let stash = is_stash_ref(reference.name());
+                let stash = names_a_stash(&reference)?;
                 let id = reference.peel_to_id()?.detach();
                 Ok((stash, id))
             });
