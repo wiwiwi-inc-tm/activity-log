@@ -433,7 +433,12 @@ descriptionBlocks?: Array<DescriptionBlock>,
  */
 joinUrl?: string, };
 
-export type FigmaActivity = { "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
+export type FigmaActivity = { "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string,
+/**
+ * The first named version saved after this autosave, by anyone; absent while none has
+ * been. Autosaves with the same one lie between the same two named versions.
+ */
+nextVersionId?: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
 /**
  * The number Figma shows beside the thread.
  */
@@ -449,7 +454,12 @@ export type FigmaEntry = { source: "figma", connection: string, id: string, time
 /**
  * The Figma project (folder) the file was in when collected.
  */
-project?: string, fileUrl: string, } & ({ "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
+project?: string, fileUrl: string, } & ({ "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string,
+/**
+ * The first named version saved after this autosave, by anyone; absent while none has
+ * been. Autosaves with the same one lie between the same two named versions.
+ */
+nextVersionId?: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
 /**
  * The number Figma shows beside the thread.
  */

@@ -556,7 +556,7 @@ async fn keeps_the_owners_entries_in_range_and_resolves_replies_against_root_com
     assert_eq!(entries[0].file_url, base_url);
     assert_eq!(entries[1].file_url, base_url);
     assert!(
-        matches!(&entries[1].activity, FigmaActivity::Edited { version_id } if version_id == "14")
+        matches!(&entries[1].activity, FigmaActivity::Edited { version_id, next_version_id: Some(next) } if version_id == "14" && next == "15")
     );
     assert!(matches!(
         &entries[2].activity,
@@ -1068,4 +1068,59 @@ async fn a_comment_number_of_another_shape_fails_the_file_and_a_blank_project_is
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn autosaves_name_the_next_named_version_by_anyone_even_one_saved_after_the_range() {
+    let after_range = "2020-11-23T11:00:00Z";
+    let server = TestServer::start(move |request| match request.path() {
+        "/v1/files/Keep/meta" => meta("Keep", "figma", END, "https://www.figma.com/file/Keep"),
+        "/v1/files/Keep/versions" => reply(json!({"versions": [
+            version("30", OTHER, after_range, Some("Release")),
+            version("29", MINE, "2020-11-23T09:50:00Z", None),
+            version("28", MINE, "2020-11-23T09:40:00Z", None),
+            version("27", OTHER, "2020-11-23T09:00:00Z", Some("Review")),
+            version("26", MINE, "2020-11-23T08:30:00Z", None),
+            version("25", MINE, "2020-11-23T08:20:00Z", Some(" ")),
+        ], "pagination": {}})),
+        "/v1/files/Keep/comments" => reply(json!({"comments": []})),
+        _ => Reply::json(500, "{}"),
+    });
+
+    let entries = collect(&server, &["Keep"]).await.unwrap();
+    let next: Vec<_> = entries
+        .iter()
+        .map(|entry| match &entry.activity {
+            FigmaActivity::Edited {
+                version_id,
+                next_version_id,
+            } => (version_id.as_str(), next_version_id.as_deref()),
+            other => panic!("expected autosaves only, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        next,
+        [
+            ("25", Some("27")),
+            ("26", Some("27")),
+            ("28", Some("30")),
+            ("29", Some("30")),
+        ]
+    );
+}
+
+#[test]
+fn autosaves_after_the_last_named_version_have_none_and_ties_follow_the_id() {
+    let rows: Vec<FigmaVersion> = serde_json::from_value(json!([
+        version("9", MINE, START, None),
+        version("10", MINE, START, Some("Same instant, later id")),
+        version("8", MINE, START, None),
+        version("11", MINE, END, None),
+    ]))
+    .unwrap();
+    let next = next_named_versions(&rows);
+    assert_eq!(next["8"].as_deref(), Some("10"));
+    assert_eq!(next["9"].as_deref(), Some("10"));
+    assert_eq!(next["11"], None);
+    assert!(!next.contains_key("10"));
 }

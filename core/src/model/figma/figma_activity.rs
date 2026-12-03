@@ -23,6 +23,11 @@ pub enum FigmaActivity {
     },
     Edited {
         version_id: String,
+        /// The first named version saved after this autosave, by anyone; absent while none has
+        /// been. Autosaves with the same one lie between the same two named versions.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        next_version_id: Option<String>,
     },
     Commented {
         comment_id: String,
@@ -72,6 +77,7 @@ impl FigmaActivity {
     pub fn edited(version_id: impl Into<String>) -> Self {
         Self::Edited {
             version_id: version_id.into(),
+            next_version_id: None,
         }
     }
 
