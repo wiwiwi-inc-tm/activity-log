@@ -45,6 +45,7 @@ interface TimelineActivityMock {
   anySourceReady: WritableSignal<boolean>
   activeConnections: WritableSignal<Set<ConnectionKey>>
   openEvent: ReturnType<typeof vi.fn<(key: EntryKey) => Promise<boolean>>>
+  openGroup: ReturnType<typeof vi.fn<(keys: readonly EntryKey[]) => Promise<boolean>>>
   rangeCoverage: WritableSignal<RangeCoverage>
   collectShownRange: ReturnType<typeof vi.fn<() => Promise<void> | null>>
   collectRange: ReturnType<typeof vi.fn<(range: DayRange) => Promise<void>>>
@@ -73,6 +74,7 @@ function mockActivity(overrides: { status?: CollectionStatus; query?: string } =
       anySourceReady: signal(true),
       activeConnections: signal(new Set<ConnectionKey>(['git/default'])),
       openEvent: vi.fn((_key: EntryKey) => Promise.resolve(true)),
+      openGroup: vi.fn((_keys: readonly EntryKey[]) => Promise.resolve(true)),
       rangeCoverage: signal<RangeCoverage>({ kind: 'covered' }),
       collectShownRange: vi.fn(() => Promise.resolve()),
       collectRange: vi.fn((_range: DayRange) => Promise.resolve()),
@@ -94,6 +96,7 @@ function servicesOf(activity: TimelineActivityMock): Provider[] {
     detailsOpen: activity.detailsOpen,
     activeConnections: activity.activeConnections,
     openEvent: activity.openEvent,
+    openGroup: activity.openGroup,
   } satisfies Partial<ActivityViewStateService>
   const data = {
     allEntries: activity.allEntries,
@@ -201,6 +204,29 @@ describe('TimelineComponent', () => {
     await userEvent.keyboard('{Enter}')
 
     expect(activity.openEvent).toHaveBeenCalledWith(entry.trackKey)
+  })
+
+  it('shows a run of autosaves as one row that opens them as a group', async () => {
+    const { activity } = mockActivity()
+    const autosave = (id: string, time: string): EntryUiAdapter =>
+      createEntryAdapter({
+        ...figmaEntries.edited,
+        id: `FILEkey0001:version:${id}`,
+        versionId: id,
+        timestamp: `2026-05-18T${time}:00Z`,
+        nextVersionId: '20',
+      })
+    const run = [autosave('12', '11:12'), autosave('11', '10:31')]
+    activity.groupedByDay.set([{ date: '2026-05-18', entries: run }])
+
+    await render(TimelineComponent, { providers: servicesOf(activity) })
+
+    const rows = screen.getAllByRole('button', { name: /^open 2 figma autosaves/i })
+    expect(rows).toHaveLength(1)
+    await userEvent.click(rows[0]!)
+
+    expect(activity.openGroup).toHaveBeenCalledWith(run.map(entry => entry.trackKey))
+    expect(activity.openEvent).not.toHaveBeenCalled()
   })
 
   it('tags tentative and free meetings', async () => {

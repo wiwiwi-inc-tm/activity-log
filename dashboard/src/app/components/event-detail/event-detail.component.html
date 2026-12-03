@@ -64,12 +64,12 @@
               [attr.aria-keyshortcuts]="keys.back"
               (click)="backToList()"
             >
-              <span class="flyout-back-label">{{ entries.length }} overlapping events</span>
+              <span class="flyout-back-label">{{ groupHeading() }}</span>
               <app-key-tag shortcut="app.back" place="overhang" />
             </button>
           }
           @if (entries && index !== null) {
-            <div pageAction class="flyout-stepper" role="group" aria-label="Overlapping events">
+            <div pageAction class="flyout-stepper" role="group" [attr.aria-label]="groupName()">
               <span class="flyout-position" role="status">
                 {{ index + 1 }} of {{ entries.length
                 }}<span class="u-sr-only">: {{ entry.title }}</span>
@@ -209,7 +209,7 @@
               [attr.aria-keyshortcuts]="keys.back"
               (click)="backToList()"
             >
-              <span class="flyout-back-label">{{ group()?.length }} overlapping events</span>
+              <span class="flyout-back-label">{{ groupHeading() }}</span>
               <app-key-tag shortcut="app.back" place="overhang" />
             </button>
           }
@@ -248,7 +248,7 @@
           (dismiss)="close()"
         >
           <h2 id="event-detail-list-title" class="flyout-list-title" tabindex="-1" #listTitle>
-            {{ entries.length }} overlapping events
+            {{ groupHeading() }}
           </h2>
         </app-page-header>
 

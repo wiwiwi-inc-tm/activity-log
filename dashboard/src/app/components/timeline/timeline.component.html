@@ -104,7 +104,7 @@
               <span class="day-count">{{ day.count }}</span>
             </header>
             <ol class="entries" role="list" [style.height.px]="drawnDay.rowsHeight">
-              @for (drawnRow of drawnDay.rows; track drawnRow.row.entry.trackKey) {
+              @for (drawnRow of drawnDay.rows; track drawnRow.row.key) {
                 @let row = drawnRow.row;
                 <li
                   #measured
@@ -119,8 +119,8 @@
                   <button
                     type="button"
                     class="entry"
-                    [attr.data-entry]="row.entry.trackKey"
-                    (click)="selectEntry(row.entry)"
+                    [attr.data-entry]="row.key"
+                    (click)="selectRow(row)"
                     [attr.aria-label]="row.ariaLabel"
                   >
                     <time class="entry-time" [attr.datetime]="row.entry.timestamp">{{
@@ -166,8 +166,11 @@
                             >videocam</span
                           >
                         }
-                        @if (row.entry.meta) {
-                          <span class="entry-meta-text">{{ row.entry.meta }}</span>
+                        @if (row.count !== null) {
+                          <span class="run-count" aria-hidden="true">{{ row.count }}×</span>
+                        }
+                        @if (row.meta) {
+                          <span class="entry-meta-text">{{ row.meta }}</span>
                         }
                       </span>
                     </span>

@@ -41,7 +41,7 @@ import { ListMotion, type PositionedItem } from '../list-motion/list-motion'
 import { followFeedKeys } from './feed-keys'
 import { trackAttachment } from './attachment'
 import { timelineEmptyState, timelineEmptyView } from './timeline-empty-state'
-import { TimelineRows } from './timeline-rows'
+import { TimelineRows, type TimelineRow } from './timeline-rows'
 import { drawnDays, drawnIndexes, timelineItems } from './timeline-items'
 import { indicatorDistance, pullToRefresh, type PullState } from './pull-to-refresh'
 import { TopLayer } from '../../layouts/shell/top-layer.service'
@@ -556,7 +556,12 @@ export class TimelineComponent {
     if (header !== undefined) this.focusItem(header + 1)
   }
 
-  protected selectEntry(entry: EntryUiAdapter): void {
-    void this.viewState.openEvent(entry.trackKey)
+  /** A run opens as the details' list of its entries, which a link to it opens again. */
+  protected selectRow(row: TimelineRow): void {
+    if (row.members.length > 1) {
+      void this.viewState.openGroup(row.members.map(member => member.trackKey))
+      return
+    }
+    void this.viewState.openEvent(row.entry.trackKey)
   }
 }

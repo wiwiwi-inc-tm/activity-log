@@ -17,6 +17,7 @@ import {
   activityLog,
   githubPullRequestEntry,
   provideMockBackend,
+  figmaEntries,
 } from '../../testing/activity-fixtures'
 import { EventDetailComponent } from './event-detail.component'
 
@@ -284,6 +285,22 @@ describe('EventDetailComponent', () => {
     expect(description.querySelector('img')?.getAttribute('src')).toBe(
       'https://example.org/banner.png'
     )
+  })
+
+  it('names a Timeline run of autosaves by its entries, also when a link opens it', async () => {
+    const autosave = (id: string, time: string): EntryUiAdapter =>
+      createEntryAdapter({
+        ...figmaEntries.edited,
+        id: `FILEkey0001:version:${id}`,
+        versionId: id,
+        timestamp: `2026-11-17T${time}:00Z`,
+        nextVersionId: '20',
+      })
+    const run = [autosave('12', '11:12'), autosave('11', '10:31')]
+    await renderDetails(run, { events: run.map(entry => entry.trackKey) })
+
+    const list = screen.getByRole('dialog', { name: '2 autosaves' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
   })
 
   describe('overlapping events', () => {
