@@ -46,7 +46,7 @@ fn figma_activity_is_flattened_in_the_entry_declaration() {
         "{declaration}"
     );
     assert!(
-        declaration.contains("nextVersionId?: string, }"),
+        declaration.contains("runStart?: FigmaRunStart, }"),
         "{declaration}"
     );
     assert!(

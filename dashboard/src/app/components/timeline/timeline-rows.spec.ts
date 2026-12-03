@@ -100,13 +100,13 @@ describe('TimelineRows', () => {
 })
 
 describe('TimelineRows runs', () => {
-  const autosave = (id: string, time: string, nextVersionId?: string): EntryUiAdapter =>
+  const autosave = (id: string, time: string, after?: string): EntryUiAdapter =>
     createEntryAdapter({
       ...figmaEntries.edited,
       id: `FILEkey0001:version:${id}`,
       versionId: id,
       timestamp: `2026-05-18T${time}:00Z`,
-      nextVersionId,
+      runStart: after === undefined ? undefined : { kind: 'afterVersion', versionId: after },
     })
   const version = createEntryAdapter({
     ...figmaEntries.versionSaved,
@@ -126,7 +126,7 @@ describe('TimelineRows runs', () => {
     expect(day?.count).toBe('4 events')
   })
 
-  it('ends a run where the next named version differs, even with that version filtered out', () => {
+  it('ends a run where the run start differs, even with the version between filtered out', () => {
     const [shown] = new TimelineRows().days(groups(['2026-05-18', [a, before]]), '2026-05-18')
     const [withVersion] = new TimelineRows().days(
       groups(['2026-05-18', [a, version, before]]),
@@ -135,6 +135,24 @@ describe('TimelineRows runs', () => {
 
     expect(shown?.rows.map(row => row.members)).toEqual([[a], [before]])
     expect(withVersion?.rows.map(row => row.members)).toEqual([[a], [version], [before]])
+  })
+
+  it('joins autosaves from the file’s start, and none whose start the backend could not tell', () => {
+    const fromStart = (id: string, time: string): EntryUiAdapter =>
+      createEntryAdapter({
+        ...figmaEntries.edited,
+        id: `FILEkey0001:version:${id}`,
+        versionId: id,
+        timestamp: `2026-05-18T${time}:00Z`,
+        runStart: { kind: 'fileStart' },
+      })
+    const unknown = [autosave('31', '08:40'), autosave('30', '08:20')]
+    const [day] = new TimelineRows().days(
+      groups(['2026-05-18', [fromStart('41', '09:40'), fromStart('40', '09:20'), ...unknown]]),
+      '2026-05-18'
+    )
+
+    expect(day?.rows.map(row => row.count)).toEqual([2, null, null])
   })
 
   it('ends a run at another entry between its autosaves', () => {

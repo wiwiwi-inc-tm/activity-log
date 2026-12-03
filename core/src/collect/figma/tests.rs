@@ -12,6 +12,7 @@ use crate::{
 };
 
 use super::*;
+use crate::provider::figma::api::EXTRA_VERSION_PAGES;
 
 const START: &str = "2020-11-23T08:00:00Z";
 const END: &str = "2020-11-23T10:00:00Z";
@@ -556,7 +557,7 @@ async fn keeps_the_owners_entries_in_range_and_resolves_replies_against_root_com
     assert_eq!(entries[0].file_url, base_url);
     assert_eq!(entries[1].file_url, base_url);
     assert!(
-        matches!(&entries[1].activity, FigmaActivity::Edited { version_id, next_version_id: Some(next) } if version_id == "14" && next == "15")
+        matches!(&entries[1].activity, FigmaActivity::Edited { version_id, run_start: Some(FigmaRunStart::AfterVersion { version_id: start }) } if version_id == "14" && start == "13")
     );
     assert!(matches!(
         &entries[2].activity,
@@ -1071,57 +1072,155 @@ async fn a_comment_number_of_another_shape_fails_the_file_and_a_blank_project_is
     }
 }
 
+fn after(version: &str) -> Option<FigmaRunStart> {
+    Some(FigmaRunStart::AfterVersion {
+        version_id: version.into(),
+    })
+}
+
+async fn run_starts_in(
+    server: &TestServer,
+    range: &CollectOptions,
+) -> Vec<(String, Option<FigmaRunStart>)> {
+    let config = config(&["Keep"]);
+    let api = FigmaApi::at(&server.url, &config).unwrap();
+    let state = FigmaCollection::default();
+    let run = state.run(None, None);
+    let tabs = TabSnapshot {
+        outcome: local_tabs::Outcome::Absent,
+        seen_at: Utc::now(),
+    };
+    collect_files(
+        range,
+        &api,
+        FigmaScope::of(&config).unwrap(),
+        MINE,
+        &run,
+        &tabs,
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|entry| match entry.activity {
+        FigmaActivity::Edited {
+            version_id,
+            run_start,
+        } => (version_id, run_start),
+        other => panic!("expected autosaves only, got {other:?}"),
+    })
+    .collect()
+}
+
+fn keep_file(versions: Vec<Value>, more: bool) -> TestServer {
+    let touched = "2020-11-24T03:00:00Z";
+    TestServer::start(move |request| match request.path() {
+        "/v1/files/Keep/meta" => meta("Keep", "figma", touched, "https://www.figma.com/file/Keep"),
+        "/v1/files/Keep/versions" => {
+            // Older pages hold the rows below the cursor; `more` says Figma has older ones.
+            let before = request
+                .query("before")
+                .map(|cursor| cursor.parse::<u64>().unwrap());
+            let rows: Vec<_> = versions
+                .iter()
+                .filter(|row| {
+                    before.is_none_or(|before| {
+                        row["id"].as_str().unwrap().parse::<u64>().unwrap() < before
+                    })
+                })
+                .cloned()
+                .collect();
+            let pagination = if more && !rows.is_empty() {
+                json!({"next_page": "https://api.figma.com/next"})
+            } else {
+                json!({})
+            };
+            reply(json!({"versions": rows, "pagination": pagination}))
+        }
+        "/v1/files/Keep/comments" => reply(json!({"comments": []})),
+        _ => Reply::json(500, "{}"),
+    })
+}
+
 #[tokio::test]
-async fn autosaves_name_the_next_named_version_by_anyone_even_one_saved_after_the_range() {
-    let after_range = "2020-11-23T11:00:00Z";
-    let server = TestServer::start(move |request| match request.path() {
-        "/v1/files/Keep/meta" => meta("Keep", "figma", END, "https://www.figma.com/file/Keep"),
-        "/v1/files/Keep/versions" => reply(json!({"versions": [
-            version("30", OTHER, after_range, Some("Release")),
+async fn an_autosave_runs_from_the_named_version_before_it_by_anyone_or_the_files_start() {
+    let server = keep_file(
+        vec![
+            version("30", OTHER, "2020-11-23T11:00:00Z", Some("Release")),
             version("29", MINE, "2020-11-23T09:50:00Z", None),
             version("28", MINE, "2020-11-23T09:40:00Z", None),
             version("27", OTHER, "2020-11-23T09:00:00Z", Some("Review")),
             version("26", MINE, "2020-11-23T08:30:00Z", None),
             version("25", MINE, "2020-11-23T08:20:00Z", Some(" ")),
-        ], "pagination": {}})),
-        "/v1/files/Keep/comments" => reply(json!({"comments": []})),
-        _ => Reply::json(500, "{}"),
-    });
+        ],
+        false,
+    );
 
-    let entries = collect(&server, &["Keep"]).await.unwrap();
-    let next: Vec<_> = entries
-        .iter()
-        .map(|entry| match &entry.activity {
-            FigmaActivity::Edited {
-                version_id,
-                next_version_id,
-            } => (version_id.as_str(), next_version_id.as_deref()),
-            other => panic!("expected autosaves only, got {other:?}"),
-        })
-        .collect();
+    let starts = run_starts_in(&server, &options()).await;
+    let file_start = Some(FigmaRunStart::FileStart);
     assert_eq!(
-        next,
+        starts,
         [
-            ("25", Some("27")),
-            ("26", Some("27")),
-            ("28", Some("30")),
-            ("29", Some("30")),
+            ("25".into(), file_start.clone()),
+            ("26".into(), file_start),
+            ("28".into(), after("27")),
+            ("29".into(), after("27")),
         ]
     );
 }
 
-#[test]
-fn autosaves_after_the_last_named_version_have_none_and_ties_follow_the_id() {
-    let rows: Vec<FigmaVersion> = serde_json::from_value(json!([
-        version("9", MINE, START, None),
-        version("10", MINE, START, Some("Same instant, later id")),
-        version("8", MINE, START, None),
-        version("11", MINE, END, None),
-    ]))
-    .unwrap();
-    let next = next_named_versions(&rows);
-    assert_eq!(next["8"].as_deref(), Some("10"));
-    assert_eq!(next["9"].as_deref(), Some("10"));
-    assert_eq!(next["11"], None);
-    assert!(!next.contains_key("10"));
+/// Two autosaves either side of UTC midnight on one New York evening, the first one's day
+/// collected and cached before a named version was saved between them. The run start of the
+/// cached autosave is still true later, so the two never share one: they show as two runs, as a
+/// fresh read of both would.
+#[tokio::test]
+async fn a_day_cached_before_a_later_named_version_keeps_its_autosave_in_another_run() {
+    let range = |start: &str, end: &str| CollectOptions {
+        start: Timestamp::from(start).utc(),
+        end: Timestamp::from(end).utc(),
+    };
+    let first_day = range("2020-11-23T00:00:00Z", "2020-11-24T00:00:00Z");
+    let second_day = range("2020-11-24T00:00:00Z", "2020-11-25T00:00:00Z");
+    let named_before = version("10", OTHER, "2020-11-23T20:00:00Z", Some("Draft"));
+    let evening = version("11", MINE, "2020-11-23T23:50:00Z", None);
+    let night = version("13", MINE, "2020-11-24T02:30:00Z", None);
+    let named_between = version("12", OTHER, "2020-11-24T02:00:00Z", Some("Review"));
+
+    // 01:10Z: the evening's day is collected and cached; the named version is still to come.
+    let cached = keep_file(vec![evening.clone(), named_before.clone()], true);
+    let cached = run_starts_in(&cached, &first_day).await;
+    // Later: only the night's day is collected again.
+    let fresh = keep_file(vec![night, named_between, evening, named_before], true);
+    let fresh = run_starts_in(&fresh, &second_day).await;
+
+    assert_eq!(cached, [("11".into(), after("10"))]);
+    assert_eq!(fresh, [("13".into(), after("12"))]);
+}
+
+#[tokio::test]
+async fn an_autosave_with_no_named_version_within_reach_joins_no_run() {
+    let server = TestServer::start(|request| match request.path() {
+        "/v1/files/Keep/meta" => meta("Keep", "figma", END, "https://www.figma.com/file/Keep"),
+        "/v1/files/Keep/versions" => {
+            let before: u64 = request
+                .query("before")
+                .map_or(100, |cursor| cursor.parse().unwrap());
+            let id = (before - 1).to_string();
+            let time = if before == 100 { START } else { OLDER };
+            reply(json!({
+                "versions": [version(&id, MINE, time, None)],
+                "pagination": {"next_page": "https://api.figma.com/next"}
+            }))
+        }
+        "/v1/files/Keep/comments" => reply(json!({"comments": []})),
+        _ => Reply::json(500, "{}"),
+    });
+
+    let starts = run_starts_in(&server, &options()).await;
+    assert_eq!(starts, [("99".into(), None)]);
+    let version_pages = server
+        .requests()
+        .iter()
+        .filter(|request| request.path() == "/v1/files/Keep/versions")
+        .count();
+    assert_eq!(version_pages, 2 + EXTRA_VERSION_PAGES);
 }

@@ -152,12 +152,14 @@ async fn versions_walk_the_oldest_cursor_and_stop_after_crossing_the_start() {
     });
     let api = FigmaApi::at(&server.url, &config()).unwrap();
 
-    let rows = api
-        .versions_since(&file(), Timestamp::from(START).utc())
+    let history = api
+        .versions_since(&file(), Timestamp::from(START).utc(), |_| false)
         .await
         .unwrap();
+    let rows = &history.rows;
     let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, ["143", "00142"]);
+    assert_eq!(ids, ["143", "00142", "141"]);
+    assert!(!history.complete);
     let oldest = &rows[1];
     assert_eq!(oldest.user.id, "1001");
     assert_eq!(oldest.created_at, START);
@@ -184,12 +186,37 @@ async fn versions_stop_on_an_empty_page_or_without_a_next_page() {
             page(rows, next)
         });
         let api = FigmaApi::at(&server.url, &config()).unwrap();
-        let rows = api
-            .versions_since(&file(), Timestamp::from(START).utc())
+        let history = api
+            .versions_since(&file(), Timestamp::from(START).utc(), |_| false)
             .await
             .unwrap();
-        assert_eq!(rows.is_empty(), empty);
+        assert_eq!(history.rows.is_empty(), empty);
+        assert!(history.complete);
         assert_eq!(server.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn versions_read_older_pages_while_asked_and_at_most_the_extra_allowance() {
+    // Every page has an older one: the walk past the start ends when `more` says so or at the
+    // allowance, and the history is not complete.
+    for (wanted, pages) in [(false, 2), (true, 2 + EXTRA_VERSION_PAGES)] {
+        let server = TestServer::start(|request| {
+            let before: u64 = request
+                .query("before")
+                .map_or(200, |cursor| cursor.parse().unwrap());
+            let id = (before - 1).to_string();
+            let time = if before == 200 { AFTER } else { BEFORE };
+            page(vec![version(&id, time)], true)
+        });
+        let api = FigmaApi::at(&server.url, &config()).unwrap();
+        let history = api
+            .versions_since(&file(), Timestamp::from(START).utc(), |_| wanted)
+            .await
+            .unwrap();
+        assert_eq!(server.requests().len(), pages);
+        assert_eq!(history.rows.len(), pages);
+        assert!(!history.complete);
     }
 }
 
@@ -206,7 +233,7 @@ async fn versions_fail_on_repeated_rows_or_a_repeated_cursor() {
         let api = FigmaApi::at(&server.url, &config()).unwrap();
 
         assert!(matches!(
-            api.versions_since(&file(), Timestamp::from(START).utc())
+            api.versions_since(&file(), Timestamp::from(START).utc(), |_| false)
                 .await,
             Err(VersionsError::Repeated)
         ));
@@ -220,7 +247,7 @@ async fn refuses_a_version_id_that_cannot_be_a_numeric_cursor() {
     let api = FigmaApi::at(&server.url, &config()).unwrap();
 
     assert!(matches!(
-        api.versions_since(&file(), Timestamp::from(START).utc())
+        api.versions_since(&file(), Timestamp::from(START).utc(), |_| false)
             .await,
         Err(VersionsError::Request(ApiError::Decode))
     ));

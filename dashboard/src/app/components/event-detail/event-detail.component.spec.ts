@@ -294,7 +294,7 @@ describe('EventDetailComponent', () => {
         id: `FILEkey0001:version:${id}`,
         versionId: id,
         timestamp: `2026-11-17T${time}:00Z`,
-        nextVersionId: '20',
+        runStart: { kind: 'afterVersion', versionId: '20' },
       })
     const run = [autosave('12', '11:12'), autosave('11', '10:31')]
     await renderDetails(run, { events: run.map(entry => entry.trackKey) })
