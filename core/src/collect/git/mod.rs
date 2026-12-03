@@ -518,13 +518,7 @@ fn collect_repo_entries(
     let mut starts = Vec::new();
     let roots = walk_roots(repo)?;
     if let Some(first) = &roots.unreadable {
-        diagnostics::warn(
-            "git",
-            format!(
-                "Skipped {} references of {repo_name} that cannot be read, such as: {first}",
-                roots.skipped
-            ),
-        );
+        warn_unreadable_refs(repo_name, roots.skipped, first);
     }
     for tip in roots.tips {
         let commit = repo.find_commit(tip)?;
@@ -563,6 +557,32 @@ fn is_stash_ref(name: &gix::refs::FullNameRef) -> bool {
         || name
             .strip_prefix(STASH_REF.as_bytes())
             .is_some_and(|rest| rest.starts_with(b"/"))
+}
+
+/// The one warning per repository for the references its history walk left out.
+pub(crate) fn warn_unreadable_refs(repo: &str, skipped: usize, first: &dyn std::fmt::Display) {
+    diagnostics::warn(
+        "git",
+        format!("Skipped {skipped} references of {repo} that cannot be read, such as: {first:#}"),
+    );
+}
+
+/// A stash whose base, the commit it was made on, the repository cannot read (a shallow or
+/// partial clone may lack it), so it is no root of the history walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnreadableStashBase {
+    pub stash: String,
+    pub base: String,
+}
+
+impl std::fmt::Display for UnreadableStashBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the commit {} the stash {} was made on cannot be read",
+            self.base, self.stash
+        )
+    }
 }
 
 /// How many symbolic refs a name is followed through, as git does.
@@ -644,9 +664,10 @@ fn walk_roots(repo: &Repository) -> Result<WalkRoots> {
                 roots.skipped += 1;
                 roots
                     .unreadable
-                    .get_or_insert(anyhow::Error::new(err).context(format!(
-                        "the commit {base} the stash {id} was made on cannot be read"
-                    )));
+                    .get_or_insert(anyhow::Error::new(err).context(UnreadableStashBase {
+                        stash: id.to_string(),
+                        base: base.to_string(),
+                    }));
                 continue;
             }
             base
