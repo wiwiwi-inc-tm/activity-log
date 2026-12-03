@@ -1158,3 +1158,35 @@ fn a_stash_whose_base_is_gone_keeps_the_history() {
         .count();
     assert_eq!(warnings, 1);
 }
+
+/// A symbolic ref that leads to the stash (`refs/remotes/origin/stash` → `refs/stash`, or
+/// through another such ref) is the stash: its commits are no history either.
+#[tokio::test]
+async fn a_ref_that_leads_to_the_stash_is_no_history() {
+    let (repo, base) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "aside").unwrap();
+    fs::write(repo.path().join("new.txt"), "untracked").unwrap();
+    stash_push(
+        repo.path(),
+        &["-u"],
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    run_git(
+        repo.path(),
+        &["symbolic-ref", "refs/remotes/origin/stash", "refs/stash"],
+    );
+    run_git(
+        repo.path(),
+        &[
+            "symbolic-ref",
+            "refs/aliases/stash",
+            "refs/remotes/origin/stash",
+        ],
+    );
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
+    assert_eq!(stashes(&entries).len(), 1);
+}
