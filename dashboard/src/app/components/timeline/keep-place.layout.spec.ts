@@ -13,6 +13,8 @@ import { MockBackendTransport } from '../../testing/activity-fixtures'
 import { openApp, type OpenApp } from '../../testing/app'
 import { addDaysToKey, type DayKey } from '../../utils/local-day'
 
+type GitCommitEntry = Extract<GitEntry, { type: 'committed' }>
+
 const NEWEST: DayKey = '2026-05-18'
 const DAYS = 40
 const ROWS = 30
@@ -21,7 +23,11 @@ const days = Array.from({ length: DAYS }, (_, index) => addDaysToKey(NEWEST, -in
 /** Every third change wraps to two lines, and only those name a ticket. */
 const LONG = 'TICKET-7 move the invoices to the new schema, with a title long enough to wrap'
 
-function commit(day: DayKey, index: number, id = `${day.replaceAll('-', '')}${index}`): GitEntry {
+function commit(
+  day: DayKey,
+  index: number,
+  id = `${day.replaceAll('-', '')}${index}`
+): GitCommitEntry {
   const [year, month, date] = day.split('-').map(Number)
   return {
     source: 'git',
@@ -29,6 +35,7 @@ function commit(day: DayKey, index: number, id = `${day.replaceAll('-', '')}${in
     id,
     timestamp: new Date(year!, month! - 1, date!, 23, 59 - index).toISOString(),
     repo: 'activity-log',
+    type: 'committed',
     hash: id,
     message: index % 3 === 0 ? `Change ${index}: ${LONG}` : `Change ${index}`,
     author: 'Dev',

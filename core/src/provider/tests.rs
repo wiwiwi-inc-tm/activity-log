@@ -1244,7 +1244,7 @@ fn hashes(results: &[(ConnectionId, Vec<ActivityEntry>)]) -> Vec<Vec<&str>> {
             entries
                 .iter()
                 .map(|entry| match entry {
-                    ActivityEntry::Git(commit) => commit.hash.as_str(),
+                    ActivityEntry::Git(git) => git.id.as_str(),
                     other => panic!("unexpected entry {other:?}"),
                 })
                 .collect()
@@ -1258,7 +1258,7 @@ fn record_email(collection: &GitCollection, email: &str) {
         repos: vec![RepoHistory {
             label: "repo".to_string(),
             email: Some(email.to_string()),
-            commits: Vec::new(),
+            entries: Vec::new(),
         }],
         identities: Vec::new(),
     });
@@ -1311,6 +1311,49 @@ async fn a_provisional_git_pass_keeps_a_subset_and_logs_nothing() {
         );
     })
     .await;
+}
+
+fn stash(stash_commit: &str, author: &str) -> ActivityEntry {
+    ActivityEntry::Git(GitEntry::stash(
+        "repo".to_string(),
+        stash_commit.to_string(),
+        author.to_string(),
+        crate::model::GitStash {
+            message: None,
+            base: "a1".to_string(),
+        },
+        "2026-03-05T10:00:00Z".into(),
+    ))
+}
+
+/// Stashes are kept by their author as commits are, in both passes; a stash is one
+/// repository's own, so it is never taken for another connection's commit.
+#[test]
+fn the_git_passes_keep_the_users_own_stashes() {
+    let first = (
+        ConnectionId::new(Source::Git, "first"),
+        vec![
+            commit("a1", "me@example.com"),
+            stash("s1", "me@example.com"),
+            stash("s2", "other@example.com"),
+        ],
+    );
+    let second = (
+        ConnectionId::new(Source::Git, "second"),
+        vec![stash("a1", "me@example.com")],
+    );
+
+    let state = GitProvider.collection_state();
+    let collection = state.as_ref().unwrap().downcast_ref().unwrap();
+    record_email(collection, "me@example.com");
+    for complete in [false, true] {
+        let kept = GitProvider.finish_kind(
+            state.as_ref(),
+            vec![first.clone(), second.clone()],
+            complete,
+        );
+        assert_eq!(hashes(&kept), [vec!["a1", "s1"], vec!["a1"]], "{complete}");
+    }
 }
 
 #[test]

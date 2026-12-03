@@ -6,7 +6,10 @@ use tempfile::{TempDir, tempdir};
 use crate::{model::CollectOptions, provider::git::GitConfig, tests::git_command};
 
 use super::{RepoCommits, RepoHistory, collect_git, own_commits};
-use crate::{model::GitEntry, provider::connection::ConnectionLocation};
+use crate::{
+    model::{GitEntry, GitStash},
+    provider::connection::ConnectionLocation,
+};
 
 /// Collects one local connection and keeps the user's commits, newest first, as the provider
 /// does across its connections.
@@ -17,7 +20,7 @@ async fn collect(options: &CollectOptions, config: &GitConfig) -> anyhow::Result
         b.timestamp
             .cmp(&a.timestamp)
             .then_with(|| a.repo.cmp(&b.repo))
-            .then_with(|| a.hash.cmp(&b.hash))
+            .then_with(|| a.id.cmp(&b.id))
     });
     Ok(own)
 }
@@ -143,10 +146,10 @@ async fn collects_matching_commits_and_only_sets_branch_on_head_commit() {
     .unwrap();
 
     assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].message, "Second subject");
-    assert_eq!(entries[0].branch.as_deref(), Some("main"));
-    assert_eq!(entries[1].message, "First subject");
-    assert_eq!(entries[1].branch, None);
+    assert_eq!(entries[0].commit().unwrap().message, "Second subject");
+    assert_eq!(entries[0].commit().unwrap().branch.as_deref(), Some("main"));
+    assert_eq!(entries[1].commit().unwrap().message, "First subject");
+    assert_eq!(entries[1].commit().unwrap().branch, None);
 }
 
 #[tokio::test]
@@ -210,7 +213,7 @@ async fn repositories_without_user_email_match_the_emails_of_the_others() {
     assert_eq!(
         entries
             .iter()
-            .map(|entry| entry.message.as_str())
+            .map(|entry| entry.commit().unwrap().message.as_str())
             .collect::<Vec<_>>(),
         vec!["No config email"]
     );
@@ -231,7 +234,7 @@ fn history(label: &str, email: Option<&str>, commits: Vec<GitEntry>) -> RepoHist
     RepoHistory {
         label: label.to_string(),
         email: email.map(str::to_string),
-        commits,
+        entries: commits,
     }
 }
 
@@ -259,7 +262,7 @@ fn own_commits_match_every_known_email_case_insensitively() {
 
     assert_eq!(
         own.iter()
-            .map(|entry| entry.hash.as_str())
+            .map(|entry| entry.commit().unwrap().hash.as_str())
             .collect::<Vec<_>>(),
         vec!["work", "private", "dots"]
     );
@@ -310,7 +313,7 @@ async fn detached_head_yields_empty_branch() {
     .unwrap();
 
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].branch, None);
+    assert_eq!(entries[0].commit().unwrap().branch, None);
 }
 
 #[tokio::test]
@@ -335,7 +338,7 @@ async fn commit_message_uses_subject_only() {
     .unwrap();
 
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].message, "Subject line");
+    assert_eq!(entries[0].commit().unwrap().message, "Subject line");
 }
 
 #[tokio::test]
@@ -414,7 +417,7 @@ async fn includes_commits_on_date_window_boundaries_and_excludes_outside() {
 
     let messages = entries
         .iter()
-        .map(|entry| entry.message.as_str())
+        .map(|entry| entry.commit().unwrap().message.as_str())
         .collect::<Vec<_>>();
     assert_eq!(messages, vec!["At end", "At start"]);
 }
@@ -447,7 +450,7 @@ async fn skips_invalid_repositories_but_keeps_collecting_valid_ones() {
     .unwrap();
 
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].message, "Valid repo");
+    assert_eq!(entries[0].commit().unwrap().message, "Valid repo");
 }
 
 #[tokio::test]
@@ -587,7 +590,7 @@ async fn finds_authored_work_whose_commit_time_is_before_the_range() {
 
     let subjects = entries
         .iter()
-        .map(|entry| entry.message.as_str())
+        .map(|entry| entry.commit().unwrap().message.as_str())
         .collect::<Vec<_>>();
     assert_eq!(subjects, ["Recorded early", "In the range"]);
 }
@@ -633,11 +636,27 @@ async fn a_tip_recorded_long_before_the_range_still_leads_to_its_history() {
 
     let subjects = entries
         .iter()
-        .map(|entry| entry.message.as_str())
+        .map(|entry| entry.commit().unwrap().message.as_str())
         .collect::<Vec<_>>();
     assert_eq!(
         subjects,
         ["Tip recorded in February", "Parent in the range"]
+    );
+}
+
+/// Stashes the working tree's changes as `email` at `when`, with `args` after `git stash push`.
+fn stash_push(repo: &Path, args: &[&str], email: &str, when: DateTime<Utc>) {
+    let mut all = vec!["stash", "push"];
+    all.extend_from_slice(args);
+    run_git_with_env(
+        repo,
+        &all,
+        &[
+            ("GIT_AUTHOR_EMAIL", email.to_string()),
+            ("GIT_AUTHOR_DATE", git_time(when)),
+            ("GIT_COMMITTER_EMAIL", email.to_string()),
+            ("GIT_COMMITTER_DATE", git_time(when)),
+        ],
     );
 }
 
@@ -647,10 +666,8 @@ fn git_output(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-/// Neither `refs/stash` nor a ref under it is history: their commits (the work in progress, the
-/// index, the untracked files) are a stash's own.
-#[tokio::test]
-async fn refs_of_the_stash_are_no_history() {
+/// A repository with one commit by `me@example.com` in March 2026, `base.txt`, on `main`.
+fn repo_with_base() -> (TempDir, String) {
     let repo = init_repo();
     set_repo_email(repo.path(), "me@example.com");
     commit_file(
@@ -663,39 +680,303 @@ async fn refs_of_the_stash_are_no_history() {
         utc_time(2026, 3, 5, 9, 0, 0),
     );
     let base = git_output(repo.path(), &["rev-parse", "HEAD"]);
-    fs::write(repo.path().join("base.txt"), "kept aside").unwrap();
-    fs::write(repo.path().join("new.txt"), "untracked").unwrap();
-    run_git_with_env(
+    (repo, base)
+}
+
+fn march() -> CollectOptions {
+    options("2026-03-01", "2026-03-31")
+}
+
+fn config_of(repo: &TempDir) -> GitConfig {
+    GitConfig::with_dirs(vec![repo.path().to_path_buf()])
+}
+
+fn stashes(entries: &[GitEntry]) -> Vec<(&str, &GitStash)> {
+    entries
+        .iter()
+        .filter_map(|entry| match &entry.activity {
+            crate::model::GitActivity::Stashed(stash) => Some((entry.id.as_str(), stash)),
+            crate::model::GitActivity::Committed(_) => None,
+        })
+        .collect()
+}
+
+fn commit_hashes(entries: &[GitEntry]) -> Vec<&str> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.commit().map(|commit| commit.hash.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_live_stash_is_one_stash_entry_and_no_commit() {
+    for untracked in [false, true] {
+        let (repo, base) = repo_with_base();
+        fs::write(repo.path().join("base.txt"), "changed").unwrap();
+        let mut args = vec!["-m", "WIP probe"];
+        if untracked {
+            fs::write(repo.path().join("new.txt"), "new").unwrap();
+            args.push("-u");
+        }
+        let when = utc_time(2026, 3, 7, 12, 0, 0);
+        stash_push(repo.path(), &args, "me@example.com", when);
+        let stash_commit = git_output(repo.path(), &["rev-parse", "refs/stash"]);
+
+        let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+        assert_eq!(
+            commit_hashes(&entries),
+            vec![base.as_str()],
+            "untracked: {untracked}"
+        );
+        let stashes = stashes(&entries);
+        assert_eq!(stashes.len(), 1);
+        let (id, stash) = stashes[0];
+        assert_eq!(id, stash_commit);
+        assert_eq!(stash.message.as_deref(), Some("On main: WIP probe"));
+        assert_eq!(stash.base, base);
+        let entry = entries.iter().find(|entry| entry.id == id).unwrap();
+        assert_eq!(entry.timestamp.utc(), when);
+        assert_eq!(
+            entry.repo,
+            repo.path().file_name().unwrap().to_str().unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_live_stash_is_read_not_only_the_top() {
+    let (repo, _) = repo_with_base();
+    for (day, contents) in [(6, "one"), (7, "two"), (8, "three")] {
+        fs::write(repo.path().join("base.txt"), contents).unwrap();
+        stash_push(
+            repo.path(),
+            &[],
+            "me@example.com",
+            utc_time(2026, 3, day, 9, 0, 0),
+        );
+    }
+    let listed = git_output(repo.path(), &["stash", "list", "--format=%H"]);
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    let mut ids = stashes(&entries)
+        .into_iter()
+        .map(|(id, _)| id.to_string())
+        .collect::<Vec<_>>();
+    let mut expected = listed.lines().map(str::to_string).collect::<Vec<_>>();
+    ids.sort();
+    expected.sort();
+    assert_eq!(ids, expected);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(commit_hashes(&entries).len(), 1);
+}
+
+#[tokio::test]
+async fn a_stash_keeps_its_subject_as_git_wrote_it() {
+    let (repo, _) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "on main").unwrap();
+    stash_push(
         repo.path(),
-        &["stash", "push", "-u", "-m", "WIP probe"],
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    detach_head(repo.path());
+    fs::write(repo.path().join("base.txt"), "detached").unwrap();
+    stash_push(
+        repo.path(),
+        &["-m", "detached"],
+        "me@example.com",
+        utc_time(2026, 3, 7, 9, 0, 0),
+    );
+    // A subject that looks like git's own but names no branch it was made on.
+    let note = git_output(repo.path(), &["rev-parse", "stash@{1}"]);
+    run_git(repo.path(), &["stash", "drop", "stash@{1}"]);
+    run_git(
+        repo.path(),
         &[
-            ("GIT_AUTHOR_EMAIL", "me@example.com".to_string()),
-            ("GIT_AUTHOR_DATE", git_time(utc_time(2026, 3, 6, 9, 0, 0))),
-            ("GIT_COMMITTER_EMAIL", "me@example.com".to_string()),
-            (
-                "GIT_COMMITTER_DATE",
-                git_time(utc_time(2026, 3, 6, 9, 0, 0)),
-            ),
+            "stash",
+            "store",
+            "-m",
+            "WIP on nonexistent: keep my note",
+            &note,
         ],
     );
-    let config = GitConfig::with_dirs(vec![repo.path().to_path_buf()]);
-    let hashes = |entries: Vec<GitEntry>| {
-        entries
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    let mut messages = stashes(&entries)
+        .into_iter()
+        .map(|(_, stash)| stash.message.clone().unwrap())
+        .collect::<Vec<_>>();
+    messages.sort();
+    assert_eq!(
+        messages,
+        vec![
+            "On (no branch): detached".to_string(),
+            "WIP on nonexistent: keep my note".to_string(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_stash_is_dated_when_it_was_made_and_kept_by_the_range() {
+    let repo = init_repo();
+    set_repo_email(repo.path(), "me@example.com");
+    commit_file(
+        repo.path(),
+        "base.txt",
+        "base",
+        "Old base",
+        None,
+        "me@example.com",
+        utc_time(2020, 1, 1, 0, 0, 0),
+    );
+    fs::write(repo.path().join("base.txt"), "in range").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 10, 8, 0, 0),
+    );
+    fs::write(repo.path().join("base.txt"), "after").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 4, 2, 8, 0, 0),
+    );
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].commit().is_none());
+    assert_eq!(entries[0].timestamp.utc(), utc_time(2026, 3, 10, 8, 0, 0));
+}
+
+#[tokio::test]
+async fn a_dropped_or_popped_stash_leaves_nothing() {
+    let (repo, _) = repo_with_base();
+    for (day, contents) in [(6, "one"), (7, "two"), (8, "three")] {
+        fs::write(repo.path().join("base.txt"), contents).unwrap();
+        stash_push(
+            repo.path(),
+            &[],
+            "me@example.com",
+            utc_time(2026, 3, day, 9, 0, 0),
+        );
+    }
+    run_git(repo.path(), &["stash", "drop", "stash@{1}"]);
+    run_git(repo.path(), &["stash", "pop"]);
+    let left = git_output(repo.path(), &["rev-parse", "refs/stash"]);
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert_eq!(
+        stashes(&entries)
             .into_iter()
-            .map(|entry| entry.hash)
-            .collect::<Vec<_>>()
-    };
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        vec![left.as_str()]
+    );
+    assert_eq!(commit_hashes(&entries).len(), 1);
+}
 
-    let entries = collect(&options("2026-03-01", "2026-03-31"), &config)
-        .await
-        .unwrap();
-    assert_eq!(hashes(entries), vec![base.clone()], "refs/stash");
+#[tokio::test]
+async fn a_stash_by_another_author_is_not_the_users() {
+    let (repo, _) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "theirs").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "other@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
 
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert!(stashes(&entries).is_empty());
+    assert_eq!(commit_hashes(&entries).len(), 1);
+}
+
+/// Neither `refs/stash` nor a ref under it is history: their commits are a stash's own.
+#[tokio::test]
+async fn refs_of_the_stash_are_no_history() {
+    let (repo, base) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "kept aside").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
     let stash = git_output(repo.path(), &["rev-parse", "refs/stash"]);
     run_git(repo.path(), &["stash", "clear"]);
     run_git(repo.path(), &["update-ref", "refs/stash/backup", &stash]);
-    let entries = collect(&options("2026-03-01", "2026-03-31"), &config)
-        .await
-        .unwrap();
-    assert_eq!(hashes(entries), vec![base], "refs/stash/backup");
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
+    assert!(stashes(&entries).is_empty());
+}
+
+/// A reflog line longer than gix's 4 KiB backward-reading buffer still reads every stash.
+#[tokio::test]
+async fn a_long_stash_message_does_not_hide_the_others() {
+    let (repo, _) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "first").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    let long = "x".repeat(5000);
+    fs::write(repo.path().join("base.txt"), "second").unwrap();
+    stash_push(
+        repo.path(),
+        &["-m", &long],
+        "me@example.com",
+        utc_time(2026, 3, 7, 9, 0, 0),
+    );
+    fs::write(repo.path().join("base.txt"), "third").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 8, 9, 0, 0),
+    );
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert_eq!(stashes(&entries).len(), 3);
+}
+
+/// Stashes that cannot be read cost the repository's commits nothing.
+#[tokio::test]
+async fn an_unreadable_stash_keeps_the_commits() {
+    let (repo, base) = repo_with_base();
+    fs::write(repo.path().join("base.txt"), "aside").unwrap();
+    stash_push(
+        repo.path(),
+        &[],
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    // A reflog line naming an object the repository does not have.
+    let reflog = repo.path().join(".git/logs/refs/stash");
+    let mut lines = fs::read_to_string(&reflog).unwrap();
+    let missing = "0123456789abcdef0123456789abcdef01234567";
+    let first = lines.lines().next().unwrap().to_string();
+    let mut fields = first.splitn(3, ' ').map(str::to_string).collect::<Vec<_>>();
+    fields[1] = missing.to_string();
+    lines.push_str(&fields.join(" "));
+    lines.push('\n');
+    fs::write(&reflog, lines).unwrap();
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
+    assert!(stashes(&entries).is_empty());
 }

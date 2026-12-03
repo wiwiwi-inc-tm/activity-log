@@ -33,6 +33,7 @@ function commit(day: DayKey, index: number): GitEntry {
     id: hash,
     timestamp: new Date(year!, month! - 1, date!, 9 + index).toISOString(),
     repo: 'activity-log',
+    type: 'committed',
     hash,
     message: `Change ${index + 1} of ${day}`,
     author: 'Dev',

@@ -84,12 +84,12 @@ crate::provider! {
             Ok(commits
                 .repos
                 .into_iter()
-                .flat_map(|repo| repo.commits)
+                .flat_map(|repo| repo.entries)
                 .into_activity_entries())
         }
 
         fn description(&self) -> &'static str {
-            "Commits from your repositories"
+            "Commits and stashes from your repositories"
         }
 
         fn instances(&self) -> Instances {
@@ -100,7 +100,7 @@ crate::provider! {
             Some(Arc::new(GitCollection::default()))
         }
 
-        /// Keeps the commits authored with any email found in any Git connection. A provisional
+        /// Keeps the commits and stashes authored with any email found in any Git connection. A provisional
         /// pass knows only the emails found so far, so it keeps a subset of the complete one,
         /// and a commit two connections hold may move to the earlier one later.
         fn finish_kind(
@@ -121,17 +121,18 @@ crate::provider! {
             let results = results
                 .into_iter()
                 .map(|(id, entries)| {
-                    let commits = entries
+                    let git = entries
                         .into_iter()
                         .filter_map(|entry| match entry {
-                            ActivityEntry::Git(commit) => Some(commit),
+                            ActivityEntry::Git(git) => Some(git),
                             _ => None,
                         })
                         .collect();
-                    let (mut own, skipped) = keep_own(&found.identities, commits);
+                    let (mut own, skipped) = keep_own(&found.identities, git);
                     ignored += skipped;
                     let before = own.len();
-                    own.retain(|commit| seen.insert(commit.hash.clone()));
+                    // A stash is one repository's own; worktrees are read once already.
+                    own.retain(|git| git.commit().is_none_or(|commit| seen.insert(commit.hash.clone())));
                     copies += before - own.len();
                     (id, own.into_activity_entries())
                 })

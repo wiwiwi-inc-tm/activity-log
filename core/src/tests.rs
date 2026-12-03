@@ -160,9 +160,10 @@ async fn git_connections_share_emails_and_entries_name_their_connection() {
         .entries
         .iter()
         .map(|entry| match entry {
-            ActivityEntry::Git(commit) => {
-                (commit.connection.as_str().unwrap(), commit.message.as_str())
-            }
+            ActivityEntry::Git(commit) => (
+                commit.connection.as_str().unwrap(),
+                commit.commit().unwrap().message.as_str(),
+            ),
             other => panic!("unexpected entry {other:?}"),
         })
         .collect::<Vec<_>>();

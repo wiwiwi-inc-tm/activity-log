@@ -9,6 +9,8 @@ import { MockBackendTransport } from '../../testing/activity-fixtures'
 import { openApp, type OpenApp } from '../../testing/app'
 import type { DayKey } from '../../utils/local-day'
 
+type GitCommitEntry = Extract<GitEntry, { type: 'committed' }>
+
 const HEAVY: DayKey = '2026-05-17'
 const DAYS: readonly DayKey[] = ['2026-05-18', HEAVY, '2026-05-16']
 const RANGE = 'from=2026-05-16&to=2026-05-18'
@@ -17,7 +19,7 @@ const HEAVY_DAY = `[data-day="${HEAVY}"]`
 const LONG =
   'Rebuild the reporting and reconciliation jobs for the customer migration, with an additional validation check at startup'
 
-function commit(day: DayKey, index: number, added = false): GitEntry {
+function commit(day: DayKey, index: number, added = false): GitCommitEntry {
   const [year, month, date] = day.split('-').map(Number)
   const id = `${day}-${added ? 'new-' : ''}${index}`
   return {
@@ -25,6 +27,7 @@ function commit(day: DayKey, index: number, added = false): GitEntry {
     connection: 'default',
     timestamp: new Date(year!, month! - 1, date!, added ? 18 : 17, 0, -index * 16).toISOString(),
     id,
+    type: 'committed',
     hash: id,
     message: index % 3 === 0 ? `TICKET-7 ${LONG} ${index}` : `Change ${index}`,
     author: 'Dev',

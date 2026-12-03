@@ -1,11 +1,9 @@
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use crate::model::{
-    ConnectionName, GitTag, Timestamp,
-    github::{GitHubAction, GitHubEntry},
-    gitlab::gitlab_entry::GitLabEntry,
-};
+use super::{git_activity::GitActivity, git_commit::GitCommit, git_stash::GitStash};
+use crate::model::{ConnectionName, GitTag, Timestamp};
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -22,36 +20,18 @@ pub struct GitEntry {
     #[ts(as = "String")]
     pub timestamp: Timestamp,
     pub repo: String,
-    pub hash: String,
-    pub message: String,
+    /// The author's email: the commit's, or the stash commit's. The user's own work is told
+    /// apart by it.
     pub author: String,
-    /// The branch HEAD names, on the commit HEAD points at; absent on every other commit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "gitlabEvent")]
-    #[ts(rename = "gitlabEvent", optional)]
-    pub gitlab_event: Option<Box<GitLabEntry>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        rename = "githubEvent",
-        deserialize_with = "read_github_commit"
-    )]
-    #[ts(
-        rename = "githubEvent",
-        optional,
-        type = "Extract<GitHubEntry, { type: 'committed' }>"
-    )]
-    pub github_event: Option<Box<GitHubEntry>>,
+    /// Always written; read as `committed` when absent, as entries before stashes were sent
+    /// (an export request from an older dashboard).
+    #[serde(flatten, deserialize_with = "read_activity")]
+    #[ts(flatten)]
+    pub activity: GitActivity,
 }
 
 impl GitEntry {
-    pub(crate) fn has_host_event(&self) -> bool {
-        self.gitlab_event.is_some() || self.github_event.is_some()
-    }
-
+    /// A commit's entry, named by its hash.
     pub fn new(
         repo: String,
         hash: String,
@@ -62,32 +42,70 @@ impl GitEntry {
     ) -> Self {
         Self {
             source: GitTag,
-            connection: crate::model::ConnectionName::unstamped(),
+            connection: ConnectionName::unstamped(),
             id: hash.clone(),
             timestamp,
             repo,
-            hash,
-            message,
             author,
-            branch,
-            gitlab_event: None,
-            github_event: None,
+            activity: GitActivity::Committed(GitCommit {
+                hash,
+                message,
+                branch,
+                gitlab_event: None,
+                github_event: None,
+            }),
         }
+    }
+
+    /// A live stash's entry, named by its stash commit.
+    pub fn stash(
+        repo: String,
+        stash_commit: String,
+        author: String,
+        stash: GitStash,
+        timestamp: Timestamp,
+    ) -> Self {
+        Self {
+            source: GitTag,
+            connection: ConnectionName::unstamped(),
+            id: stash_commit,
+            timestamp,
+            repo,
+            author,
+            activity: GitActivity::Stashed(stash),
+        }
+    }
+
+    /// The commit, unless the entry is a stash.
+    pub fn commit(&self) -> Option<&GitCommit> {
+        match &self.activity {
+            GitActivity::Committed(commit) => Some(commit),
+            GitActivity::Stashed(_) => None,
+        }
+    }
+
+    pub(crate) fn commit_mut(&mut self) -> Option<&mut GitCommit> {
+        match &mut self.activity {
+            GitActivity::Committed(commit) => Some(commit),
+            GitActivity::Stashed(_) => None,
+        }
+    }
+
+    pub(crate) fn has_host_event(&self) -> bool {
+        self.commit().is_some_and(GitCommit::has_host_event)
     }
 }
 
-fn read_github_commit<'de, D>(deserializer: D) -> Result<Option<Box<GitHubEntry>>, D::Error>
+/// Reads the activity by its `type`, a commit where there is none.
+fn read_activity<'de, D>(deserializer: D) -> Result<GitActivity, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     use serde::de::Error as _;
 
-    let event = Option::<Box<GitHubEntry>>::deserialize(deserializer)?;
-    if event
-        .as_ref()
-        .is_some_and(|entry| !matches!(entry.action, GitHubAction::Committed { .. }))
-    {
-        return Err(D::Error::custom("a folded GitHub event must name a commit"));
-    }
-    Ok(event)
+    let mut fields = Map::deserialize(deserializer)?;
+    fields
+        .entry("type")
+        .or_insert_with(|| Value::from("committed"));
+    GitActivity::deserialize(Value::Object(fields)).map_err(D::Error::custom)
 }
