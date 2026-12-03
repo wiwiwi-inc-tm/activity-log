@@ -115,6 +115,7 @@ fn entry_line(entry: &ActivityEntry, time: impl std::fmt::Display) -> String {
         ),
         ActivityEntry::Figma(FigmaEntry {
             file_name,
+            project,
             activity,
             ..
         }) => {
@@ -123,20 +124,38 @@ fn entry_line(entry: &ActivityEntry, time: impl std::fmt::Display) -> String {
                     format!("saved version \"{}\"", text(label))
                 }
                 FigmaActivity::Edited { .. } => "edited".to_owned(),
-                FigmaActivity::Commented { message, .. } => {
+                FigmaActivity::Commented {
+                    message, number, ..
+                } => {
                     format!(
-                        "commented: {}",
+                        "{}: {}",
+                        match number {
+                            Some(number) => format!("commented #{number}"),
+                            None => "commented".to_owned(),
+                        },
                         text(message.as_deref().unwrap_or("(No comment text)"))
                     )
                 }
-                FigmaActivity::Replied { message, .. } => {
+                FigmaActivity::Replied {
+                    message,
+                    thread_number,
+                    ..
+                } => {
                     format!(
-                        "replied: {}",
+                        "{}: {}",
+                        match thread_number {
+                            Some(number) => format!("replied in #{number}"),
+                            None => "replied".to_owned(),
+                        },
                         text(message.as_deref().unwrap_or("(No comment text)"))
                     )
                 }
             };
-            format!("- **[figma]** {}: {action} ({time})\n", text(file_name))
+            let place = match project {
+                Some(project) => format!("{} in {}", text(file_name), text(project)),
+                None => text(file_name),
+            };
+            format!("- **[figma]** {place}: {action} ({time})\n")
         }
     }
 }
