@@ -70,6 +70,10 @@ pub struct ProviderConfigKey {
     /// A secret of its kind opens only for this key's value as it was when the secret was
     /// entered (a token for its server's origin, Jira's `insecure` setting): `[binds]`.
     pub binds: bool,
+    /// Declared `[optional]`: a single value that may stay unset, read as an `Option`. While
+    /// unset it is left out of the cache fingerprint, so adding such a key to a kind keeps the
+    /// cache of every connection that does not set it.
+    pub optional: bool,
 }
 
 impl ProviderConfigKey {
@@ -100,6 +104,7 @@ impl ProviderConfigKey {
             shape: ProviderConfigShape::Single(value_type),
             account: false,
             binds: false,
+            optional: false,
         }
     }
 
@@ -114,6 +119,7 @@ impl ProviderConfigKey {
             shape: ProviderConfigShape::Single(value_type),
             account: false,
             binds: false,
+            optional: false,
         }
     }
 

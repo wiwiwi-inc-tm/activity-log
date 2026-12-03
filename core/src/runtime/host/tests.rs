@@ -108,7 +108,7 @@ impl World {
             id.clone(),
             IdentityEvidence::Verified(RemoteIdentity {
                 id: account.to_string(),
-                username: account.to_string(),
+                username: Some(account.to_string()),
             }),
         );
     }

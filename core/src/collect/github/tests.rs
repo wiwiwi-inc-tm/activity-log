@@ -321,7 +321,7 @@ async fn startup_identity_is_the_bearer_tokens_owner() {
         checked.identity,
         IdentityEvidence::Verified(RemoteIdentity {
             id: "42".into(),
-            username: "jdoe".into(),
+            username: Some("jdoe".into()),
         })
     );
 }

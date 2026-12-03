@@ -69,7 +69,7 @@ async fn reads_identity_metadata_and_comments_with_the_figma_header() {
 
     let identity = api.me().await.unwrap().unwrap();
     assert_eq!(identity.id, "1001");
-    assert_eq!(identity.username, "ada");
+    assert_eq!(identity.username.as_deref(), Some("ada"));
 
     let meta = api.file_meta(&file).await.unwrap();
     assert_eq!(meta.name, "Checkout");

@@ -103,7 +103,7 @@ async fn collection_observes_another_account_and_the_next_check_uses_its_key() {
     let run = shown_run(&host).unwrap();
     let changed = CollectionIdentityError::Changed(RemoteIdentity {
         id: "bea".into(),
-        username: "bea".into(),
+        username: Some("bea".into()),
     });
     assert_eq!(
         host.finish(run, march(), Ok(failed(&id, original, changed.into()))),

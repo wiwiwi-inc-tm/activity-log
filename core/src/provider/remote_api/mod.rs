@@ -469,7 +469,7 @@ pub(crate) enum IdField {
 pub(crate) fn identity_from(
     answer: Result<serde_json::Value, ApiError>,
     id_field: IdField,
-    username_field: &str,
+    username_field: Option<&str>,
 ) -> Result<Option<RemoteIdentity>, ApiError> {
     let value = answer?;
     let id = match id_field {
@@ -487,11 +487,11 @@ pub(crate) fn identity_from(
     let Some(id) = id else {
         return Ok(None);
     };
-    let username = value
-        .get(username_field)
+    let username = username_field
+        .and_then(|field| value.get(field))
         .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
     Ok(Some(RemoteIdentity { id, username }))
 }
 

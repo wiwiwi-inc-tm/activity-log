@@ -49,3 +49,47 @@ fn macro_string_lists_preserve_unset_and_empty_values() {
         assert!(!format!("{parsed:?}").contains("test-secret"));
     }
 }
+
+crate::provider_config! {
+    struct OptionalConfig {
+        url => OPTIONAL_URL "Url": Url,
+        email => OPTIONAL_EMAIL "Email": Email [account, optional],
+    }
+}
+
+#[test]
+fn an_optional_value_is_an_option_and_never_a_blank_string() {
+    let binding = OptionalConfig::binding();
+    let [url, email] = binding.requirements else {
+        panic!("expected a url and an email");
+    };
+    assert!(url.required && !url.optional);
+    assert!(!email.required && email.optional && email.account && !email.binds);
+    assert_eq!(
+        email.shape,
+        ProviderConfigShape::Single(ProviderConfigValueType::Email)
+    );
+    for (stored, expected) in [
+        (None, None),
+        (Some(""), None),
+        (Some("  "), None),
+        (Some(" someone@example.com "), Some("someone@example.com")),
+    ] {
+        let values = ConnectionValues::new(
+            [
+                (url.name.to_owned(), Some("https://example.org".to_owned())),
+                (email.name.to_owned(), stored.map(str::to_owned)),
+            ]
+            .into(),
+        );
+        let mut context = ProviderContext::resolve(&values, binding.requirements);
+        assert!(
+            context
+                .missing_required_keys(binding.requirements)
+                .is_empty()
+        );
+        (binding.resolve)(&mut context).unwrap();
+        let parsed = context.config::<OptionalConfig>().unwrap();
+        assert_eq!(parsed.email.as_deref(), expected, "{stored:?}");
+    }
+}
