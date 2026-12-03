@@ -12,11 +12,15 @@ mod figma_folder_files;
 mod figma_folder_id;
 mod figma_folders;
 mod figma_pagination;
+mod figma_run_start;
 mod figma_user;
 mod figma_version;
 mod figma_versions_page;
 
-pub use {figma_activity::FigmaActivity, figma_editor::FigmaEditor, figma_entry::FigmaEntry};
+pub use {
+    figma_activity::FigmaActivity, figma_editor::FigmaEditor, figma_entry::FigmaEntry,
+    figma_run_start::FigmaRunStart,
+};
 pub(crate) use {
     figma_comment::FigmaComment, figma_comments_page::FigmaCommentsPage,
     figma_file_meta::FigmaFileMeta, figma_file_meta_response::FigmaFileMetaResponse,

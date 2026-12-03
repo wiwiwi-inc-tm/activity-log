@@ -435,10 +435,10 @@ joinUrl?: string, };
 
 export type FigmaActivity = { "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string,
 /**
- * The first named version saved after this autosave, by anyone; absent while none has
- * been. Autosaves with the same one lie between the same two named versions.
+ * Where its run of autosaves starts; absent where the versions read did not reach back
+ * to a named version or the file's start, and then it joins no run.
  */
-nextVersionId?: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
+runStart?: FigmaRunStart, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
 /**
  * The number Figma shows beside the thread.
  */
@@ -450,16 +450,18 @@ threadNumber?: number, };
 
 export type FigmaEditor = "figma" | "figjam" | "slides" | "buzz" | "sites" | "make";
 
+export type FigmaRunStart = { "kind": "afterVersion", versionId: string, } | { "kind": "fileStart" };
+
 export type FigmaEntry = { source: "figma", connection: string, id: string, timestamp: string, fileKey: string, fileName: string, editor?: FigmaEditor,
 /**
  * The Figma project (folder) the file was in when collected.
  */
 project?: string, fileUrl: string, } & ({ "type": "versionSaved", versionId: string, label: string, description?: string, } | { "type": "edited", versionId: string,
 /**
- * The first named version saved after this autosave, by anyone; absent while none has
- * been. Autosaves with the same one lie between the same two named versions.
+ * Where its run of autosaves starts; absent where the versions read did not reach back
+ * to a named version or the file's start, and then it joins no run.
  */
-nextVersionId?: string, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
+runStart?: FigmaRunStart, } | { "type": "commented", commentId: string, message?: string, nodeId?: string, resolved: boolean,
 /**
  * The number Figma shows beside the thread.
  */

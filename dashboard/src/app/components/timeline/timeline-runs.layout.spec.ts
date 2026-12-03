@@ -20,7 +20,7 @@ function autosave(id: string, hour: number, minute: number): FigmaEntry {
     versionId: id,
     timestamp: at(hour, minute),
     project: 'Foundations',
-    nextVersionId: '90',
+    runStart: { kind: 'afterVersion', versionId: '90' },
   }
 }
 

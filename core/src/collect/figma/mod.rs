@@ -5,7 +5,7 @@ mod team_discovery;
 
 use std::{collections::HashMap, fmt};
 
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
 use anyhow::{Context, Result};
 use futures::{StreamExt, stream};
@@ -15,14 +15,14 @@ use crate::{
     collect::web_link::{Unshown, web_link},
     diagnostics,
     model::{
-        CollectOptions, FigmaActivity, FigmaEditor, FigmaEntry, IdentityEvidence, Source,
-        Timestamp,
+        CollectOptions, FigmaActivity, FigmaEditor, FigmaEntry, FigmaRunStart, IdentityEvidence,
+        Source, Timestamp,
         figma::{FigmaComment, FigmaVersion},
     },
     provider::{
         figma::{
             FigmaConfig,
-            api::{FigmaApi, VersionsError},
+            api::{FigmaApi, VersionHistory, VersionsError},
             scope::{FigmaFileKey, FigmaScope},
         },
         provider_context::ProviderContext,
@@ -318,14 +318,17 @@ async fn collect_file(
 ) -> Result<CollectedFile, FileError> {
     let meta = api.file_meta(key).await?;
     let versions = if meta.last_touched_at.utc() >= options.start {
-        api.versions_since(key, options.start)
+        api.versions_since(key, options.start, |rows| needs_older(rows, options.start))
             .await
             .map_err(|error| match error {
                 VersionsError::Request(error) => FileError::Request(error),
                 VersionsError::Repeated => FileError::RepeatedVersions,
             })?
     } else {
-        Vec::new()
+        VersionHistory {
+            rows: Vec::new(),
+            complete: false,
+        }
     };
     let comments = api.comments(key).await?;
     let editor = meta.editor_type.parse::<FigmaEditor>().ok();
@@ -344,14 +347,15 @@ async fn collect_file(
         )
     };
 
-    let next_named = next_named_versions(&versions);
+    let run_starts = run_starts(&versions);
     let mut entries: Vec<_> = versions
+        .rows
         .into_iter()
         .filter(|row| row.user.id == principal && options.contains(row.created_at.utc()))
         .map(|version| {
             let id = format!("{}:version:{}", key.as_str(), version.id);
-            let next = next_named.get(&version.id).cloned().flatten();
-            let (timestamp, activity) = version_activity(version, next);
+            let run_start = run_starts.get(&version.id).cloned().flatten();
+            let (timestamp, activity) = version_activity(version, run_start);
             entry(id, timestamp, activity, &url)
         })
         .collect();
@@ -394,33 +398,54 @@ fn named(version: &FigmaVersion) -> bool {
     present(version.label.as_deref()).is_some()
 }
 
-/// For each autosave, the first named version saved after it, by anyone. The versions are read
-/// from now back to the chunk's start, so every version after an autosave in it was read:
-/// `None` means none has been named since. Equal ids mark one run of autosaves between two
-/// named versions, whatever of the file a view leaves out.
-fn next_named_versions(versions: &[FigmaVersion]) -> HashMap<String, Option<String>> {
-    let mut newest_first: Vec<_> = versions.iter().collect();
-    // Ids are numeric and grow with time; they order versions saved in the same instant.
-    newest_first.sort_by(|a, b| {
-        (b.created_at.instant(), b.id.len(), &b.id).cmp(&(
-            a.created_at.instant(),
-            a.id.len(),
-            &a.id,
-        ))
-    });
-    let mut next = None;
+/// Versions in the order they were saved; ids are numeric and grow with time, so they order
+/// versions saved in the same instant.
+fn saved_order(version: &FigmaVersion) -> (DateTime<FixedOffset>, usize, &str) {
+    (version.created_at.instant(), version.id.len(), &version.id)
+}
+
+/// Whether an autosave at or after `start` has no named version before it among `rows`, so its
+/// run's start needs older pages.
+fn needs_older(rows: &[FigmaVersion], start: DateTime<Utc>) -> bool {
+    let Some(oldest_autosave) = rows
+        .iter()
+        .filter(|row| !named(row) && row.created_at.utc() >= start)
+        .map(saved_order)
+        .min()
+    else {
+        return false;
+    };
+    !rows
+        .iter()
+        .any(|row| named(row) && saved_order(row) < oldest_autosave)
+}
+
+/// For each autosave read, where its run starts: after the newest named version saved before it,
+/// by anyone, or at the file's start once Figma had no older page. What lies before an autosave
+/// does not change, so a day cached before a later named version keeps a true value, which a
+/// later autosave's run start then differs from. `None` where the pages read did not reach that
+/// far: such an autosave joins no run.
+fn run_starts(history: &VersionHistory) -> HashMap<String, Option<FigmaRunStart>> {
+    let mut oldest_first: Vec<_> = history.rows.iter().collect();
+    oldest_first.sort_by(|a, b| saved_order(a).cmp(&saved_order(b)));
+    let mut start = history.complete.then_some(FigmaRunStart::FileStart);
     let mut found = HashMap::new();
-    for version in newest_first {
+    for version in oldest_first {
         if named(version) {
-            next = Some(version.id.clone());
+            start = Some(FigmaRunStart::AfterVersion {
+                version_id: version.id.clone(),
+            });
         } else {
-            found.insert(version.id.clone(), next.clone());
+            found.insert(version.id.clone(), start.clone());
         }
     }
     found
 }
 
-fn version_activity(version: FigmaVersion, next: Option<String>) -> (Timestamp, FigmaActivity) {
+fn version_activity(
+    version: FigmaVersion,
+    run_start: Option<FigmaRunStart>,
+) -> (Timestamp, FigmaActivity) {
     let FigmaVersion {
         id,
         created_at,
@@ -436,7 +461,7 @@ fn version_activity(version: FigmaVersion, next: Option<String>) -> (Timestamp, 
         },
         None => FigmaActivity::Edited {
             version_id: id,
-            next_version_id: next,
+            run_start,
         },
     };
     (created_at, activity)

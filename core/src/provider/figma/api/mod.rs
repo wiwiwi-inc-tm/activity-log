@@ -32,6 +32,16 @@ pub(crate) struct FigmaApi {
     remote: RemoteClient,
 }
 
+/// How many pages `versions_since` reads past `start` while its caller asks for older rows.
+pub(crate) const EXTRA_VERSION_PAGES: usize = 3;
+
+/// Every version read, newest first, also those older than the start that were on the pages read.
+pub(crate) struct VersionHistory {
+    pub(crate) rows: Vec<FigmaVersion>,
+    /// Figma had no older page: the file's first version is among `rows`.
+    pub(crate) complete: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VersionsError {
     Request(ApiError),
@@ -178,15 +188,19 @@ impl FigmaApi {
         Ok(response.comments)
     }
 
-    /// Reads versions back to `start`. The next-page URL is only a signal to continue.
+    /// Reads versions back to `start`, then on while `more` asks for older rows, at most
+    /// `EXTRA_VERSION_PAGES` pages past the one that crossed `start`. The next-page URL is only
+    /// a signal to continue.
     pub(crate) async fn versions_since(
         &self,
         file: &FigmaFileKey,
         start: DateTime<Utc>,
-    ) -> Result<Vec<FigmaVersion>, VersionsError> {
+        more: impl Fn(&[FigmaVersion]) -> bool,
+    ) -> Result<VersionHistory, VersionsError> {
         let mut guard = PageGuard::new();
         let mut before = None;
-        let mut versions = Vec::new();
+        let mut rows = Vec::new();
+        let mut extra = 0;
         loop {
             guard
                 .begin(before.clone())
@@ -201,19 +215,27 @@ impl FigmaApi {
                 .rev()
                 .min_by_key(|row| row.created_at.utc())
             else {
-                return Ok(versions);
+                return Ok(VersionHistory {
+                    rows,
+                    complete: true,
+                });
             };
-            let last = oldest.created_at.utc() < start || page.pagination.next_page.is_none();
+            let crossed = oldest.created_at.utc() < start;
+            let complete = page.pagination.next_page.is_none();
             before = Some(oldest.id.clone());
-            versions.extend(
+            rows.extend(
                 guard
                     .new_rows(page.versions, |row| row.id.clone())
-                    .map_err(|_| VersionsError::Repeated)?
-                    .into_iter()
-                    .filter(|row| row.created_at.utc() >= start),
+                    .map_err(|_| VersionsError::Repeated)?,
             );
-            if last {
-                return Ok(versions);
+            if complete {
+                return Ok(VersionHistory { rows, complete });
+            }
+            if crossed {
+                if extra == EXTRA_VERSION_PAGES || !more(&rows) {
+                    return Ok(VersionHistory { rows, complete });
+                }
+                extra += 1;
             }
         }
     }
