@@ -980,3 +980,84 @@ async fn an_unreadable_stash_keeps_the_commits() {
     assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
     assert!(stashes(&entries).is_empty());
 }
+
+/// What a stash was made on is history, also once no branch holds it; only the stash's own
+/// commits (its work in progress, index and untracked files) are not.
+#[tokio::test]
+async fn what_a_stash_was_made_on_stays_in_history_without_a_branch() {
+    let (repo, base) = repo_with_base();
+    run_git(repo.path(), &["checkout", "-b", "topic"]);
+    commit_file(
+        repo.path(),
+        "topic.txt",
+        "topic",
+        "stash-only base",
+        None,
+        "me@example.com",
+        utc_time(2026, 3, 6, 9, 0, 0),
+    );
+    let stashed_on = git_output(repo.path(), &["rev-parse", "HEAD"]);
+    fs::write(repo.path().join("topic.txt"), "aside").unwrap();
+    fs::write(repo.path().join("new.txt"), "untracked").unwrap();
+    stash_push(
+        repo.path(),
+        &["-u"],
+        "me@example.com",
+        utc_time(2026, 3, 7, 9, 0, 0),
+    );
+    run_git(repo.path(), &["checkout", "main"]);
+    run_git(repo.path(), &["branch", "-D", "topic"]);
+    let stash = git_output(repo.path(), &["rev-parse", "refs/stash"]);
+    let synthetic = [
+        stash.clone(),
+        git_output(repo.path(), &["rev-parse", "refs/stash^2"]),
+        git_output(repo.path(), &["rev-parse", "refs/stash^3"]),
+    ];
+
+    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
+
+    let mut commits = commit_hashes(&entries);
+    commits.sort();
+    let mut expected = vec![base.as_str(), stashed_on.as_str()];
+    expected.sort();
+    assert_eq!(commits, expected);
+    assert!(synthetic.iter().all(|id| !commits.contains(&id.as_str())));
+    let stashes = stashes(&entries);
+    assert_eq!(stashes.len(), 1);
+    assert_eq!(stashes[0].0, stash);
+    assert_eq!(stashes[0].1.base, stashed_on);
+}
+
+/// A stash ref that cannot be read or peeled costs the repository's history nothing, and says so.
+#[test]
+fn a_broken_stash_ref_keeps_the_history() {
+    use crate::{diagnostics, model::ConnectionId, model::Source};
+
+    for (name, contents) in [
+        ("dangling", "ref: refs/heads/nonexistent\n"),
+        ("malformed", "not an object id\n"),
+    ] {
+        let (repo, base) = repo_with_base();
+        fs::write(repo.path().join(".git/refs/stash"), contents).unwrap();
+        let scope = ConnectionId::new(Source::Git, &format!("broken-stash-{name}"));
+        let read = diagnostics::in_connection_sync(Some(scope), || {
+            super::collect_local_repos(&march(), &config_of(&repo), &Default::default())
+        })
+        .unwrap();
+
+        let entries = read
+            .repos
+            .into_iter()
+            .flat_map(|repo| repo.entries)
+            .collect::<Vec<_>>();
+        assert_eq!(commit_hashes(&entries), vec![base.as_str()], "{name}");
+        assert!(stashes(&entries).is_empty(), "{name}");
+        assert!(
+            diagnostics::entries()
+                .iter()
+                .any(|entry| entry.scope == format!("git/broken-stash-{name}")
+                    && entry.level == crate::model::LogLevel::Warn),
+            "{name}: a warning"
+        );
+    }
+}

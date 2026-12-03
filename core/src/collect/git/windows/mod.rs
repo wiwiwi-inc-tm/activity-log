@@ -186,11 +186,13 @@ seen=' '
   fi
   email=$(git -C "$repo" config --get user.email 2>/dev/null)
   printf '\036R\037%s\037%s\n' "$main" "$email"
-  # A stash's commits are not history (stashes are not read here yet).
-  git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' --all --since="$since" --format="$format" 2>/dev/null
+  # A stash's own commits are no history, what it was made on is: the stash's refs are read
+  # from their first parents (stashes themselves are not read here yet).
+  bases=$(git -C "$repo" for-each-ref --format='%(objectname)' refs/stash 2>/dev/null | while read -r tip; do git -C "$repo" rev-parse -q --verify "$tip^1" 2>/dev/null; done)
+  git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' --all $bases --since="$since" --format="$format" 2>/dev/null
   # `--since` leaves out a tip recorded before it, and what is behind it: such a tip is read
   # with its parents' history.
-  {{ git -C "$repo" for-each-ref --format='%(objectname) %(committerdate:unix)' refs/heads refs/remotes refs/tags 2>/dev/null; git -C "$repo" log -1 --format='%H %ct' HEAD 2>/dev/null; }} |
+  {{ git -C "$repo" for-each-ref --format='%(objectname) %(committerdate:unix)' refs/heads refs/remotes refs/tags 2>/dev/null; git -C "$repo" log -1 --format='%H %ct' HEAD 2>/dev/null; for base in $bases; do git -C "$repo" log -1 --format='%H %ct' "$base" 2>/dev/null; done; }} |
   while read -r tip date; do
     [ -n "$date" ] && [ "$date" -lt "$since_unix" ] || continue
     git -C "$repo" log -1 --format="$format" "$tip" 2>/dev/null

@@ -516,7 +516,17 @@ fn collect_repo_entries(
     // The walk below leaves out every commit recorded before the cutoff, with what is behind
     // it; a tip that old is read here and the walk starts from its parents.
     let mut starts = Vec::new();
-    for tip in reachable_ref_tips(repo)? {
+    let roots = walk_roots(repo)?;
+    if let Some(first) = &roots.unreadable {
+        diagnostics::warn(
+            "git",
+            format!(
+                "Skipped {} references of {repo_name} that cannot be read, such as: {first}",
+                roots.skipped
+            ),
+        );
+    }
+    for tip in roots.tips {
         let commit = repo.find_commit(tip)?;
         if commit.time()?.seconds >= cutoff {
             starts.push(tip);
@@ -546,8 +556,7 @@ fn collect_repo_entries(
 /// The stash stack: its top is this ref, the stashes below it are its reflog's lines.
 const STASH_REF: &str = "refs/stash";
 
-/// Whether `name` is the stash or a ref under it (`refs/stash/…`), whose commits are a stash's
-/// own (the work in progress, the index, the untracked files) and no commits of the history.
+/// Whether `name` is the stash or a ref under it (`refs/stash/…`).
 fn is_stash_ref(name: &gix::refs::FullNameRef) -> bool {
     let name = name.as_bstr();
     name == STASH_REF
@@ -556,30 +565,62 @@ fn is_stash_ref(name: &gix::refs::FullNameRef) -> bool {
             .is_some_and(|rest| rest.starts_with(b"/"))
 }
 
-/// The tips of every ref but the stash's.
-fn reachable_ref_tips(repo: &Repository) -> Result<Vec<ObjectId>> {
-    let references = repo.references()?;
-    let refs = references.all()?;
-    let mut seen = HashSet::new();
-    let mut tips = Vec::new();
+/// Where the commit walk starts.
+struct WalkRoots {
+    tips: Vec<ObjectId>,
+    /// References that could not be read or peeled, left out of the walk.
+    skipped: usize,
+    /// Why the first of them could not be.
+    unreadable: Option<anyhow::Error>,
+}
 
-    for reference in refs.peeled()? {
-        let reference = reference.map_err(|err| anyhow!(err.to_string()))?;
-        if is_stash_ref(reference.name()) {
-            continue;
-        }
-        let Some(peeled) = reference.detach().peeled else {
+/// The commit each ref names, but for a stash's ref the commit the stash was made on: a stash's
+/// own commits (its work in progress, index and untracked files) are no history, while what it
+/// was made on is, even once no branch holds it. A reference that cannot be read or peeled is
+/// skipped, so it costs none of the others.
+fn walk_roots(repo: &Repository) -> Result<WalkRoots> {
+    let references = repo.references()?;
+    let mut roots = WalkRoots {
+        tips: Vec::new(),
+        skipped: 0,
+        unreadable: None,
+    };
+    let mut seen = HashSet::new();
+
+    for reference in references.all()? {
+        let tip = reference
+            .map_err(anyhow::Error::from)
+            .and_then(|mut reference| {
+                let stash = is_stash_ref(reference.name());
+                let id = reference.peel_to_id()?.detach();
+                Ok((stash, id))
+            });
+        let (stash, id) = match tip {
+            Ok(tip) => tip,
+            Err(err) => {
+                roots.skipped += 1;
+                roots.unreadable.get_or_insert(err);
+                continue;
+            }
+        };
+        // A ref of a tag or a tree names no history.
+        let Ok(commit) = repo.find_commit(id) else {
             continue;
         };
-        if repo.find_commit(peeled).is_err() {
-            continue;
-        }
-        if seen.insert(peeled) {
-            tips.push(peeled);
+        let root = if stash {
+            match commit.parent_ids().next() {
+                Some(base) => base.detach(),
+                None => continue,
+            }
+        } else {
+            id
+        };
+        if seen.insert(root) {
+            roots.tips.push(root);
         }
     }
 
-    Ok(tips)
+    Ok(roots)
 }
 
 /// The stashes on the stack (`git stash list`) made in the range, by every author: one entry
