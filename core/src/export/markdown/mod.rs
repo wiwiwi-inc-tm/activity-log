@@ -3,8 +3,8 @@
 use chrono::{DateTime, TimeZone};
 
 use crate::model::{
-    ActivityEntry, ActivityLog, CalendarEntry, FigmaActivity, FigmaEntry, GitEntry, GitLabEntry,
-    JiraEntry, MeetingBody, OutlookEntry, SystemEntry,
+    ActivityEntry, ActivityLog, CalendarEntry, FigmaActivity, FigmaEntry, GitActivity, GitCommit,
+    GitEntry, GitLabEntry, GitStash, JiraEntry, MeetingBody, OutlookEntry, SystemEntry,
     github::{CommentTarget, GitHubAction, GitHubEntry, GitHubReviewState, Item},
 };
 
@@ -56,9 +56,18 @@ pub fn to_markdown<Tz: TimeZone>(log: &ActivityLog, tz: &Tz) -> String {
 /// The list item of one entry, at `time` of its day.
 fn entry_line(entry: &ActivityEntry, time: impl std::fmt::Display) -> String {
     match entry {
-        ActivityEntry::Git(GitEntry { repo, message, .. }) => {
-            format!("- **[git]** {} {} ({time})\n", code(repo), text(message))
-        }
+        ActivityEntry::Git(GitEntry { repo, activity, .. }) => match activity {
+            GitActivity::Committed(GitCommit { message, .. }) => {
+                format!("- **[git]** {} {} ({time})\n", code(repo), text(message))
+            }
+            GitActivity::Stashed(GitStash { message, .. }) => {
+                let message = message
+                    .as_deref()
+                    .map(|message| format!(": {}", text(message)))
+                    .unwrap_or_default();
+                format!("- **[git]** {} stashed{message} ({time})\n", code(repo))
+            }
+        },
         ActivityEntry::GitLab(GitLabEntry {
             entry_type, title, ..
         }) => {

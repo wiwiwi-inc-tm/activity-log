@@ -394,6 +394,27 @@ async fn rejects_an_export_whose_entry_contradicts_its_source() {
     assert_eq!(error.kind, BackendErrorKind::InvalidRequest);
 }
 
+/// A Git commit as a dashboard sent it before Git entries had a `type` (one with a folded
+/// GitLab push among them) is exported as a commit, with its `type` written.
+#[rocket::async_test]
+async fn exports_a_git_commit_sent_without_a_type() {
+    let client = client(collector_ok()).await;
+
+    let response = post_export(
+        &client,
+        r#"{"format":"json","start":"2026-03-01T23:00:00Z","end":"2026-03-02T23:00:00Z","timeZone":"UTC","entries":[{"source":"git","connection":"work","id":"1f3a","timestamp":"2026-03-02T09:30:00Z","repo":"api","hash":"1f3a","message":"Fix","author":"dev@example.org","gitlabEvent":{"source":"gitlab","connection":"oss","id":"77","type":"pushedTo","timestamp":"2026-03-02T08:31:00Z","pushedCommit":"1f3a"}}]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), Status::Ok);
+    let file: ExportFile = response.into_json().await.expect("export json");
+    let exported: serde_json::Value = serde_json::from_str(&file.content).unwrap();
+    let entry = &exported["entries"][0];
+    assert_eq!(entry["type"], "committed");
+    assert_eq!(entry["hash"], "1f3a");
+    assert_eq!(entry["gitlabEvent"]["connection"], "oss");
+}
+
 /// An entry that names an empty connection is refused like one that names none.
 #[rocket::async_test]
 async fn rejects_an_export_whose_entry_names_an_empty_connection() {

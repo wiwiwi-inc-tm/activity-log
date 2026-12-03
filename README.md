@@ -271,7 +271,7 @@ Total: 70 events
 
 | Source       | What it collects                                                | Platforms             | Multiple connections | Cached on disk |
 | ------------ | --------------------------------------------------------------- | --------------------- | -------------------- | -------------- |
-| **Git**      | Commits from local repositories (and WSL on Windows)            | Windows, macOS, Linux | Yes                  | No             |
+| **Git**      | Commits (local and WSL on Windows) and local stashes            | Windows, macOS, Linux | Yes                  | No             |
 | **GitLab**   | Merge requests, pushes, comments, and reviews                   | Windows, macOS, Linux | Yes                  | Yes            |
 | **GitHub**   | Pull requests, reviews, issues, comments, commits, and releases | Windows, macOS, Linux | Yes                  | Yes            |
 | **Jira**     | Issues assigned to or reported by you (Jira Data Center)        | Windows, macOS, Linux | Yes                  | Yes            |
@@ -288,9 +288,10 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 <tr>
 <td width="56%" valign="top">
 
-- **Entries:** One per commit authored with any of your emails across all refs, matched case-insensitively against every `user.email` found across your configured Git connections (local configs and WSL global configs). Commits are filtered by author time, walking 30 days of committer history before the range so rebased commits are not missed. Worktrees and duplicate clones are deduplicated by commit hash.
-- **Timeline line:** repository · branch (`HEAD` commit only) · 7-character hash
-- **Detail panel:** Repository, Branch, Commit (full hash), Author, Message (plus a section for each attached code host)
+- **Entries:** One per commit authored with any of your emails across all refs (a stash's own commits are not history), matched case-insensitively against every `user.email` found across your configured Git connections (local configs and WSL global configs). Commits are filtered by author time, walking 30 days of committer history before the range so rebased commits are not missed. Worktrees and duplicate clones are deduplicated by commit hash.
+- **Stashes:** One per live stash (`git stash list`) on local disks, dated when it was stashed and matched by author like commits, titled by its subject as git shows it. Git keeps a stash until it is popped or dropped and records nothing of an apply, pop or drop, so a stash shows only while it exists and there is no "unstashed" entry. WSL connections show commits only.
+- **Timeline line:** repository · branch (`HEAD` commit only) · 7-character hash; for a stash, repository · `stash` · the commit it was made on
+- **Detail panel:** Repository, Branch, Commit (full hash), Author, Message (plus a section for each attached code host); for a stash, Repository, Stash, Made on commit, Author
 - **Integration:** Library-backed (`gix`, in-process) on local disks; runs `git` inside the distribution (`wsl.exe -d <distro>`) for WSL connections on Windows.
 - **Permissions & limits:** No token needed. Requires read access to the configured folders (on macOS, Files & Folders permission for protected folders), `git` installed inside any WSL distribution, and at least one configured `user.email` to match your commits. Recursive scans skip dependency, build, and cache folders (`node_modules`, `target`, `.cache`, etc.) and home system or media folders (`Library`, `Pictures`, etc.) unless configured directly. Commits whose committer time is more than 30 days before the range are only read if they sit at a ref tip.
 - **Configuration:** Optional `dirs` list (folders with `.git` are read directly; other folders are scanned up to 4 levels deep; unset defaults to your home folder, or `~` in WSL; an empty list `[]` scans nothing) and optional `wsl` distribution name on Windows. When adding a Git source on Windows, **Add source** lists this computer and user WSL distributions (skipping Docker, Rancher, and Podman distributions).

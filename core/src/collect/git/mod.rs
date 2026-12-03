@@ -20,7 +20,7 @@ use gix::{
 
 use crate::{
     diagnostics,
-    model::{CollectOptions, GitEntry, Timestamp},
+    model::{CollectOptions, GitEntry, GitStash, Timestamp},
     platform::{
         blocking::{Stopped, blocking_until_dropped},
         parsed_output_command,
@@ -78,14 +78,14 @@ pub(crate) struct RepoCommits {
     pub identities: Vec<String>,
 }
 
-/// One repository's commits in the range, by every author.
+/// One repository's commits and live stashes in the range, by every author.
 #[derive(Debug)]
 pub(crate) struct RepoHistory {
     /// The name used in messages, such as `api` or `NixOS:api`.
     pub label: String,
     /// The repository's effective `user.email`.
     pub email: Option<String>,
-    pub commits: Vec<GitEntry>,
+    pub entries: Vec<GitEntry>,
 }
 
 /// Emails found while collecting, across every Git connection, so a repository without
@@ -138,14 +138,15 @@ fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-/// Keeps the commits authored with one of `identities`; returns them and how many were not.
+/// Keeps the commits and stashes authored with one of `identities`; returns them and how many
+/// were not.
 pub(crate) fn keep_own(
     identities: &BTreeSet<String>,
-    commits: Vec<GitEntry>,
+    entries: Vec<GitEntry>,
 ) -> (Vec<GitEntry>, usize) {
-    let (own, other): (Vec<_>, Vec<_>) = commits
+    let (own, other): (Vec<_>, Vec<_>) = entries
         .into_iter()
-        .partition(|commit| identities.contains(&normalize_email(&commit.author)));
+        .partition(|entry| identities.contains(&normalize_email(&entry.author)));
     (own, other.len())
 }
 
@@ -186,7 +187,7 @@ pub(crate) fn own_commits(commits: RepoCommits) -> (FoundIdentities, Vec<GitEntr
     let all = commits
         .repos
         .into_iter()
-        .flat_map(|repo| repo.commits)
+        .flat_map(|repo| repo.entries)
         .collect();
     let (own, ignored) = keep_own(&found.identities, all);
     (found, own, ignored)
@@ -228,6 +229,7 @@ pub(crate) async fn collect_git(
     let config = config.clone();
     blocking_until_dropped("Git collection", move |cancelled| match location {
         ConnectionLocation::Local => collect_local_repos(&options, &config, cancelled),
+        // Commits only: a WSL distribution's stashes are not read yet.
         ConnectionLocation::Wsl(distro) => {
             let target = WslTarget {
                 distro,
@@ -284,7 +286,7 @@ pub(crate) fn collect_local_repos(
             via_cli += 1;
             Some(email)
         });
-        let commits = match collect_repo_entries(&repo, &repo_name, options, cancelled) {
+        let mut entries = match collect_repo_entries(&repo, &repo_name, options, cancelled) {
             Ok(commits) => commits,
             Err(_) if cancelled.load(Ordering::Relaxed) => return Err(stopped()),
             Err(err) => {
@@ -298,10 +300,22 @@ pub(crate) fn collect_local_repos(
                 Vec::new()
             }
         };
+        // Apart from the history: stashes that cannot be read never cost its commits.
+        match collect_stashes(&repo, &repo_name, options, cancelled) {
+            Ok(stashes) => entries.extend(stashes),
+            Err(_) if cancelled.load(Ordering::Relaxed) => return Err(stopped()),
+            Err(err) => diagnostics::warn(
+                "git",
+                format!(
+                    "Skipped the stashes of {}: reading them failed: {err}",
+                    repo_path.display()
+                ),
+            ),
+        }
         repos.push(RepoHistory {
             label: repo_name,
             email,
-            commits,
+            entries,
         });
     }
 
@@ -566,6 +580,71 @@ fn reachable_ref_tips(repo: &Repository) -> Result<Vec<ObjectId>> {
     }
 
     Ok(tips)
+}
+
+/// The stashes on the stack (`git stash list`) made in the range, by every author: one entry
+/// per stash commit, dated by its author time, the moment it was stashed. Only stashes still
+/// there can be read; git keeps no record of one applied, popped or dropped.
+fn collect_stashes(
+    repo: &Repository,
+    repo_name: &str,
+    options: &CollectOptions,
+    cancelled: &AtomicBool,
+) -> Result<Vec<GitEntry>> {
+    let Some(reference) = repo.try_find_reference(STASH_REF)? else {
+        return Ok(Vec::new());
+    };
+    // Oldest first, as the reflog holds them: read forward, whatever a line's length.
+    let mut stack = Vec::new();
+    let mut log = reference.log_iter();
+    if let Some(lines) = log.all()? {
+        for line in lines {
+            let line = line?;
+            let message = bstr_to_string(line.message);
+            stack.push((line.new_oid(), Some(message)));
+        }
+    }
+    if stack.is_empty() {
+        // A stash without its reflog: only the top is known, with the subject of its commit.
+        let tip = repo.find_reference(STASH_REF)?.peel_to_id()?.detach();
+        stack.push((tip, None));
+    }
+
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for (id, message) in stack.into_iter().rev() {
+        if cancelled.load(Ordering::Relaxed) {
+            bail!(Stopped);
+        }
+        // `git stash store` can put one stash on the stack twice.
+        if !seen.insert(id) {
+            continue;
+        }
+        let commit = repo.find_commit(id)?;
+        let author = commit.author()?;
+        let timestamp = Timestamp::parse(gix_time_to_rfc3339(author.time()?)?)?;
+        if !options.contains(timestamp.utc()) {
+            continue;
+        }
+        let Some(base) = commit.parent_ids().next() else {
+            bail!("{id} is on the stash but is no stash: it has no parent");
+        };
+        let message = match message {
+            Some(message) => message,
+            None => bstr_to_string(commit.decode()?.message_summary().as_ref()),
+        };
+        entries.push(GitEntry::stash(
+            repo_name.to_string(),
+            id.to_string(),
+            bstr_to_string(author.email),
+            GitStash {
+                message: (!message.is_empty()).then_some(message),
+                base: base.to_string(),
+            },
+            timestamp,
+        ));
+    }
+    Ok(entries)
 }
 
 fn head_target(repo: &Repository) -> Option<(ObjectId, String)> {

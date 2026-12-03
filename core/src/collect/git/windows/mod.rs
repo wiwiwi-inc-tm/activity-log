@@ -89,7 +89,7 @@ pub(crate) fn repo_history(
     let name = repo_name(&repo.path).to_string();
     // The script prints a commit twice when an old tip's history meets the rest.
     let mut seen = std::collections::HashSet::new();
-    let commits = repo
+    let entries = repo
         .commits
         .into_iter()
         .filter_map(|commit| {
@@ -109,7 +109,7 @@ pub(crate) fn repo_history(
     RepoHistory {
         label: format!("{distro}:{name}"),
         email: repo.email,
-        commits,
+        entries,
     }
 }
 
@@ -186,7 +186,7 @@ seen=' '
   fi
   email=$(git -C "$repo" config --get user.email 2>/dev/null)
   printf '\036R\037%s\037%s\n' "$main" "$email"
-  # A stash's commits are not history.
+  # A stash's commits are not history (stashes are not read here yet).
   git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' --all --since="$since" --format="$format" 2>/dev/null
   # `--since` leaves out a tip recorded before it, and what is behind it: such a tip is read
   # with its parents' history.

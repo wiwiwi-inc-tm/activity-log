@@ -120,9 +120,12 @@ fn fold_hosted_commits(
     }
 
     let mut rows_by_sha = HashMap::<&str, Vec<usize>>::new();
+    // Only commits: a stash is never a host's commit.
     for (index, entry) in git_entries.iter().enumerate() {
-        if hosts_by_sha.contains_key(entry.hash.as_str()) {
-            rows_by_sha.entry(&entry.hash).or_default().push(index);
+        if let Some(commit) = entry.commit()
+            && hosts_by_sha.contains_key(commit.hash.as_str())
+        {
+            rows_by_sha.entry(&commit.hash).or_default().push(index);
         }
     }
     let mut assignments = Vec::new();
@@ -139,8 +142,10 @@ fn fold_hosted_commits(
 
     let mut attached = vec![false; host_entries.len()];
     for (target, (index, candidate)) in assignments {
-        candidate.attach_to(&mut git_entries[target]);
-        attached[index] = true;
+        if let Some(commit) = git_entries[target].commit_mut() {
+            candidate.attach_to(commit);
+            attached[index] = true;
+        }
     }
     let remaining = host_entries
         .into_iter()
@@ -212,7 +217,7 @@ pub fn carried_for<'a>(
         .iter()
         .flat_map(|(_, entries)| entries)
         .filter_map(|entry| match entry {
-            ActivityEntry::Git(commit) => Some(commit.hash.as_str()),
+            ActivityEntry::Git(git) => git.commit().map(|commit| commit.hash.as_str()),
             _ => None,
         })
         .collect::<HashSet<_>>();
@@ -223,7 +228,9 @@ pub fn carried_for<'a>(
             let entries = entries
                 .iter()
                 .filter(|entry| match entry {
-                    ActivityEntry::Git(commit) => commits.insert(commit.hash.as_str()),
+                    ActivityEntry::Git(git) => git
+                        .commit()
+                        .is_none_or(|commit| commits.insert(commit.hash.as_str())),
                     _ => true,
                 })
                 .cloned()

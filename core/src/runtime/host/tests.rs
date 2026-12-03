@@ -1824,6 +1824,8 @@ async fn both_pushes_of_one_commit_survive_a_recheck_of_either_kind() {
             .iter()
             .filter_map(|entry| match entry {
                 ActivityEntry::Git(commit) => commit
+                    .commit()
+                    .unwrap()
                     .gitlab_event
                     .as_ref()
                     .map(|push| format!("folded {}", push.id)),

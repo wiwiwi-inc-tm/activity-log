@@ -156,6 +156,8 @@ fn pushes(log: &ActivityLog) -> Vec<String> {
         .iter()
         .filter_map(|entry| match entry {
             ActivityEntry::Git(commit) => commit
+                .commit()
+                .unwrap()
                 .gitlab_event
                 .as_ref()
                 .map(|push| format!("folded {}", push.id)),

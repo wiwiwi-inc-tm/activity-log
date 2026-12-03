@@ -271,3 +271,31 @@ fn figma_markdown_escapes_the_file_name_and_text_of_each_activity() {
         ]
     );
 }
+
+#[test]
+fn a_stash_shows_as_stashed_with_its_subject_escaped() {
+    let stash = |message: Option<&str>| {
+        ActivityEntry::Git(GitEntry::stash(
+            "repo".to_string(),
+            "9c0d".to_string(),
+            "me@example.com".to_string(),
+            crate::model::GitStash {
+                message: message.map(str::to_string),
+                base: "abc123".to_string(),
+            },
+            "2026-03-10T09:15:00Z".into(),
+        ))
+    };
+    let markdown = to_markdown(
+        &log_of(vec![stash(Some("On main: *wip*")), stash(None)]),
+        &FixedOffset::east_opt(0).unwrap(),
+    );
+    assert!(
+        markdown.contains("- **[git]** `repo` stashed: On main: \\*wip\\* (09:15)\n"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("- **[git]** `repo` stashed (09:15)\n"),
+        "{markdown}"
+    );
+}
