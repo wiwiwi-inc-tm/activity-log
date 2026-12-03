@@ -12,7 +12,7 @@ use crate::{
     provider::{
         jira::{
             JiraConfig,
-            api::{JiraApi, JiraDeployment, JiraResponseError},
+            api::{CloudPageError, JiraApi, JiraDeployment, JiraResponseError, PageAccount},
         },
         provider_context::ProviderContext,
         remote_api::paging::PageGuard,
@@ -171,26 +171,21 @@ async fn search_cloud(
     let mut tokens = PageGuard::<String, ()>::new();
     let mut token: Option<String> = None;
     for _ in 0..CLOUD_PAGE_LIMIT {
-        let read = api
-            .search_cloud(jql, token.as_deref())
+        let page = api
+            .search_cloud(jql, token.as_deref(), &verified.id)
             .await
-            .map_err(search_failure)?;
-        match &read.account {
-            None => bail!(CloudSearchError::NoAccountEvidence),
-            Some(account) if *account != verified.id => {
-                bail!(CollectionIdentityError::Changed(RemoteIdentity {
-                    id: account.clone(),
-                    username: None,
-                }))
-            }
-            Some(_) => {}
-        }
-        let page = read.decode().map_err(|error| {
-            anyhow::Error::new(RemoteFailure {
-                service: JiraApi::SERVICE.into(),
-                error,
-            })
-        })?;
+            .map_err(|error| match error {
+                CloudPageError::Response(error) => search_failure(error),
+                CloudPageError::Account(PageAccount::Missing) => {
+                    anyhow::Error::new(CloudSearchError::NoAccountEvidence)
+                }
+                CloudPageError::Account(PageAccount::Other(account)) => {
+                    anyhow::Error::new(CollectionIdentityError::Changed(RemoteIdentity {
+                        id: account,
+                        username: None,
+                    }))
+                }
+            })?;
         // Results are eventually consistent: an issue that moved between pages is kept once.
         issues.extend(
             page.issues
