@@ -121,6 +121,18 @@ impl Prompt for Terminal {
     }
 }
 
+/// The answers ran out: piped input ended before this question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InputEnded;
+
+impl std::fmt::Display for InputEnded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The input ended before every question was answered; nothing was saved")
+    }
+}
+
+impl std::error::Error for InputEnded {}
+
 /// Answers read line by line, such as piped input.
 pub(crate) struct Lines<R>(pub R);
 
@@ -131,7 +143,7 @@ impl<R: BufRead> Prompt for Lines<R> {
         let mut line = String::new();
         // The input ended: no answer will come, so stop instead of asking again.
         if self.0.read_line(&mut line)? == 0 {
-            bail!("The input ended before every question was answered; nothing was saved");
+            bail!(InputEnded);
         }
         Ok(line.trim_end_matches(['\r', '\n']).to_string())
     }
@@ -168,13 +180,22 @@ pub(crate) fn resolve_connection(
     }
 }
 
-/// Asks for the values of a new connection of `source`; required ones until answered.
+/// Asks for the values of a new connection of `source`; required ones until answered. Input
+/// that ends after the last required answer leaves the questions after it unanswered, so a
+/// script written before a kind gained an optional setting still adds its connection.
 pub(crate) fn ask_values(
     source: &Source,
     prompt: &mut dyn Prompt,
 ) -> Result<Vec<(ProviderConfigKey, String)>> {
     let mut answers = Vec::new();
+    let mut ended = false;
     for &key in config_keys(source) {
+        if ended {
+            if key.required {
+                bail!(InputEnded);
+            }
+            continue;
+        }
         let field = field_name(source, key);
         let hint = match (key.required, key.shape) {
             (true, _) => format!("{field} ({}, required): ", key.shape),
@@ -184,7 +205,14 @@ pub(crate) fn ask_values(
             (false, _) => format!("{field} ({}, Enter to skip): ", key.shape),
         };
         loop {
-            let answer = prompt.ask(&hint, key.is_secret())?;
+            let answer = match prompt.ask(&hint, key.is_secret()) {
+                Ok(answer) => answer,
+                Err(error) if !key.required && error.is::<InputEnded>() => {
+                    ended = true;
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
             if answer.trim().is_empty() {
                 if key.required {
                     eprintln!("{field} is required");
