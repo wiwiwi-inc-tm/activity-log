@@ -39,6 +39,27 @@ pub fn shown_unless_secret(
     }
 }
 
+/// Declares a kind's settings: each a key with its wire name, label, type and marks.
+///
+/// `[optional]` is for a single `String` or `Email` without a default, read as an `Option`:
+///
+/// ```
+/// activity_log_core::provider_config! {
+///     struct Example {
+///         note => EXAMPLE_NOTE "Note": String [optional],
+///     }
+/// }
+/// ```
+///
+/// Any other type it cannot build, and the macro refuses it:
+///
+/// ```compile_fail
+/// activity_log_core::provider_config! {
+///     struct Example {
+///         url => EXAMPLE_URL "Url": Url [optional],
+///     }
+/// }
+/// ```
 #[macro_export]
 macro_rules! provider_config {
     (
@@ -148,10 +169,11 @@ macro_rules! provider_config {
     (@optional $other:ident $( $rest:ident )*) => { $crate::provider_config!(@optional $( $rest )*) };
 
     // ── Required inference ────────────────────────────────────────────────
-    // `[optional]` is for a single value of a text type without a default: one `Option`.
-    (@required $vtype:ident ; optional $( $rest:ident )*) => { false };
+    // `[optional]` is for a single text or email value without a default: one `Option`.
+    (@required String ; optional $( $rest:ident )*) => { false };
+    (@required Email ; optional $( $rest:ident )*) => { false };
     (@required $vtype:tt $( , $default:literal )? ; optional $( $rest:ident )*) => {
-        compile_error!("`optional` is for a single value without a default")
+        compile_error!("`optional` is for a single String or Email value without a default")
     };
     (@required $vtype:tt $( , $default:literal )? ; $other:ident $( $rest:ident )*) => {
         $crate::provider_config!(@required $vtype $( , $default )? ; $( $rest )*)
@@ -169,7 +191,11 @@ macro_rules! provider_config {
     (@debug $value:expr, $vtype:tt) => { &$value };
 
     // ── Rust field type ───────────────────────────────────────────────────
-    (@field_type $vtype:ident ; optional $( $rest:ident )*) => { Option<String> };
+    (@field_type String ; optional $( $rest:ident )*) => { Option<String> };
+    (@field_type Email ; optional $( $rest:ident )*) => { Option<String> };
+    (@field_type $vtype:tt $( , $default:literal )? ; optional $( $rest:ident )*) => {
+        compile_error!("`optional` is for a single String or Email value without a default")
+    };
     (@field_type $vtype:tt $( , $default:literal )? ; $other:ident $( $rest:ident )*) => {
         $crate::provider_config!(@field_type $vtype $( , $default )? ; $( $rest )*)
     };
