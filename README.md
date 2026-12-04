@@ -5,7 +5,7 @@
 <h1 align="center">Activity Log</h1>
 
 <p align="center">
-  A local activity timeline for developers. Collects your Git commits, GitLab events, GitHub activity, Jira issues (Data Center and Cloud), calendar meetings, system sessions, and Figma activity into one private desktop app, web dashboard, or CLI report.
+  A local activity timeline for developers. Collects your Git commits, GitLab events, GitHub activity, Jira issues (Cloud and Data Center), calendar meetings, system sessions, and Figma activity into one private desktop app, web dashboard, or CLI report.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 Reconstructing a week of work usually means hopping across Git logs, GitLab, GitHub, Jira, calendars, and Figma. Activity Log puts all of it in one place without sending your history to a third party.
 
-- **One timeline across your sources.** Combines local Git commits, GitLab and GitHub activity, Jira Data Center and Jira Cloud issues, Outlook meetings, ICS calendar feeds, OS boot/sleep history, and Figma edits and comments. Each local Git row can absorb a matching event from each code host.
+- **One timeline across your sources.** Combines local Git commits, GitLab and GitHub activity, Jira Cloud and Jira Data Center issues, Outlook meetings, ICS calendar feeds, OS boot/sleep history, and Figma edits and comments. Each local Git row can absorb a matching event from each code host.
 - **Local and private.** Everything runs on your machine. Nothing leaves your computer except requests to the servers you configure. Your config file and per-day cache are written as owner-only files.
 - **Fast and live.** The app opens immediately without blocking on slow servers. Provider startup checks run in the background, entries stream in live as each source finishes, and remote API sources cache completed days on disk.
 - **Desktop app, web dashboard, or CLI.** Run the Tauri desktop app on macOS, Windows, or Linux, use the browser dashboard against the local Rocket API, or export Markdown and JSON straight from the command line.
@@ -274,7 +274,7 @@ Total: 70 events
 | **Git**      | Commits (local and WSL on Windows) and local stashes            | Windows, macOS, Linux | Yes                  | No             |
 | **GitLab**   | Merge requests, pushes, comments, and reviews                   | Windows, macOS, Linux | Yes                  | Yes            |
 | **GitHub**   | Pull requests, reviews, issues, comments, commits, and releases | Windows, macOS, Linux | Yes                  | Yes            |
-| **Jira**     | Issues assigned to or reported by you (Jira Data Center, Cloud) | Windows, macOS, Linux | Yes                  | Yes            |
+| **Jira**     | Issues assigned to or reported by you (Jira Cloud, Data Center) | Windows, macOS, Linux | Yes                  | Yes            |
 | **Outlook**  | Calendar meetings from the running Outlook desktop app          | Windows, macOS        | No                   | No             |
 | **Calendar** | Events from `https://`/`webcal://` ICS feeds or `.ics` files    | Windows, macOS, Linux | Yes                  | No             |
 | **System**   | Boot, shutdown, and (macOS) sleep/wake sessions                 | Windows, macOS        | No                   | No             |
@@ -341,16 +341,16 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 <tr>
 <td width="56%" valign="top">
 
-- **Entries:** Issues assigned to or reported by you on **Jira Data Center** (REST API v2) or **Jira Cloud** (REST API v3).
+- **Entries:** Issues assigned to or reported by you on **Jira Cloud** (REST API v3) or **Jira Data Center** (REST API v2).
   - `issueCreated`: issue created in the date range.
   - `statusChanged`: one entry per status transition in the date range.
   - `issueUpdated`: latest update falls in the date range and is not creation or a status change.
 - **Timeline line:** issue type · status
 - **Detail panel:** Event, Key, Title, Status, Issue type, From status, To status
-- **Data Center or Cloud:** an **Atlassian Email** makes a connection a Jira Cloud one; without it the connection is Jira Data Center. A site on `*.atlassian.net` without an email is reported as needing one before anything is sent. Data Center and Cloud connections can run side by side, so during a move to Cloud add a second Jira connection instead of editing the old one: editing its address or email makes it another account, and its Data Center entries stop showing.
-- **Token & permissions (Data Center):** Needs a Personal Access Token (Bearer authentication); the token uses your Jira account permissions. **Create token** opens your Jira profile, including the installed context path—choose **Personal access tokens → Create token**. [Jira Data Center personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html)
+- **Cloud or Data Center:** a Jira Cloud connection takes your site's address (`https://<site>.atlassian.net`, which the empty field suggests), your **Atlassian Email** and an API token. For Jira Data Center, leave the email empty and give a personal access token instead: without an email the connection is Data Center. A site on `*.atlassian.net` without an email is reported as needing one before anything is sent. Cloud and Data Center connections can run side by side, so during a move to Cloud add a second Jira connection instead of editing the old one: editing its address or email makes it another account, and its Data Center entries stop showing.
 - **Token & permissions (Cloud):** Needs your Atlassian account email and a classic API token (Basic authentication), sent only to the site's own address over `https` with certificate checks on. **Create token** opens [Atlassian's API tokens page](https://id.atlassian.com/manage-profile/security/api-tokens)—choose **Create API token**, not the one with scopes: scoped tokens and service accounts work only through Atlassian's `api.atlassian.com` gateway, which is not supported yet.
-- **Configuration:** `url` and `token` (required; a Jira site has no one public address, so `url` has no default), `insecure` (optional, a switch in the settings, off by default, to accept self-signed certificates; Data Center only), `email` (optional; Jira Cloud only). Uses the [per-day cache](#per-day-cache).
+- **Token & permissions (Data Center):** Needs a Personal Access Token (Bearer authentication); the token uses your Jira account permissions. **Create token** opens your Jira profile, including the installed context path—choose **Personal access tokens → Create token**. [Jira Data Center personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html)
+- **Configuration:** `url` (required; every site has its own address, so it has no default), `email` (your Atlassian account email on Cloud; leave it empty for Data Center), `token` (required: an API token on Cloud, a personal access token on Data Center), and `insecure` (optional, a switch in the settings, off by default, to accept self-signed certificates; Data Center only). Uses the [per-day cache](#per-day-cache).
 - **Limits:** Jira must identify the token's account on startup: Data Center by its account `key` (an anonymous reply reports a credential refusal), Cloud by its `accountId`. Each Cloud search page must name the same account (`X-AAccountId`); a page that names none fails the collection, and one that names another account counts as a change of account. Search responses must include an `issues` list ([Jira Data Center REST response headers](https://developer.atlassian.com/server/jira/platform/about-the-jira-server-rest-apis/#special-request-and-response-headers)). A Cloud search reads at most 200 pages of 50 issues. Status changes outside Jira's embedded changelog page are omitted with a warning, and `issueUpdated` reflects only an issue's latest non-status update.
 
 </td>
@@ -449,15 +449,15 @@ url = "https://github.com"
 token = "github_pat_example"
 
 [[jira]]
-label = "Work Jira"
-url = "https://jira.example.org"
-token = "pat-example"
-
-[[jira]]
 label = "Jira Cloud"
 url = "https://example.atlassian.net"
 email = "alex@example.com"
 token = "atlassian-api-token-example"
+
+[[jira]]
+label = "Jira Data Center"
+url = "https://jira.example.org"
+token = "pat-example"
 
 [[git]]
 label = "This computer"

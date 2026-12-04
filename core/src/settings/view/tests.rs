@@ -872,15 +872,19 @@ fn a_token_without_a_url_is_no_issue_where_the_url_has_a_default() {
     }
 }
 
-/// A defaulted URL is no required field, and its default is its placeholder; Jira's has none.
+/// A defaulted URL is no required field, and its default is its placeholder; Jira's has no
+/// default, so it stays required and shows only the site it suggests.
 #[test]
 fn the_snapshot_shows_a_default_as_the_placeholder() {
+    use crate::provider::jira::JIRA_URL;
+
     let read =
         file("[[github]]\nname = 'gh'\n\n[[gitlab]]\nname = 'gl'\n\n[[jira]]\nname = 'jr'\n");
+    assert_eq!(JIRA_URL.default, None);
     for (connection, key, required, placeholder) in [
         ("github/gh", "GITHUB_URL", false, Some("https://github.com")),
         ("gitlab/gl", "GITLAB_URL", false, Some("https://gitlab.com")),
-        ("jira/jr", "JIRA_URL", true, None),
+        ("jira/jr", "JIRA_URL", true, JIRA_URL.placeholder),
     ] {
         let state = connection_state(&read, connection);
         let field = state.fields.iter().find(|field| field.key == key).unwrap();
