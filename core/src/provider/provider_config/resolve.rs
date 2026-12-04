@@ -82,6 +82,17 @@ pub fn shown_unless_secret(
 ///     }
 /// }
 /// ```
+///
+/// A `Bool` has no default: unset reads as `false` everywhere, and the settings' switch shows
+/// what a value reads as, so a default would make the switch and the connection disagree:
+///
+/// ```compile_fail
+/// activity_log_core::provider_config! {
+///     struct Example {
+///         insecure => EXAMPLE_INSECURE "Insecure": Bool = "true",
+///     }
+/// }
+/// ```
 #[macro_export]
 macro_rules! provider_config {
     (
@@ -209,6 +220,11 @@ macro_rules! provider_config {
         $crate::provider_config!(@required $vtype $( , $default )?)
     };
     (@required Bool)                  => { false };
+    // Unset reads as `false` everywhere a bool is read, so a default would make the settings'
+    // switch show one value while the connection runs with another.
+    (@required Bool , $default:literal) => {
+        compile_error!("a `Bool` setting has no default: unset reads as `false`")
+    };
     (@required [String])              => { false };
     (@required $vtype:ident , $default:literal) => { false };
     (@required $vtype:ident)          => { true };
