@@ -22,13 +22,13 @@ use crate::{
         },
         provider_registry,
     },
-    secrets::{
-        Secrets, StoreKind,
-        sealed::{Binding, BindingError, KeyId, Malformed},
-    },
     settings::{
         ConfigEditError, ConfigFile, Conflict, ConflictKind, EditBase, FieldId, Precondition,
         check_precondition, config_keys,
+    },
+    vault::{
+        Secrets, StoreKind,
+        sealed::{Binding, BindingError, KeyId, Malformed},
     },
 };
 

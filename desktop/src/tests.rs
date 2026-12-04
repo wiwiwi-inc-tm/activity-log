@@ -92,7 +92,7 @@ fn local_fix_ipc_refuses_an_unrecognized_target_as_an_invalid_request() {
     let app = mock_builder()
         .manage(AppState::start(
             None,
-            activity_log_core::secrets::Secrets::none(),
+            activity_log_core::vault::Secrets::none(),
         ))
         .invoke_handler(handler())
         .build(mock_context(noop_assets()))

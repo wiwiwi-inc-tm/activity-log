@@ -4,7 +4,7 @@
 use anyhow::anyhow;
 
 use super::Place;
-use crate::secrets::{Created, DataKey, Interaction, Lookup, StoreError};
+use crate::vault::{Created, DataKey, Interaction, Lookup, StoreError};
 
 fn unavailable() -> StoreError {
     StoreError::unavailable(anyhow!(

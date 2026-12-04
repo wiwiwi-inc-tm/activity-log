@@ -586,7 +586,7 @@ async fn a_request_sees_a_config_file_changed_since_the_last_one() {
         Some(path.clone()),
         spawner(),
         activity_log_core::runtime::BadConfig::Fail,
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -936,7 +936,7 @@ async fn client_at(path: &std::path::Path) -> Client {
         Some(path.to_path_buf()),
         spawner(),
         activity_log_core::runtime::BadConfig::Fail,
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1076,7 +1076,7 @@ async fn a_quiet_stream_sends_a_ping_of_its_host() {
 fn tests_never_reach_an_os_store() {
     use activity_log_core::{
         model::{KeyFileReason, NoStoreReason, SecretStoreInfo},
-        secrets::Secrets,
+        vault::Secrets,
     };
     assert_eq!(
         Secrets::desktop(None).store_info(),

@@ -11,11 +11,11 @@ use crate::{
         ActivityEntry, CollectOptions, ConnectionId, ConnectionStamp, IdentityEvidence, LogLevel,
         ProviderInfo, ProviderProblem, ProviderStatus, Source, SupportedOs,
     },
-    secrets::{
+    utils::now_iso,
+    vault::{
         Secrets,
         opening::{Unopened, open_connection},
     },
-    utils::now_iso,
 };
 
 use crate::cache::Uncached;

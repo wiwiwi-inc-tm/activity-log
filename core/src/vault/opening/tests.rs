@@ -8,7 +8,7 @@ use crate::{
         gitlab::GITLAB_TOKEN,
         provider_config::ConfigSource,
     },
-    secrets::{
+    vault::{
         DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreCall, StoreErrorKind,
         StoreKind,
         sealed::{Binding, Malformed, SealedValue, Unopenable, seal},

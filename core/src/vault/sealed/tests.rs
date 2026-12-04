@@ -15,7 +15,7 @@ use crate::{
         provider_config::ProviderConfigValueType,
         provider_registry,
     },
-    secrets::{DataKey, KEY_LEN, StoreKind},
+    vault::{DataKey, KEY_LEN, StoreKind},
 };
 
 const TOKEN: &str = "glpat-test-0000";

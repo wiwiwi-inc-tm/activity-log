@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::{
     model::{ConnectionId, Source},
     provider::provider_config::ConfigSource,
-    secrets::sealed::{Malformed, SealedValue},
+    vault::sealed::{Malformed, SealedValue},
 };
 
 #[cfg(test)]

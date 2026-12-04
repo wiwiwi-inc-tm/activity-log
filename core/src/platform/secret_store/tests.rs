@@ -1,5 +1,5 @@
 use super::{Search, Status, bus_io_kind, key_of, macos_status, win32_code_of, windows_status};
-use crate::secrets::{KEY_LEN, Lookup, StoreErrorKind};
+use crate::vault::{KEY_LEN, Lookup, StoreErrorKind};
 
 /// Only "no such item" is absent; a missing or locked keychain, a cancelled dialog and every
 /// other status are not, so no key is ever created over them.

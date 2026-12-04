@@ -108,7 +108,7 @@ pub fn run() {
             // checking, and the first collection reads each source as soon as it is checked.
             let path = ConfigFile::resolve_path(None);
             // The one place the app builds its stores of the key.
-            let secrets = activity_log_core::secrets::Secrets::desktop(path.as_deref());
+            let secrets = activity_log_core::vault::Secrets::desktop(path.as_deref());
             // Before the host first reads the file, while nothing else asks the keychain: 0.0.7's
             // settings once, then plain text sealed.
             let report = legacy_import::import_before_host(&secrets);

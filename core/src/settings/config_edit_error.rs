@@ -33,7 +33,7 @@ pub enum ConfigEditError {
         connection: ConnectionId,
         /// The secret's wire name, `GITLAB_TOKEN`.
         secret: &'static str,
-        why: crate::secrets::sealed::BindingError,
+        why: crate::vault::sealed::BindingError,
     },
 }
 

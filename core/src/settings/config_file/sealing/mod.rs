@@ -13,11 +13,11 @@ use crate::{
         provider_config::ProviderConfigKey,
         provider_registry,
     },
-    secrets::{
+    settings::{SEALED, field_name},
+    vault::{
         Sealer,
         sealed::{Binding, BindingError, SealError, Unopenable},
     },
-    settings::{SEALED, field_name},
 };
 
 #[cfg(test)]
@@ -254,7 +254,7 @@ impl ConfigFile {
 
     /// How many secrets the file holds sealed with `store`'s key, for the warning before a new
     /// key is made there.
-    pub fn sealed_in(&self, store: crate::secrets::StoreKind) -> usize {
+    pub fn sealed_in(&self, store: crate::vault::StoreKind) -> usize {
         self.connections()
             .connections
             .iter()

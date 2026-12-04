@@ -16,8 +16,8 @@ use crate::{
         provider_config::{ProviderConfigKey, encode_config_list},
         provider_registry,
     },
-    secrets::sealed::SealedValue,
     settings::{INSTANCE, LABEL, NAME, SEALED, WSL, field_name},
+    vault::sealed::SealedValue,
 };
 
 impl ConfigFile {

@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use activity_log_core::{
     model::RunEnd,
     runtime::{BadConfig, FixSurface, Host, RunSpawner},
-    secrets::Secrets,
+    vault::Secrets,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 

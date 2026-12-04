@@ -13,7 +13,7 @@ use oo7::{
 use zeroize::Zeroizing;
 
 use super::{ItemName, Place, Search, bus_io_kind, key_of};
-use crate::secrets::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
+use crate::vault::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
 
 #[cfg(test)]
 mod tests;

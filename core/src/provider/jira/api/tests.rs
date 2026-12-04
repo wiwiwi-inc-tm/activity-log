@@ -40,7 +40,7 @@ async fn check(reply: impl Fn() -> Reply + Send + 'static) -> (ProviderRuntime, 
     let runtime = ProviderRuntime::inspect(
         Arc::new(JiraProvider),
         &jira_connection(&server.url),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     (runtime, server)
@@ -189,7 +189,7 @@ async fn a_url_with_credentials_is_not_configured_and_never_asked() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(JiraProvider),
         &jira_connection(&url),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -497,7 +497,7 @@ async fn mode_problems_are_reported_before_anything_is_sent() {
         let runtime = ProviderRuntime::inspect(
             Arc::new(JiraProvider),
             &connection,
-            &crate::secrets::Secrets::none(),
+            &crate::vault::Secrets::none(),
         )
         .await;
         assert_eq!(
@@ -556,7 +556,7 @@ async fn a_blank_email_is_no_email() {
         let runtime = ProviderRuntime::inspect(
             Arc::new(JiraProvider),
             &connection_with(&server.url, email),
-            &crate::secrets::Secrets::none(),
+            &crate::vault::Secrets::none(),
         )
         .await;
         assert_eq!(
@@ -579,7 +579,7 @@ async fn an_email_with_a_colon_is_refused_before_anything_is_sent() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(JiraProvider),
         &connection_with(&server.url, "review:alias@example.org"),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     assert_eq!(runtime.info().problem, Some(ProviderProblem::NotConfigured));

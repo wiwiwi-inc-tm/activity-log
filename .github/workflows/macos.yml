@@ -15,7 +15,7 @@ on:
     paths:
       - 'core/src/platform/secret_store/**'
       - 'core/src/platform/dirs.rs'
-      - 'core/src/secrets/**'
+      - 'core/src/vault/**'
       - 'core/tests/real_secret_store.rs'
       - 'core/Cargo.toml'
       - 'Cargo.lock'

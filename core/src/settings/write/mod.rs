@@ -20,8 +20,8 @@ use crate::{
     platform::private_file::{
         Folder, PrivateFileError, ReplaceError, create_private_folder, open_folder,
     },
-    secrets::Sealer,
     settings::{Conflict, Precondition},
+    vault::Sealer,
 };
 
 #[cfg(test)]
@@ -65,7 +65,7 @@ pub enum EditError {
     Unprotectable { location: PathBuf },
     /// The store this program seals new secrets with gave no key (missing, refusing or
     /// failing); nothing was read under the lock or written.
-    SecretStore(crate::secrets::StoreError),
+    SecretStore(crate::vault::StoreError),
     /// Reading, locking or writing failed, or the edit stopped; the file is as it was.
     Internal(anyhow::Error),
 }

@@ -112,21 +112,17 @@ fn each_failed_edit_has_its_kind() {
             BackendErrorKind::Internal,
         ),
         (
-            EditError::SecretStore(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            EditError::SecretStore(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no keychain"
             ))),
             BackendErrorKind::SecretStoreUnavailable,
         ),
         (
-            EditError::SecretStore(crate::secrets::StoreError::refused(anyhow::anyhow!(
-                "denied"
-            ))),
+            EditError::SecretStore(crate::vault::StoreError::refused(anyhow::anyhow!("denied"))),
             BackendErrorKind::SecretStoreRefused,
         ),
         (
-            EditError::SecretStore(crate::secrets::StoreError::failed(anyhow::anyhow!(
-                "broken"
-            ))),
+            EditError::SecretStore(crate::vault::StoreError::failed(anyhow::anyhow!("broken"))),
             BackendErrorKind::SecretStoreRefused,
         ),
         (

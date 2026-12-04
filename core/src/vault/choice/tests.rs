@@ -2,7 +2,7 @@ use super::{Choice, ForcedStore, FrontEnd, OsAnswer, UnknownStore};
 use crate::{
     model::{KeyFileReason, NoStoreReason, OsStoreState, SecretStoreInfo},
     profile::Profile,
-    secrets::StoreErrorKind,
+    vault::StoreErrorKind,
 };
 
 fn choice(front_end: FrontEnd, forced: Option<ForcedStore>) -> Choice {

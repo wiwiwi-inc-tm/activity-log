@@ -896,11 +896,11 @@ mod sealing {
             connection::{StoredSecret, StoredValue},
             gitlab::{GITLAB_TOKEN, GITLAB_URL},
         },
-        secrets::{
+        settings::{ConfigEditError, Precondition, edit_config},
+        vault::{
             DataKey, KEY_LEN, Sealer, StoreKind,
             sealed::{Binding, BindingError, SealedValue, seal},
         },
-        settings::{ConfigEditError, Precondition, edit_config},
     };
 
     use super::super::{EditError, check_sealed};

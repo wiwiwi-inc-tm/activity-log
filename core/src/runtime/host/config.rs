@@ -15,11 +15,11 @@ use crate::{
     diagnostics,
     model::{InstallReceipt, ProvidersResponse},
     provider::connection::Connection,
-    secrets::Sealer,
     settings::{
         ConfigEditError, ConfigFile, ContentId, EditError, Precondition, edit_config,
         read_config_bytes,
     },
+    vault::Sealer,
 };
 
 /// What a settings edit installed.

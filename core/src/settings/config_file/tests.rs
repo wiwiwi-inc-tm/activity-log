@@ -510,7 +510,7 @@ fn debug_output_of_the_config_file_never_shows_a_token() {
 #[test]
 fn reads_a_sealed_secret_by_its_shape() {
     use crate::provider::connection::{StoredSecret, StoredValue};
-    use crate::secrets::sealed::Malformed;
+    use crate::vault::sealed::Malformed;
 
     let sealed = "v1:os:2c9b4508:e5add042:Z6q9UyLkNkvLurag57DDwPh66TvP6jkJwkov3dxk6g";
     let read = file(&format!(

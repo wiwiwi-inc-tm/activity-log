@@ -100,11 +100,12 @@ impl From<EditError> for BackendError {
             }
             EditError::Unprotectable { .. } => BackendErrorKind::Unprotectable,
             EditError::SecretStore(ref store) => match store.kind() {
-                crate::secrets::StoreErrorKind::Unavailable => {
+                crate::vault::StoreErrorKind::Unavailable => {
                     BackendErrorKind::SecretStoreUnavailable
                 }
-                crate::secrets::StoreErrorKind::Refused
-                | crate::secrets::StoreErrorKind::Failed => BackendErrorKind::SecretStoreRefused,
+                crate::vault::StoreErrorKind::Refused | crate::vault::StoreErrorKind::Failed => {
+                    BackendErrorKind::SecretStoreRefused
+                }
             },
         };
         Self::new(kind, err.to_string())

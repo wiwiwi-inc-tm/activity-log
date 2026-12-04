@@ -9,8 +9,8 @@ use std::sync::{Mutex, PoisonError};
 
 use activity_log_core::{
     model::{BackendError, LegacyImportReportDto},
-    secrets::{FrontEnd, Interaction, Secrets},
     settings::legacy_import::{Place, import_once},
+    vault::{FrontEnd, Interaction, Secrets},
 };
 
 use crate::app_state::AppState;

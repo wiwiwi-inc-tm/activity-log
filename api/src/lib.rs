@@ -12,8 +12,8 @@ use activity_log_core::{
         BadConfig, FixSurface, Forwarder, Host, PING_INTERVAL, RunSpawner, RuntimeMessage,
         answer_collect, answer_recheck,
     },
-    secrets::{FrontEnd, Secrets},
     settings::{ConfigFile, legacy_import},
+    vault::{FrontEnd, Secrets},
 };
 use rocket::{
     Build, Data, Request, Rocket, Shutdown, State, catch,

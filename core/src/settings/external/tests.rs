@@ -48,7 +48,7 @@ fn closing_the_editor_without_a_change_touches_nothing() {
             Ok(())
         },
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -72,7 +72,7 @@ fn closing_the_editor_without_a_change_touches_nothing() {
         &missing,
         |_| Ok(()),
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -94,7 +94,7 @@ fn instances_follow_the_tables_the_user_changed() {
         &path,
         writes(
             "# mine\n[[gitlab]]\nname = \"marked\"\ninstance = \"00000000000000aa\"\n\n[[gitlab]]\nname = \"legacy\"\nlabel   =   \"Legacy\" # same value\n\n[[gitlab]]\nname = \"edited\"\nlabel = \"Edited again\"\n\n[[gitlab]]\nname = \"pasted\"\ninstance = \"00000000000000aa\"\n",
-        ), |_: &crate::settings::ConfigFile| Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!("no store in tests"))),
+        ), |_: &crate::settings::ConfigFile| Err(crate::vault::StoreError::unavailable(anyhow::anyhow!("no store in tests"))),
     )
     .unwrap();
 
@@ -134,7 +134,7 @@ fn a_deleted_instance_line_makes_a_new_lifetime() {
         &path,
         writes("[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\n"),
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -167,7 +167,7 @@ fn a_file_changed_during_the_edit_keeps_the_copy_and_publishes_nothing() {
             Ok(fs::write(copy, "[[jira]]\n")?)
         },
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -206,7 +206,7 @@ fn an_invalid_copy_is_kept_with_a_redacted_error() {
         &path,
         writes("[[gitlab]]\ntoken = \"glpat-SECRET\n"),
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -245,7 +245,7 @@ fn an_editor_that_saves_by_rename_does_not_change_the_protection() {
             Ok(fs::rename(&fresh, copy)?)
         },
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -273,7 +273,7 @@ fn a_broken_file_can_be_repaired() {
         &path,
         writes("[[gitlab]]\nlabel = \"Work\"\n"),
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -301,7 +301,7 @@ fn a_comment_only_edit_is_published_byte_for_byte() {
         &path,
         move |copy| Ok(fs::write(copy, edited)?),
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -322,7 +322,7 @@ fn instance_changes_keep_the_rest_of_the_text() {
         &path,
         writes("[[git]]\r\n\r\n[[gitlab]] # new\r\nlabel = 'Work'   # mine\r\n"),
         |_: &crate::settings::ConfigFile| {
-            Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+            Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                 "no store in tests"
             )))
         },
@@ -354,7 +354,7 @@ fn legacy_tables_are_compared_by_typed_values() {
 
     edit_externally(
         &path,
-        writes("[[jira]]\nname = \"a\"\nextra = '1'\n\n[[gitlab]]\nname = \"b\"\nextra = [1, 2]\ninstance = \"bad\"\n"), |_: &crate::settings::ConfigFile| Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!("no store in tests"))),
+        writes("[[jira]]\nname = \"a\"\nextra = '1'\n\n[[gitlab]]\nname = \"b\"\nextra = [1, 2]\ninstance = \"bad\"\n"), |_: &crate::settings::ConfigFile| Err(crate::vault::StoreError::unavailable(anyhow::anyhow!("no store in tests"))),
     )
     .unwrap();
 
@@ -383,7 +383,7 @@ fn a_dotted_instance_is_replaced_not_rewritten_into_a_key() {
             &path,
             move |copy| Ok(fs::write(copy, edited)?),
             |_: &crate::settings::ConfigFile| {
-                Err(crate::secrets::StoreError::unavailable(anyhow::anyhow!(
+                Err(crate::vault::StoreError::unavailable(anyhow::anyhow!(
                     "no store in tests"
                 )))
             },
@@ -409,7 +409,7 @@ const TYPED_TOKEN: &str = "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\nurl = 
 /// A token typed into the file is sealed with the key the sealer gives, asked only then.
 #[test]
 fn a_typed_token_is_sealed_with_the_key() {
-    use crate::secrets::{DataKey, KEY_LEN, Sealer, StoreKind};
+    use crate::vault::{DataKey, KEY_LEN, Sealer, StoreKind};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     fs::write(&path, "").unwrap();
@@ -437,7 +437,7 @@ fn a_typed_token_without_a_key_is_saved_as_typed_with_a_warning() {
     let path = dir.path().join("config.toml");
     fs::write(&path, "").unwrap();
     let outcome = edit_externally(&path, writes(TYPED_TOKEN), |_| {
-        Err(crate::secrets::StoreError::refused(anyhow::anyhow!(
+        Err(crate::vault::StoreError::refused(anyhow::anyhow!(
             "interaction not allowed"
         )))
     })
@@ -475,7 +475,7 @@ fn an_edit_without_a_new_secret_asks_no_key() {
 /// token to be entered again; the value it left stale blocks no later typed token.
 #[test]
 fn a_new_address_under_a_sealed_token_is_saved_with_a_warning() {
-    use crate::secrets::{DataKey, KEY_LEN, Sealer, StoreKind};
+    use crate::vault::{DataKey, KEY_LEN, Sealer, StoreKind};
     let sealer = || {
         Ok(Sealer::for_tests(
             StoreKind::Os,

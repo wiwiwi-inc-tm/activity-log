@@ -38,7 +38,7 @@ async fn settings_commands_that_arrive_together_both_apply() {
         .map(|c| c.id);
     let state = AppState::start(
         Some(path.clone()),
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
     );
     let (first_loaded, first_has_loaded) = mpsc::channel();
     let (second_loaded, second_has_loaded) = mpsc::channel();
@@ -88,7 +88,7 @@ async fn a_save_over_a_file_that_does_not_parse_is_a_bad_config() {
     let path = dir.path().join("config.toml");
     let state = AppState::start(
         Some(path.clone()),
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
     );
     // Broken after the app read it, as another program could.
     std::fs::write(&path, "[[git]\n").unwrap();
@@ -186,7 +186,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
     let range = |start: &str, end: &str| serde_json::json!({ "start": start, "end": end });
     assert_eq!(
         refusal(
-            AppState::start(None, activity_log_core::secrets::Secrets::none()),
+            AppState::start(None, activity_log_core::vault::Secrets::none()),
             "collect",
             range("2026-03-01", "2026-03-05")
         )
@@ -195,7 +195,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
     );
     assert_eq!(
         refusal(
-            AppState::start(None, activity_log_core::secrets::Secrets::none()),
+            AppState::start(None, activity_log_core::vault::Secrets::none()),
             "collect",
             range("1000-01-01T00:00:00Z", "9999-12-31T00:00:00Z")
         )
@@ -204,7 +204,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
     );
     assert_eq!(
         refusal(
-            AppState::start(None, activity_log_core::secrets::Secrets::none()),
+            AppState::start(None, activity_log_core::vault::Secrets::none()),
             "recheck_connection",
             serde_json::json!({ "source": "calendar", "name": "other" })
         )
@@ -213,7 +213,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
     );
     assert_eq!(
         refusal(
-            AppState::start(None, activity_log_core::secrets::Secrets::none()),
+            AppState::start(None, activity_log_core::vault::Secrets::none()),
             "save_export",
             serde_json::json!({
                 "format": "json",
@@ -227,7 +227,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
         BackendErrorKind::InvalidRequest
     );
 
-    let quitting = AppState::start(None, activity_log_core::secrets::Secrets::none());
+    let quitting = AppState::start(None, activity_log_core::vault::Secrets::none());
     quitting.host.shutdown();
     assert_eq!(
         refusal(
@@ -242,7 +242,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, "[[calendar]]\nlabel = \"Team\"\n").unwrap();
-    let shut_down = AppState::start(Some(path), activity_log_core::secrets::Secrets::none());
+    let shut_down = AppState::start(Some(path), activity_log_core::vault::Secrets::none());
     shut_down.host.shutdown();
     assert_eq!(
         refusal(
@@ -265,7 +265,7 @@ fn tauri_refuses_a_call_it_cannot_decode_with_a_string() {
     });
     assert!(
         invoke(
-            AppState::start(None, activity_log_core::secrets::Secrets::none()),
+            AppState::start(None, activity_log_core::vault::Secrets::none()),
             "collect",
             request
         )
@@ -273,7 +273,7 @@ fn tauri_refuses_a_call_it_cannot_decode_with_a_string() {
     );
 
     let rejected = invoke(
-        AppState::start(None, activity_log_core::secrets::Secrets::none()),
+        AppState::start(None, activity_log_core::vault::Secrets::none()),
         "collect",
         serde_json::json!({}),
     )
@@ -286,7 +286,7 @@ fn tauri_refuses_a_call_it_cannot_decode_with_a_string() {
 /// Without a settings location a save fails as such, and nothing is written.
 #[tokio::test]
 async fn a_save_without_a_settings_location_writes_nothing() {
-    let state = AppState::start(None, activity_log_core::secrets::Secrets::none());
+    let state = AppState::start(None, activity_log_core::vault::Secrets::none());
 
     let refused = update_config(&state, Precondition::None, None, |file| {
         file.rename(&"gitlab/work".parse().unwrap(), "Work")
@@ -305,7 +305,7 @@ async fn a_busy_settings_file_is_reported_and_left_alone() {
     held.lock().unwrap();
     let state = AppState::start(
         Some(path.clone()),
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
     );
 
     let refused = update_config(&state, Precondition::None, None, |file| {
@@ -324,7 +324,7 @@ async fn config_problems_after_an_edit_reach_the_logs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, "[[gitlab]]\nlabel = \"Edited\"\nurll = \"x\"\n").unwrap();
-    let state = AppState::start(Some(path), activity_log_core::secrets::Secrets::none());
+    let state = AppState::start(Some(path), activity_log_core::vault::Secrets::none());
 
     let (_, saved) = update_config(&state, Precondition::None, None, |file| {
         file.rename(&"gitlab/edited".parse().unwrap(), "Edited")
@@ -388,7 +388,7 @@ async fn an_unprotectable_location_is_reported_with_the_agreed_text() {
     std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
     let state = AppState::start(
         Some(shared.join("config.toml")),
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
     );
 
     let refused = update_config(&state, Precondition::None, None, |file| {
@@ -417,7 +417,7 @@ async fn an_unprotectable_location_is_reported_with_the_agreed_text() {
 async fn a_save_answers_with_the_added_connection_checking() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
-    let state = AppState::start(Some(path), activity_log_core::secrets::Secrets::none());
+    let state = AppState::start(Some(path), activity_log_core::vault::Secrets::none());
 
     for label in ["Team", "Home", "Club"] {
         let (created, saved) = update_config(&state, Precondition::None, None, move |file| {
@@ -447,7 +447,7 @@ async fn a_save_answers_with_the_added_connection_checking() {
 /// once parsed.
 #[test]
 fn the_runtime_state_read_is_the_state_event_of_the_same_value() {
-    let state = AppState::start(None, activity_log_core::secrets::Secrets::none());
+    let state = AppState::start(None, activity_log_core::vault::Secrets::none());
     let published = state.host.subscribe().borrow().clone();
     let event = activity_log_core::runtime::RuntimeMessage::pair(&published);
 
@@ -494,7 +494,7 @@ fn a_settings_check_answers_the_issues_at_their_fields() {
 fn a_settings_check_returns_token_setup_for_the_draft_without_saving() {
     use std::sync::Arc;
 
-    use activity_log_core::secrets::{FrontEnd, MemoryStore, Secrets, StoreKind};
+    use activity_log_core::vault::{FrontEnd, MemoryStore, Secrets, StoreKind};
 
     let text = "[[jira]]\nname = 'work'\nlabel = 'Work'\n";
     let dir = tempfile::tempdir().unwrap();
@@ -539,7 +539,7 @@ fn settings_at(text: &str) -> (tempfile::TempDir, std::path::PathBuf, AppState) 
     std::fs::write(&path, text).unwrap();
     let state = AppState::start(
         Some(path.clone()),
-        activity_log_core::secrets::Secrets::none(),
+        activity_log_core::vault::Secrets::none(),
     );
     (dir, path, state)
 }
@@ -721,7 +721,7 @@ fn a_draft_saved_into_a_source_added_again_changes_the_one_created() {
 fn a_token_without_an_address_is_refused() {
     use std::sync::Arc;
 
-    use activity_log_core::secrets::{
+    use activity_log_core::vault::{
         DataKey, FrontEnd, MemoryStore, SecretStore, Secrets, StoreKind,
     };
 

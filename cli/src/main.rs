@@ -15,11 +15,11 @@ use activity_log_core::{
         select_fix_action,
     },
     runtime::FixSurface,
-    secrets::{FrontEnd, Interaction, Secrets},
     settings::{
         ConfigEditError, ConfigFile, EditError, Editor, ExternalEdit, FieldId, NO_LOCATION,
         Precondition, edit_config, edit_externally, legacy_import, load_connections,
     },
+    vault::{FrontEnd, Interaction, Secrets},
 };
 use anyhow::{Result, anyhow};
 use chrono::{Days, Local, NaiveDate};
@@ -484,7 +484,7 @@ fn edit_failure(err: EditError, label: impl Fn(&ConnectionId) -> Option<String>)
     };
     let mut message = err.message(label.as_deref());
     if let EditError::SecretStore(store) = &err
-        && store.kind() != activity_log_core::secrets::StoreErrorKind::Unavailable
+        && store.kind() != activity_log_core::vault::StoreErrorKind::Unavailable
     {
         message.push_str(
             "\nRun it in the desktop session, where the keychain can ask, or set ACTIVITY_LOG_SECRET_STORE=file to keep the key in a file.",

@@ -11,10 +11,10 @@ pub(crate) mod platform;
 pub mod profile;
 pub mod provider;
 pub mod runtime;
-pub mod secrets;
 pub mod settings;
 pub mod ts;
 pub mod utils;
+pub mod vault;
 
 #[cfg(test)]
 mod tests;

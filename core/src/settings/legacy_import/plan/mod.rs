@@ -18,8 +18,8 @@ use crate::{
         jira::{JIRA_INSECURE, JIRA_TOKEN, JIRA_URL},
         provider_config::ProviderConfigKey,
     },
-    secrets::sealed::Binding,
     settings::view::{Submitted, normalize},
+    vault::sealed::Binding,
 };
 
 #[cfg(test)]

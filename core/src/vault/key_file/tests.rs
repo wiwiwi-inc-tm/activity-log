@@ -3,25 +3,20 @@ use std::{fs, path::Path};
 use tempfile::tempdir;
 
 use super::{KeyFileAccess, KeyFileStore};
-use crate::secrets::{
-    Created, DataKey, Interaction, Lookup, SecretStore, StoreErrorKind, StoreKind,
-};
+use crate::vault::{Created, DataKey, Interaction, Lookup, SecretStore, StoreErrorKind, StoreKind};
 
 fn store_at(path: &Path, access: KeyFileAccess) -> KeyFileStore {
     KeyFileStore::new(Some(path.to_path_buf()), access)
 }
 
-async fn create(
-    store: &KeyFileStore,
-    key: &DataKey,
-) -> Result<Created, crate::secrets::StoreError> {
+async fn create(store: &KeyFileStore, key: &DataKey) -> Result<Created, crate::vault::StoreError> {
     let creator = store
         .creator()
         .expect("a store that may create the key file");
     creator.create_if_absent(key, Interaction::Allowed).await
 }
 
-async fn read(store: &KeyFileStore) -> Result<Lookup, crate::secrets::StoreError> {
+async fn read(store: &KeyFileStore) -> Result<Lookup, crate::vault::StoreError> {
     store.read(Interaction::Allowed).await
 }
 
