@@ -31,16 +31,51 @@ pub(in crate::settings) struct Sealed {
     pub(in crate::settings) unbound: Vec<(ConnectionId, ProviderConfigKey, BindingError)>,
     /// Plain secrets left as they were, the cipher having refused them.
     pub(in crate::settings) failed: Vec<(ConnectionId, ProviderConfigKey, SealError)>,
+    /// Secrets sealed for a default address their table leaves unset: the secret, the address
+    /// key and the default it is bound to.
+    pub(in crate::settings) defaulted: Vec<(
+        ConnectionId,
+        ProviderConfigKey,
+        ProviderConfigKey,
+        &'static str,
+    )>,
+}
+
+/// Secrets a sealing pass bound to a default address, to be logged once the file that holds
+/// them is written: an edit refused or failed after sealing saved no such seal.
+#[must_use = "logged once the sealed file is written"]
+pub(in crate::settings) struct SealedForDefaults(
+    Vec<(
+        ConnectionId,
+        ProviderConfigKey,
+        ProviderConfigKey,
+        &'static str,
+    )>,
+);
+
+impl SealedForDefaults {
+    pub(in crate::settings) fn log(self) {
+        for (connection, secret, address, default) in self.0 {
+            crate::diagnostics::info(
+                "settings",
+                format!(
+                    "{connection}: {} sealed for {default}, the default {}, as it is unset",
+                    secret.label, address.label
+                ),
+            );
+        }
+    }
 }
 
 impl Sealed {
     /// Logs what stays plain text. A secret in `new`, the writer's own, that the cipher
     /// refused fails the edit: the app never saves a secret it brought as plain text. One the
-    /// file held already stays as it was, to be sealed by a later save.
+    /// file held already stays as it was, to be sealed by a later save. What was sealed for a
+    /// default address is handed back, to be logged once the file is written.
     pub(in crate::settings) fn report(
         self,
         new: &[(ConnectionId, ProviderConfigKey)],
-    ) -> Result<(), crate::settings::EditError> {
+    ) -> Result<SealedForDefaults, crate::settings::EditError> {
         for (connection, secret, why) in self.unbound {
             crate::diagnostics::warn(
                 "settings",
@@ -62,7 +97,7 @@ impl Sealed {
                 format!("{connection}: {} stays plain text: {why}", secret.label),
             );
         }
-        Ok(())
+        Ok(SealedForDefaults(self.defaulted))
     }
 }
 
@@ -97,6 +132,11 @@ impl ConfigFile {
                             continue;
                         }
                     };
+                    sealed.defaulted.extend(
+                        Binding::defaulted(&source, &values)
+                            .into_iter()
+                            .map(|(address, default)| (entry.id.clone(), *key, address, default)),
+                    );
                     let mut table = InlineTable::new();
                     table.insert(SEALED, Value::from(value.as_str()));
                     let field = field_name(&source, *key);

@@ -396,7 +396,12 @@ async fn change_sources(action: SourcesCommand, config: Option<&Path>) -> Result
             }
             if let Some((_, secret)) = moved.rebound(&file).into_iter().next() {
                 if !std::io::IsTerminal::is_terminal(&io::stdin()) {
-                    return Err(SourcesError::SecretNeeded { id, secret, field }.into());
+                    return Err(SourcesError::SecretNeeded(Box::new(sources::SecretNeeded {
+                        id,
+                        secret,
+                        field,
+                    }))
+                    .into());
                 }
                 let field = sources::field_of(&id.source, secret);
                 set.push(sources::value_for(&id, &field, Vec::new(), &mut terminal)?);

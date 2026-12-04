@@ -9,7 +9,7 @@ use crate::{
         calendar::CALENDAR_ICS_URL,
         connection::ConnectionValues,
         figma::FIGMA_TOKEN,
-        github::GITHUB_TOKEN,
+        github::{GITHUB_TOKEN, GITHUB_URL},
         gitlab::{GITLAB_TOKEN, GITLAB_URL, GITLAB_USER},
         jira::JIRA_TOKEN,
         provider_config::ProviderConfigValueType,
@@ -196,6 +196,7 @@ fn another_key_is_told_before_anything_is_decrypted() {
 
 /// A token sealed for one server opens only for that server's origin: its spelling, path and
 /// query do not count, its scheme, host and port do.
+/// A pin: it held before URLs had defaults, and must hold with them.
 #[test]
 fn a_token_opens_only_for_its_origin() {
     let sealed = sealed_token(&gitlab("https://gitlab.example.test"));
@@ -222,7 +223,8 @@ fn a_token_opens_only_for_its_origin() {
     }
 }
 
-/// Jira's token is bound to its TLS setting too; unset and unreadable read as `false`.
+/// Jira's token is bound to its TLS setting too; unset and unreadable read as `false`, so the
+/// settings' switch, off as unset, never orphans a token saved with `false`. A pin.
 #[test]
 fn a_jira_token_opens_only_with_its_tls_setting() {
     let url = "https://jira.example.test";
@@ -341,7 +343,8 @@ fn only_a_non_empty_secret_is_sealed() {
     );
 }
 
-/// A binding needs an origin; without one nothing is sealed or opened.
+/// A binding needs an origin; without one nothing is sealed or opened. Jira's URL has no
+/// default, so unset and blank are refused there.
 #[test]
 fn a_binding_needs_an_origin() {
     for url in [
@@ -349,18 +352,102 @@ fn a_binding_needs_an_origin() {
         Some(""),
         Some("not a url"),
         Some("mailto:jane@example.test"),
-        Some("ftp://gitlab.example.test"),
-        Some("file:///etc/gitlab"),
-        Some("https://jane@gitlab.example.test"),
-        Some("https://jane:secret@gitlab.example.test"),
-        Some("https://:secret@gitlab.example.test"),
+        Some("ftp://jira.example.test"),
+        Some("file:///etc/jira"),
+        Some("https://jane@jira.example.test"),
+        Some("https://jane:secret@jira.example.test"),
+        Some("https://:secret@jira.example.test"),
     ] {
-        let mut pairs = vec![("GITLAB_USER", "jane")];
-        pairs.extend(url.map(|url| ("GITLAB_URL", url)));
+        let mut pairs = vec![("JIRA_INSECURE", "false")];
+        pairs.extend(url.map(|url| ("JIRA_URL", url)));
         assert_eq!(
-            Binding::of(&Source::Gitlab, &values(&pairs)),
-            Err(BindingError::NoOrigin { key: "GITLAB_URL" }),
+            Binding::of(&Source::Jira, &values(&pairs)),
+            Err(BindingError::NoOrigin { key: "JIRA_URL" }),
             "{url:?}"
+        );
+    }
+}
+
+/// A GitHub or GitLab URL that is set but names no origin a token may be sent to stays
+/// `NoOrigin`: only an unset or blank URL stands for the public server, never a bad one.
+#[test]
+fn a_set_url_without_an_origin_never_falls_back() {
+    for (source, address) in [(Source::Github, GITHUB_URL), (Source::Gitlab, GITLAB_URL)] {
+        for url in [
+            "not a url",
+            "mailto:jane@example.test",
+            "ftp://code.example.test",
+            "file:///etc/code",
+            "https://jane@code.example.test",
+            "https://jane:secret@code.example.test",
+            "https://:secret@code.example.test",
+        ] {
+            let values = values(&[(address.name, url)]);
+            assert_eq!(
+                Binding::of(&source, &values),
+                Err(BindingError::NoOrigin { key: address.name }),
+                "{source:?} {url}"
+            );
+            assert!(Binding::defaulted(&source, &values).is_empty(), "{url}");
+        }
+    }
+}
+
+/// An unset or blank GitHub or GitLab URL binds to its public server, as the address typed
+/// out does: a token saved with the field empty opens while it stays empty and once the
+/// public address is typed, and for no other server.
+#[test]
+fn an_unset_url_binds_the_public_server() {
+    for (source, address, token, public) in [
+        (
+            Source::Github,
+            GITHUB_URL,
+            GITHUB_TOKEN,
+            "https://github.com",
+        ),
+        (
+            Source::Gitlab,
+            GITLAB_URL,
+            GITLAB_TOKEN,
+            "https://gitlab.com",
+        ),
+    ] {
+        let binding = |url: Option<&str>| {
+            let pairs: Vec<_> = url.map(|url| (address.name, url)).into_iter().collect();
+            Binding::of(&source, &values(&pairs)).unwrap()
+        };
+        let unset = binding(None);
+        assert_eq!(
+            Binding::defaulted(&source, &values(&[])),
+            [(address, public)]
+        );
+        let sealed = seal(&key(1), StoreKind::Os, token, &unset, TOKEN).unwrap();
+        let slash = format!("{public}/");
+        for same in [
+            None,
+            Some(""),
+            Some("  "),
+            Some(public),
+            Some(slash.as_str()),
+        ] {
+            assert_eq!(binding(same), unset, "{same:?}");
+            assert_eq!(
+                open(&sealed, &key(1), token, &binding(same))
+                    .unwrap()
+                    .as_str(),
+                TOKEN,
+                "{same:?}"
+            );
+        }
+        assert!(Binding::defaulted(&source, &values(&[(address.name, public)])).is_empty());
+        assert_eq!(
+            open(
+                &sealed,
+                &key(1),
+                token,
+                &binding(Some("https://code.example.test"))
+            ),
+            Err(Unopenable::OtherAddress)
         );
     }
 }

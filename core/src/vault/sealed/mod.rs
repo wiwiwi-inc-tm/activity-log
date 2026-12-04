@@ -61,8 +61,10 @@ impl KeyId {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BindingTag([u8; 4]);
 
-/// The values a kind's secrets are bound to, normalized: for GitLab its server's origin, for
-/// Jira its origin and its `insecure` setting (the `[binds]` keys); for Calendar nothing. It
+/// The values a kind's secrets are bound to, normalized: for GitHub and GitLab their server's
+/// origin, for Jira its origin and its `insecure` setting (the `[binds]` keys); for Calendar
+/// nothing. A key's value is the one in effect (`ProviderConfigKey::effective`): an unset
+/// GitHub or GitLab URL binds to its default, the public server, as an explicit one does. It
 /// belongs to its kind: only that kind's fields are sealed or opened with it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Binding {
@@ -75,9 +77,10 @@ pub struct Binding {
 /// opened, so the secret is never sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingError {
-    /// A URL binding key whose value is no `http` or `https` address with a host, or one that
-    /// names a user or a password (unset included): the address rules the remote client
-    /// keeps, so what a token is bound to is what it would be sent to.
+    /// A URL binding key whose value in effect is no `http` or `https` address with a host, or
+    /// one that names a user or a password (unset included, for a key without a default): the
+    /// address rules the remote client keeps, so what a token is bound to is what it would be
+    /// sent to.
     NoOrigin { key: &'static str },
     /// A `[binds]` mark on a key of a type nothing binds by.
     Unsupported { key: &'static str },
@@ -96,7 +99,8 @@ impl std::error::Error for BindingError {}
 
 impl Binding {
     /// The binding of a connection of `source`: each `[binds]` key its kind declares, in
-    /// declaration order, with its value in `values` normalized. A URL counts as its origin as
+    /// declaration order, with its value in effect in `values` normalized (a key's default
+    /// where it is unset or blank). A URL counts as its origin as
     /// `url` parses it (scheme and host lowercased, a host as ASCII, IPv6 in brackets, the port
     /// always written: `https://gitlab.example.com:443`); a bool as every reader reads it,
     /// unset or unreadable meaning `false`.
@@ -106,7 +110,7 @@ impl Binding {
             .iter()
             .filter(|key| key.binds)
             .map(|key| {
-                let value = values.get(key.name);
+                let value = values.effective(*key);
                 normalized(*key, value.as_deref()).map(|value| format!("{}={value}", key.name))
             })
             .collect::<Result<_, _>>()?;
@@ -114,6 +118,20 @@ impl Binding {
             source: source.clone(),
             components,
         })
+    }
+
+    /// The `[binds]` keys of `source` whose default stands in for what `values` leave unset,
+    /// with that default: a secret sealed now is bound to it.
+    pub fn defaulted(
+        source: &Source,
+        values: &dyn ConfigSource,
+    ) -> Vec<(ProviderConfigKey, &'static str)> {
+        adapter(source)
+            .config_requirements()
+            .iter()
+            .filter(|key| key.binds && key.falls_back(values.get(key.name).as_deref()))
+            .filter_map(|key| Some((*key, key.default?)))
+            .collect()
     }
 
     /// Whether `field` is one of this binding's kind.

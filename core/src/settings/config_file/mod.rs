@@ -14,6 +14,8 @@ pub(super) mod instances;
 mod read;
 mod sealing;
 
+pub(super) use sealing::SealedForDefaults;
+
 #[cfg(test)]
 mod tests;
 

@@ -63,8 +63,11 @@ pub struct ProviderConfigKey {
     pub name: &'static str,
     /// The field's name for people, as the settings show it: `GitLab URL`.
     pub label: &'static str,
-    /// Suggested input shown in an empty settings field.
+    /// Suggested input shown in an empty settings field; the default where there is one.
     pub placeholder: Option<&'static str>,
+    /// The value an unset or blank key stands for (`provider_config!`'s `= "…"`): read only
+    /// through [`Self::effective`], never written into the file.
+    pub default: Option<&'static str>,
     /// Additional validation for a value of this key's declared type.
     pub check: Option<ConfigValueCheck>,
     pub required: bool,
@@ -98,12 +101,29 @@ impl ProviderConfigKey {
         matches!(self.value_type(), ProviderConfigValueType::Password)
     }
 
+    /// The value in effect for a stored `raw` value: `raw`, or the key's default where it is
+    /// unset or blank. The one rule of defaults: the resolved config, a secret's binding, the
+    /// cache scope and the token links all read a key through it. A key without a default
+    /// keeps its blank value, which its own checks refuse.
+    pub fn effective(self, raw: Option<&str>) -> Option<&str> {
+        match self.default {
+            Some(default) if self.falls_back(raw) => Some(default),
+            _ => raw,
+        }
+    }
+
+    /// Whether the key's default stands in for `raw`: it has one, and `raw` is unset or blank.
+    pub fn falls_back(self, raw: Option<&str>) -> bool {
+        self.default.is_some() && raw.is_none_or(|value| value.trim().is_empty())
+    }
+
     /// A required key labelled by its name; [`Self::labelled`] names it for people.
     pub const fn required(name: &'static str, value_type: ProviderConfigValueType) -> Self {
         Self {
             name,
             label: name,
             placeholder: None,
+            default: None,
             check: None,
             required: true,
             shape: ProviderConfigShape::Single(value_type),
@@ -119,6 +139,7 @@ impl ProviderConfigKey {
             name,
             label: name,
             placeholder: None,
+            default: None,
             check: None,
             required: false,
             shape: ProviderConfigShape::Single(value_type),

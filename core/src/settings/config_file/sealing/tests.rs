@@ -9,6 +9,7 @@ fn a_refused_seal_keeps_its_error() {
     let failed = || Sealed {
         count: 0,
         unbound: Vec::new(),
+        defaulted: Vec::new(),
         failed: vec![(id.clone(), GITLAB_TOKEN, SealError::Empty)],
     };
     let Err(EditError::Internal(err)) = failed().report(&[(id.clone(), GITLAB_TOKEN)]) else {

@@ -50,11 +50,16 @@ pub(crate) enum SourcesError {
     /// `--secret` beside the secret's own field: one value for it is enough.
     SecretTwice(ProviderConfigKey),
     /// A change of what a sealed secret is bound to, outside a terminal, without `--secret`.
-    SecretNeeded {
-        id: ConnectionId,
-        secret: ProviderConfigKey,
-        field: String,
-    },
+    /// Boxed: it is the largest case, and every result of this error carries its size.
+    SecretNeeded(Box<SecretNeeded>),
+}
+
+/// The secret a change of address needs again, and the field the change sets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SecretNeeded {
+    pub(crate) id: ConnectionId,
+    pub(crate) secret: ProviderConfigKey,
+    pub(crate) field: String,
 }
 
 impl std::fmt::Display for SourcesError {
@@ -90,11 +95,14 @@ impl std::fmt::Display for SourcesError {
                     key.label
                 )
             }
-            Self::SecretNeeded { id, secret, field } => write!(
-                f,
-                "{id}: {} must be entered again for the new address or TLS setting; give it in the same call, as in `sources set {id} {field} <value> --secret -`",
-                secret.label
-            ),
+            Self::SecretNeeded(needed) => {
+                let SecretNeeded { id, secret, field } = needed.as_ref();
+                write!(
+                    f,
+                    "{id}: {} must be entered again for the new address or TLS setting; give it in the same call, as in `sources set {id} {field} <value> --secret -`",
+                    secret.label
+                )
+            }
         }
     }
 }
@@ -180,7 +188,8 @@ pub(crate) fn resolve_connection(
     }
 }
 
-/// Asks for the values of a new connection of `source`; required ones until answered. Input
+/// Asks for the values of a new connection of `source`; required ones until answered. An
+/// empty answer to a key with a default leaves it unset, which stands for that default. Input
 /// that ends after the last required answer leaves the questions after it unanswered, so a
 /// script written before a kind gained an optional setting still adds its connection.
 pub(crate) fn ask_values(
@@ -197,12 +206,14 @@ pub(crate) fn ask_values(
             continue;
         }
         let field = field_name(source, key);
-        let hint = match (key.required, key.shape) {
-            (true, _) => format!("{field} ({}, required): ", key.shape),
-            (false, ProviderConfigShape::List(_)) => {
+        // Enter on a key with a default writes nothing: the default stands for the unset key.
+        let hint = match (key.required, key.shape, key.default) {
+            (_, _, Some(default)) => format!("{field} ({}, Enter for {default}): ", key.shape),
+            (true, _, None) => format!("{field} ({}, required): ", key.shape),
+            (false, ProviderConfigShape::List(_), None) => {
                 format!("{field} ({}, comma-separated, Enter to skip): ", key.shape)
             }
-            (false, _) => format!("{field} ({}, Enter to skip): ", key.shape),
+            (false, _, None) => format!("{field} ({}, Enter to skip): ", key.shape),
         };
         loop {
             let answer = match prompt.ask(&hint, key.is_secret()) {

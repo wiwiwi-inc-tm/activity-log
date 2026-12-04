@@ -20,13 +20,14 @@ impl std::fmt::Debug for ProviderConfig {
 }
 
 impl ProviderConfig {
-    /// `requirements`' values from `source`. An `[optional]` value is trimmed and a blank one
-    /// is unset, before anything checks or reads it.
+    /// `requirements`' values in effect from `source` (a key's default where it is unset or
+    /// blank). An `[optional]` value is trimmed and a blank one is unset, before anything checks
+    /// or reads it.
     pub fn resolve(source: &dyn ConfigSource, requirements: &[ProviderConfigKey]) -> Self {
         let values = requirements
             .iter()
             .filter_map(|key| {
-                let value = source.get(key.name)?;
+                let value = source.effective(*key)?;
                 let value = if key.optional {
                     Some(value.trim())
                         .filter(|value| !value.is_empty())?
