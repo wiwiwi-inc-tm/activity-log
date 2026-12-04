@@ -84,10 +84,14 @@ export type SecretStoreKindDto = "os" | "file";
 
 export type SecretStoredDto = { "kind": "sealed", store: SecretStoreKindDto, } | { "kind": "sealedForOtherServer", store: SecretStoreKindDto, } | { "kind": "sealedWithOtherKey", store: SecretStoreKindDto, } | { "kind": "savedByNewerVersion" } | { "kind": "unreadable" } | { "kind": "plainText" };
 
-export type ProviderConfigFieldValueDto = { "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string,
+export type ProviderConfigFieldValueDto = { "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string, } | { "shape": "bool",
 /**
- * A `bool` value as every reader reads it (`parse_bool`); absent for another type,
- * and for a `bool` that is unset or does not read (which the readers take as `false`).
+ * The saved text, which may not read as a `bool`.
+ */
+value?: string,
+/**
+ * The value as every reader reads it (`parse_bool`); absent when it is unset or does
+ * not read, which the readers take as `false`.
  */
 readsAs?: boolean, } | { "shape": "secret", valueType: ProviderConfigValueTypeDto, stored: SecretStoredDto | null, } | { "shape": "list", itemType: ProviderConfigValueTypeDto,
 /**
@@ -95,10 +99,14 @@ readsAs?: boolean, } | { "shape": "secret", valueType: ProviderConfigValueTypeDt
  */
 items: Array<string>, };
 
-export type ProviderConfigFieldStateDto = { key: string, label: string, placeholder?: string, required: boolean, isSet: boolean, fixAction?: WebFixAction, } & ({ "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string,
+export type ProviderConfigFieldStateDto = { key: string, label: string, placeholder?: string, required: boolean, isSet: boolean, fixAction?: WebFixAction, } & ({ "shape": "single", valueType: ProviderConfigValueTypeDto, value?: string, } | { "shape": "bool",
 /**
- * A `bool` value as every reader reads it (`parse_bool`); absent for another type,
- * and for a `bool` that is unset or does not read (which the readers take as `false`).
+ * The saved text, which may not read as a `bool`.
+ */
+value?: string,
+/**
+ * The value as every reader reads it (`parse_bool`); absent when it is unset or does
+ * not read, which the readers take as `false`.
  */
 readsAs?: boolean, } | { "shape": "secret", valueType: ProviderConfigValueTypeDto, stored: SecretStoredDto | null, } | { "shape": "list", itemType: ProviderConfigValueTypeDto,
 /**

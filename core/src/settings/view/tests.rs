@@ -214,7 +214,6 @@ fn saves_values_and_labels_of_one_connection() {
         ProviderConfigFieldValueDto::Single {
             value_type: ProviderConfigValueTypeDto::Url,
             value: Some("https://gitlab.example.com".to_string()),
-            reads_as: None,
         }
     );
     let refused = |request| apply(&mut file("[[gitlab]]\n"), &request).unwrap_err().kind;
@@ -1174,17 +1173,16 @@ fn a_bool_field_says_what_it_reads_as() {
             "[[jira]]\nname = 'work'\nurl = 'https://jira.example.org'\n{saved}"
         ));
         let state = connection_state(&read, "jira/work");
-        let ProviderConfigFieldValueDto::Single {
+        let ProviderConfigFieldValueDto::Bool {
             reads_as: found, ..
         } = field(&state, "JIRA_INSECURE")
         else {
-            panic!("expected a single value");
+            panic!("expected a bool");
         };
         assert_eq!(found, reads_as, "{saved:?}");
-        let ProviderConfigFieldValueDto::Single { reads_as: url, .. } = field(&state, "JIRA_URL")
-        else {
-            panic!("expected a single value");
-        };
-        assert_eq!(url, None);
+        assert!(matches!(
+            field(&state, "JIRA_URL"),
+            ProviderConfigFieldValueDto::Single { .. }
+        ));
     }
 }

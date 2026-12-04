@@ -521,12 +521,14 @@ fn field_value(
                 stored: stored_secret(connection, key, secrets),
             }
         }
+        ProviderConfigShape::Single(ProviderConfigValueType::Bool) => {
+            ProviderConfigFieldValueDto::Bool {
+                reads_as: configured.as_deref().and_then(parse_bool),
+                value: configured,
+            }
+        }
         ProviderConfigShape::Single(value_type) => ProviderConfigFieldValueDto::Single {
             value_type: value_type.into(),
-            reads_as: match value_type {
-                ProviderConfigValueType::Bool => configured.as_deref().and_then(parse_bool),
-                _ => None,
-            },
             value: configured,
         },
         ProviderConfigShape::List(item_type) => ProviderConfigFieldValueDto::List {

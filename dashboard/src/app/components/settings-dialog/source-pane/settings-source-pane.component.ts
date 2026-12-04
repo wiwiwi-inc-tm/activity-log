@@ -44,6 +44,7 @@ import { SourceHealthComponent } from './source-health/source-health.component'
 import { RemovedSourceDraftComponent } from '../removed-source-draft/removed-source-draft.component'
 import { SourceOperations } from './source-operations'
 import {
+  type BoolField,
   type DraftForm,
   type DraftValues,
   type ListDrafts,
@@ -52,12 +53,12 @@ import {
   isSecretField,
   type SingleField,
   type SourceDraft,
+  type SwitchDrafts,
   draftOf,
   formOf,
   isSwitchOn,
   sameDraft,
   switchEdit,
-  inputOf,
   saveRequestOf,
 } from './source-draft-request'
 
@@ -222,6 +223,9 @@ export class SettingsSourcePaneComponent {
   private readonly draftValues = linkedSignal<DraftValues>(() => ({
     ...this.loadedForm()?.values,
   }))
+  private readonly draftSwitches = linkedSignal<SwitchDrafts>(() => ({
+    ...this.loadedForm()?.switches,
+  }))
   protected readonly listDrafts = linkedSignal<ListDrafts>(() => ({
     ...this.loadedForm()?.lists,
   }))
@@ -292,6 +296,7 @@ export class SettingsSourcePaneComponent {
     const form = {
       label: this.labelDraft(),
       values: this.draftValues(),
+      switches: this.draftSwitches(),
       lists: this.listDrafts(),
       resets: this.resetLists(),
     }
@@ -623,6 +628,7 @@ export class SettingsSourcePaneComponent {
     const saved = formOf(state)
     this.labelDraft.set(saved.label)
     this.draftValues.set(saved.values)
+    this.draftSwitches.set(saved.switches)
     this.listDrafts.set(saved.lists)
     this.resetLists.set(saved.resets)
   }
@@ -717,20 +723,20 @@ export class SettingsSourcePaneComponent {
     this.draftValues.update(values => ({ ...values, [field.key]: null }))
   }
 
-  /** Whether a `bool` field's switch shows on, as its input holds it now. */
-  protected switchOn(field: SingleField): boolean {
-    return isSwitchOn(field, this.draftValues()[field.key])
+  /** Whether a `bool` field's switch shows on, by its edit now. */
+  protected switchOn(field: BoolField): boolean {
+    return isSwitchOn(field, this.draftSwitches()[field.key])
   }
 
-  protected setSwitch(field: SingleField, on: boolean): void {
-    const input = inputOf(field, switchEdit(field, on))
-    this.draftValues.update(values => ({ ...values, [field.key]: input }))
+  protected setSwitch(field: BoolField, on: boolean): void {
+    const edit = switchEdit(field, on)
+    this.draftSwitches.update(switches => ({ ...switches, [field.key]: edit }))
   }
 
   /** What a field's label names: a switch's button, or the field's input. */
   protected controlId(field: ProviderConfigFieldStateDto): string {
     const id = this.fieldId(field)
-    return field.shape === 'single' && field.valueType === 'bool' ? `${id}-button` : id
+    return field.shape === 'bool' ? `${id}-button` : id
   }
 
   /** A saved secret gets a replacement hint. Other fields can suggest an input. */
