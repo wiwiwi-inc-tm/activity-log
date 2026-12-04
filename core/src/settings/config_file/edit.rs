@@ -12,10 +12,13 @@ use crate::{
         adapter as adapter_of,
         connection::{ConnectionLocation, Instances, StoredValue, slug},
         provider_config::{
-            ProviderConfigKey, ProviderConfigShape, ProviderConfigValueType, parse_config_list,
+            ConfigSource, ProviderConfigKey, ProviderConfigShape, ProviderConfigValueType,
+            parse_config_list,
         },
     },
-    settings::{ConfigEditError, EditBase, FieldId, LABEL, NAME, WSL, field_name},
+    settings::{
+        ConfigEditError, EditBase, FieldId, LABEL, NAME, WSL, field_name, precondition::SeenValue,
+    },
 };
 
 impl ConfigFile {
@@ -213,8 +216,12 @@ impl ConfigFile {
             .iter()
             .map(|field| {
                 let seen = match field {
-                    FieldId::Label => Some(StoredValue::Text(entry.label.clone())),
-                    FieldId::Value(key) => values.get_stored(key).cloned(),
+                    FieldId::Label => SeenValue::Stored(StoredValue::Text(entry.label.clone())),
+                    FieldId::Value(key) => match values.get_stored(key) {
+                        Some(stored) => SeenValue::Stored(stored.clone()),
+                        None if values.unreadable(key) => SeenValue::Unreadable,
+                        None => SeenValue::Unset,
+                    },
                 };
                 (field.clone(), seen)
             })
@@ -323,7 +330,7 @@ fn assign(table: &mut Table, key: &str, mut item: Item) {
 pub(in crate::settings) struct Seen {
     label: String,
     pub(in crate::settings) instance: Option<String>,
-    pub(in crate::settings) fields: BTreeMap<FieldId, Option<StoredValue>>,
+    pub(in crate::settings) fields: BTreeMap<FieldId, SeenValue>,
 }
 
 /// Writes a value with its TOML type: `true`, `42`, `["a", "b"]` or text.

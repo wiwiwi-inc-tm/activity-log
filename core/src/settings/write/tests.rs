@@ -482,6 +482,33 @@ mod preconditions {
     }
 
     #[test]
+    fn an_unreadable_address_removed_meanwhile_is_a_change() {
+        // Unset reads as the public server, an address of no readable shape as no server, so
+        // a token saved against one must not go through against the other.
+        let unreadable = "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\nurl = { host = \"gitlab.example.com\" }\ntoken = \"one\"\n";
+        let (_dir, path) = config(unreadable);
+        let stale = base(&path, "gitlab/work", &[FieldId::Value("GITLAB_TOKEN")]);
+        fs::write(
+            &path,
+            "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\ntoken = \"one\"\n",
+        )
+        .unwrap();
+
+        let refused = edit_config(&path, stale, None, |file| {
+            file.set(&id("gitlab/work"), GITLAB_TOKEN, Some("two"))
+        });
+
+        assert_eq!(
+            conflict(refused),
+            (ConflictKind::Changed, vec![FieldId::Value("GITLAB_URL")])
+        );
+        assert_eq!(
+            value(&path, "gitlab/work", "GITLAB_TOKEN").as_deref(),
+            Some("one")
+        );
+    }
+
+    #[test]
     fn two_label_edits_from_two_bases_conflict_on_the_label() {
         let (_dir, path) = config(WORK);
         let first = base(&path, "gitlab/work", &[FieldId::Label]);
