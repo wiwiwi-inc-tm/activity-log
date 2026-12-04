@@ -22,8 +22,18 @@ pub struct EditBase {
     /// `None` for a legacy table that had no instance when the writer read it.
     instance: Option<String>,
     /// The touched fields and the kind's account fields as the file held them (a sealed
-    /// secret by its text); `None` for unset.
-    fields: BTreeMap<FieldId, Option<StoredValue>>,
+    /// secret by its text).
+    fields: BTreeMap<FieldId, SeenValue>,
+}
+
+/// A field as a writer saw it. Unset and unreadable are apart: a default stands in for an
+/// unset address but never for one the file holds in a shape no reader takes, so a change
+/// between the two changes where a connection's secrets go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::settings) enum SeenValue {
+    Unset,
+    Stored(StoredValue),
+    Unreadable,
 }
 
 impl EditBase {
@@ -31,7 +41,7 @@ impl EditBase {
         connection: ConnectionId,
         label: String,
         instance: Option<String>,
-        fields: BTreeMap<FieldId, Option<StoredValue>>,
+        fields: BTreeMap<FieldId, SeenValue>,
     ) -> Self {
         Self {
             connection,
