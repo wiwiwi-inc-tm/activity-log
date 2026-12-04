@@ -86,6 +86,7 @@ const jiraFields: ProviderConfigFieldStateDto[] = [
     valueType: 'bool',
     isSet: true,
     value: 'true',
+    readsAs: true,
   },
 ]
 
@@ -1431,18 +1432,100 @@ describe('SettingsSourcePaneComponent', () => {
     })
   })
 
-  it('edits booleans through the select', async () => {
-    const { saveProviderConfig } = await setup()
-    saveProviderConfig.mockResolvedValue(saveResponse(jiraFields))
+  describe('a bool field as a switch', () => {
+    /** The Jira fields with `verifyTls` saved as `value`, which the backend reads as `readsAs`. */
+    const withVerifyTls = (
+      value: string | undefined,
+      readsAs?: boolean
+    ): ProviderConfigFieldStateDto[] =>
+      jiraFields.map(field =>
+        field.key === 'verifyTls'
+          ? {
+              key: field.key,
+              label: field.label,
+              required: field.required,
+              shape: 'single',
+              valueType: 'bool',
+              isSet: value !== undefined,
+              value,
+              ...(readsAs === undefined ? {} : { readsAs }),
+            }
+          : field
+      )
 
-    await userEvent.click(await screen.findByRole('combobox'))
-    await userEvent.click(await screen.findByRole('option', { name: 'False' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    it('is a switch named by its label, on for a saved true', async () => {
+      await setup()
+      const toggle = await screen.findByRole('switch', { name: 'Verify TLS' })
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
+      expect(screen.queryByRole('combobox')).toBeNull()
+    })
 
-    expect(saveProviderConfig).toHaveBeenCalledWith({
-      connection: { source: 'jira', name: 'default' },
-      values: [{ key: 'verifyTls', value: 'false' }],
-      basedOn: 'r1',
+    it('turned off clears the saved true, so the setting is unset', async () => {
+      const { saveProviderConfig } = await setup()
+      saveProviderConfig.mockResolvedValue(saveResponse(jiraFields))
+
+      await userEvent.click(await screen.findByRole('switch', { name: 'Verify TLS' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+      expect(saveProviderConfig).toHaveBeenCalledWith({
+        connection: { source: 'jira', name: 'default' },
+        values: [{ key: 'verifyTls', value: null }],
+        basedOn: 'r1',
+      })
+    })
+
+    it('turned on with the keyboard stores true for an unset setting', async () => {
+      const { saveProviderConfig } = await setup({
+        load: () => Promise.resolve(snapshot(withVerifyTls(undefined))),
+      })
+      saveProviderConfig.mockResolvedValue(saveResponse(jiraFields))
+      const toggle = await screen.findByRole('switch', { name: 'Verify TLS' })
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+
+      toggle.focus()
+      await userEvent.keyboard(' ')
+      await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+      expect(saveProviderConfig).toHaveBeenCalledWith({
+        connection: { source: 'jira', name: 'default' },
+        values: [{ key: 'verifyTls', value: 'true' }],
+        basedOn: 'r1',
+      })
+    })
+
+    it('shows a saved false as off, and on then off again asks for no change', async () => {
+      await setup({ load: () => Promise.resolve(snapshot(withVerifyTls('false', false))) })
+      const toggle = await screen.findByRole('switch', { name: 'Verify TLS' })
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+
+      await userEvent.click(toggle)
+      expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty(
+        'disabled',
+        false
+      )
+      await userEvent.click(toggle)
+
+      expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', true)
+    })
+
+    it('repairs a saved value that does not read: on then off clears it', async () => {
+      const { saveProviderConfig } = await setup({
+        load: () => Promise.resolve(snapshot(withVerifyTls('yes'))),
+      })
+      saveProviderConfig.mockResolvedValue(saveResponse(jiraFields))
+      const toggle = await screen.findByRole('switch', { name: 'Verify TLS' })
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+
+      await userEvent.click(toggle)
+      await userEvent.click(toggle)
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+      expect(saveProviderConfig).toHaveBeenCalledWith({
+        connection: { source: 'jira', name: 'default' },
+        values: [{ key: 'verifyTls', value: null }],
+        basedOn: 'r1',
+      })
     })
   })
 

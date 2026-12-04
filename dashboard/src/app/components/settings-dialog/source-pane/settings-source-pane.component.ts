@@ -15,7 +15,7 @@ import { applyEach, disabled, form, FormField, FormRoot, validate } from '@angul
 import { MatDialog } from '@angular/material/dialog'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatInputModule } from '@angular/material/input'
-import { MatSelectModule } from '@angular/material/select'
+import { MatSlideToggleModule } from '@angular/material/slide-toggle'
 import { MatIconModule } from '@angular/material/icon'
 import { AutoAnimateDirective } from '../../auto-animate/auto-animate.directive'
 import { FeedbackComponent } from '../../feedback/feedback.component'
@@ -54,7 +54,9 @@ import {
   type SourceDraft,
   draftOf,
   formOf,
+  isSwitchOn,
   sameDraft,
+  switchInput,
   saveRequestOf,
 } from './source-draft-request'
 
@@ -114,7 +116,7 @@ interface StoredTag {
     FormRoot,
     MatFormFieldModule,
     MatInputModule,
-    MatSelectModule,
+    MatSlideToggleModule,
   ],
   templateUrl: './settings-source-pane.component.html',
   styleUrl: './settings-source-pane.component.scss',
@@ -712,6 +714,21 @@ export class SettingsSourcePaneComponent {
   /** Marks a saved secret for removal; `null` in the draft means "clear on save". */
   protected clearSecret(field: SingleField): void {
     this.draftValues.update(values => ({ ...values, [field.key]: null }))
+  }
+
+  /** Whether a `bool` field's switch shows on, as its input holds it now. */
+  protected switchOn(field: SingleField): boolean {
+    return isSwitchOn(this.draftValues()[field.key])
+  }
+
+  protected setSwitch(field: SingleField, on: boolean): void {
+    this.draftValues.update(values => ({ ...values, [field.key]: switchInput(field, on) }))
+  }
+
+  /** What a field's label names: a switch's button, or the field's input. */
+  protected controlId(field: ProviderConfigFieldStateDto): string {
+    const id = this.fieldId(field)
+    return field.shape === 'single' && field.valueType === 'bool' ? `${id}-button` : id
   }
 
   /** A saved secret gets a replacement hint. Other fields can suggest an input. */
