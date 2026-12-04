@@ -1506,6 +1506,28 @@ describe('SettingsSourcePaneComponent', () => {
       expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', true)
     })
 
+    it("holds Save while the backend refuses the switch's value", async () => {
+      const { checkProviderConfig } = await setup({
+        load: () => Promise.resolve(snapshot(withVerifyTls(undefined))),
+      })
+      checkProviderConfig.mockResolvedValue({
+        issues: [
+          {
+            field: { kind: 'value', key: 'verifyTls' },
+            problem: 'invalid',
+            message: 'Certificate checks stay on here.',
+          },
+        ],
+      })
+      const toggle = await screen.findByRole('switch', { name: 'Verify TLS' })
+
+      await userEvent.click(toggle)
+      await userEvent.tab()
+
+      expect(await screen.findByText('Certificate checks stay on here.')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', true)
+    })
+
     it('repairs a saved value that does not read: on then off clears it', async () => {
       const { saveProviderConfig } = await setup({
         load: () => Promise.resolve(snapshot(withVerifyTls('yes'))),
