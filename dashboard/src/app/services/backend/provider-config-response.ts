@@ -57,9 +57,22 @@ export function isSettingsSnapshot(value: unknown): boolean {
           (field: unknown) =>
             isRecord(field) &&
             typeof field['key'] === 'string' &&
-            (field['fixAction'] === undefined || isWebFixAction(field['fixAction']))
+            (field['fixAction'] === undefined || isWebFixAction(field['fixAction'])) &&
+            hasFittingReading(field)
         )
     )
+  )
+}
+
+/**
+ * `readsAs` is what the backend reads a `bool` value as: absent, or a boolean on a single `bool`
+ * field only, since the form shows a value read as `true` as its switch's on.
+ */
+function hasFittingReading(field: Record<string, unknown>): boolean {
+  const readsAs = field['readsAs']
+  if (readsAs === undefined) return true
+  return (
+    typeof readsAs === 'boolean' && field['shape'] === 'single' && field['valueType'] === 'bool'
   )
 }
 
