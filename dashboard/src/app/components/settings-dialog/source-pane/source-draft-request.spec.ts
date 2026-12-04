@@ -12,8 +12,8 @@ import {
   sameDraft,
   saveRequestOf,
   type SingleField,
-  switchInput,
-  type ValueEdit,
+  switchEdit,
+  inputOf,
   valueEditOf,
 } from './source-draft-request'
 
@@ -169,13 +169,36 @@ describe("a bool field's switch", () => {
     value,
     ...(readsAs === undefined ? {} : { readsAs }),
   })
-  const edit = (field: SingleField, on: boolean): ValueEdit =>
-    valueEditOf(field, switchInput(field, on))
+  /** The switch as the pane shows it after a flip: the edit laid into the field's input. */
+  const shown = (field: SingleField, on: boolean): boolean =>
+    isSwitchOn(field, inputOf(field, switchEdit(field, on)))
 
-  it('shows on only for what the switch writes', () => {
-    expect(isSwitchOn(switchInput(insecure(undefined), true))).toBe(true)
-    expect(isSwitchOn(switchInput(insecure(undefined), false))).toBe(false)
-    expect(isSwitchOn(undefined)).toBe(false)
+  it('shows what it was flipped to', () => {
+    for (const field of [
+      insecure(undefined),
+      insecure('true', true),
+      insecure('false', false),
+      insecure('yes'),
+    ]) {
+      expect(shown(field, true)).toBe(true)
+      expect(shown(field, false)).toBe(false)
+    }
+    expect(isSwitchOn(insecure(undefined), undefined)).toBe(false)
+  })
+
+  it('makes the edit its input makes, so the draft saves what it shows', () => {
+    for (const field of [
+      insecure(undefined),
+      insecure('true', true),
+      insecure('false', false),
+      insecure('yes'),
+    ]) {
+      for (const on of [true, false]) {
+        expect(valueEditOf(field, inputOf(field, switchEdit(field, on)))).toEqual(
+          switchEdit(field, on)
+        )
+      }
+    }
   })
 
   it('shows a saved value as the backend reads it', () => {
@@ -190,26 +213,26 @@ describe("a bool field's switch", () => {
         label: 'Work',
         fields: [insecure(saved, readsAs)],
       })
-      expect(isSwitchOn(form.values['JIRA_INSECURE'])).toBe(on)
+      expect(isSwitchOn(insecure(saved, readsAs), form.values['JIRA_INSECURE'])).toBe(on)
     }
   })
 
   it('on stores true, unless the value already reads as true', () => {
-    expect(edit(insecure(' TRUE ', true), true)).toEqual({ kind: 'untouched' })
+    expect(switchEdit(insecure(' TRUE ', true), true)).toEqual({ kind: 'untouched' })
     for (const field of [insecure(undefined), insecure('false', false), insecure('yes')]) {
-      expect(edit(field, true)).toEqual({ kind: 'replace', value: 'true' })
+      expect(switchEdit(field, true)).toEqual({ kind: 'replace', value: 'true' })
     }
   })
 
   it('off clears a true, leaves unset or false as saved, and repairs a value that does not read', () => {
-    expect(edit(insecure('true', true), false)).toEqual({ kind: 'clear' })
-    expect(edit(insecure('yes'), false)).toEqual({ kind: 'clear' })
+    expect(switchEdit(insecure('true', true), false)).toEqual({ kind: 'clear' })
+    expect(switchEdit(insecure('yes'), false)).toEqual({ kind: 'clear' })
     for (const field of [
       insecure(undefined),
       insecure('false', false),
       insecure(' False ', false),
     ]) {
-      expect(edit(field, false)).toEqual({ kind: 'untouched' })
+      expect(switchEdit(field, false)).toEqual({ kind: 'untouched' })
     }
   })
 })
