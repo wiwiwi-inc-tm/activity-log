@@ -67,10 +67,15 @@ impl ProviderConfig {
             .map(parse_config_list)
     }
 
+    /// The keys a connection cannot do without that have no value: a required key unset, or a
+    /// key with a default whose value is in the file but does not read, for which the default
+    /// does not stand in ([`ProviderConfigKey::falls_back`]).
     pub fn missing_required_keys<'a>(&self, requirements: &'a [ProviderConfigKey]) -> Vec<&'a str> {
         requirements
             .iter()
-            .filter(|key| key.required && !self.values.contains_key(key.name))
+            .filter(|key| {
+                (key.required || key.default.is_some()) && !self.values.contains_key(key.name)
+            })
             .map(|key| key.name)
             .collect()
     }

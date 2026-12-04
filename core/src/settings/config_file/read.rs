@@ -200,6 +200,7 @@ pub(super) fn entry_values(
         .map(|key| (field_name(&source, *key), *key))
         .collect::<BTreeMap<_, _>>();
     let mut values = BTreeMap::new();
+    let mut unreadable = BTreeSet::new();
     for (field, item) in entry.table.iter() {
         if matches!(field, NAME | LABEL | WSL | INSTANCE) {
             continue;
@@ -208,7 +209,11 @@ pub(super) fn entry_values(
             warnings.push(format!("{}: unknown setting `{field}`", entry.id));
             continue;
         };
-        match stored_value(*key, item) {
+        let value = stored_value(*key, item);
+        if value.is_err() {
+            unreadable.insert(key.name.to_string());
+        }
+        match value {
             Ok(value) => {
                 values.insert(key.name.to_string(), value);
             }
@@ -226,7 +231,7 @@ pub(super) fn entry_values(
             )),
         }
     }
-    ConnectionValues::stored(values)
+    ConnectionValues::read(values, unreadable)
 }
 
 /// Why a field was not read.

@@ -1910,6 +1910,56 @@ async fn a_token_whose_self_hosted_url_was_removed_is_never_sent() {
     assert!(!runtime.usable());
 }
 
+/// A GitHub URL the file holds as a table is skipped with a warning, but it is not unset: the
+/// public server's default never stands in for it. The token is bound to no address, the URL is
+/// a missing key, and the connection is not configured: its check, the only place a `GitHubApi`
+/// is built, never runs, so the token goes nowhere.
+#[tokio::test]
+async fn an_unreadable_github_url_is_never_the_public_server() {
+    use crate::{
+        provider::github::{GITHUB_URL, GitHubConfig},
+        settings::ConfigFile,
+        vault::{
+            Secrets,
+            sealed::{Binding, BindingError},
+        },
+    };
+    let file = ConfigFile::parse(
+        "config.toml",
+        b"[[github]]\nname = 'work'\nurl = { host = 'ghe.example.test' }\ntoken = 'github-test-0000'\n",
+    )
+    .unwrap();
+    let connection = file.connections().connections.into_iter().next().unwrap();
+    let values = connection.values();
+    assert!(!values.falls_back(GITHUB_URL));
+    assert_eq!(values.effective(GITHUB_URL), None);
+    assert!(matches!(
+        Binding::of(&Source::Github, values),
+        Err(BindingError::NoOrigin { key: "GITHUB_URL" })
+    ));
+    let requirements = GitHubConfig::binding().requirements;
+    assert_eq!(
+        ProviderConfig::resolve(values, requirements).missing_required_keys(requirements),
+        vec!["GITHUB_URL"]
+    );
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = ProviderRuntime::inspect(
+        Arc::new(TestProvider {
+            supported_os: &[SupportedOs::Windows, SupportedOs::Macos, SupportedOs::Linux],
+            requirements,
+            startup_result: ProviderCheckResult::available(),
+            calls: Arc::clone(&calls),
+        }),
+        &connection,
+        &Secrets::none(),
+    )
+    .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.info().problem, Some(ProviderProblem::NotConfigured));
+    assert!(!runtime.usable());
+}
+
 /// Jira's URL has no default: unset, it is still a missing required key.
 #[test]
 fn an_unset_jira_url_is_still_missing() {

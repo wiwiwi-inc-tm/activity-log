@@ -129,7 +129,7 @@ impl Binding {
         adapter(source)
             .config_requirements()
             .iter()
-            .filter(|key| key.binds && key.falls_back(values.get(key.name).as_deref()))
+            .filter(|key| key.binds && values.falls_back(**key))
             .filter_map(|key| Some((*key, key.default?)))
             .collect()
     }

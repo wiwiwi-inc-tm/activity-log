@@ -101,20 +101,28 @@ impl ProviderConfigKey {
         matches!(self.value_type(), ProviderConfigValueType::Password)
     }
 
-    /// The value in effect for a stored `raw` value: `raw`, or the key's default where it is
-    /// unset or blank. The one rule of defaults: the resolved config, a secret's binding, the
-    /// cache scope and the token links all read a key through it. A key without a default
-    /// keeps its blank value, which its own checks refuse.
-    pub fn effective(self, raw: Option<&str>) -> Option<&str> {
-        match self.default {
-            Some(default) if self.falls_back(raw) => Some(default),
-            _ => raw,
+    /// The value in effect for a stored `raw` value: its text, or the key's default where it is
+    /// unset or blank, and none where it does not read. The one rule of defaults: the resolved
+    /// config, a secret's binding, the cache scope and the token links all read a key through
+    /// it. A key without a default keeps its blank value, which its own checks refuse.
+    pub fn effective(self, raw: RawValue<'_>) -> Option<&str> {
+        match (self.default, raw) {
+            (Some(default), _) if self.falls_back(raw) => Some(default),
+            (_, RawValue::Text(text)) => Some(text),
+            (_, RawValue::Unset | RawValue::Unreadable) => None,
         }
     }
 
     /// Whether the key's default stands in for `raw`: it has one, and `raw` is unset or blank.
-    pub fn falls_back(self, raw: Option<&str>) -> bool {
-        self.default.is_some() && raw.is_none_or(|value| value.trim().is_empty())
+    /// Never for a value the file holds but no reader can read: the address written there is
+    /// not the default's, so the connection is not configured rather than sent elsewhere.
+    pub fn falls_back(self, raw: RawValue<'_>) -> bool {
+        self.default.is_some()
+            && match raw {
+                RawValue::Unset => true,
+                RawValue::Text(text) => text.trim().is_empty(),
+                RawValue::Unreadable => false,
+            }
     }
 
     /// A required key labelled by its name; [`Self::labelled`] names it for people.
@@ -160,5 +168,22 @@ impl ProviderConfigKey {
             shape: ProviderConfigShape::List(self.value_type()),
             ..self
         }
+    }
+}
+
+/// A key's value as a source holds it, which [`ProviderConfigKey::effective`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawValue<'a> {
+    /// Not in the file, or cleared.
+    Unset,
+    Text(&'a str),
+    /// In the file, but of a shape no reader takes (a table where text belongs); skipped with
+    /// a warning as it is read.
+    Unreadable,
+}
+
+impl<'a> From<Option<&'a str>> for RawValue<'a> {
+    fn from(text: Option<&'a str>) -> Self {
+        text.map_or(Self::Unset, Self::Text)
     }
 }

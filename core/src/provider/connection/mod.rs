@@ -2,7 +2,10 @@
 //! connections of the `gitlab` kind, each with its own values, status and cache. A kind has
 //! connections only once they are added to `config.toml`.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use crate::{
     model::{ConnectionId, Source},
@@ -148,12 +151,17 @@ impl std::fmt::Debug for StoredValue {
 
 /// A connection's config values by key (`GITLAB_TOKEN`); `None` is a value cleared on purpose.
 #[derive(Default, PartialEq, Eq)]
-pub struct ConnectionValues(BTreeMap<String, Option<StoredValue>>);
+pub struct ConnectionValues {
+    values: BTreeMap<String, Option<StoredValue>>,
+    /// Keys the file sets to something no reader takes (a table where text belongs): skipped
+    /// with a warning, so they have no value, and no default stands in for them.
+    unreadable: BTreeSet<String>,
+}
 
 impl ConnectionValues {
     /// Values that are all text.
     pub fn new(values: BTreeMap<String, Option<String>>) -> Self {
-        Self(
+        Self::stored(
             values
                 .into_iter()
                 .map(|(key, value)| (key, value.map(StoredValue::Text)))
@@ -163,17 +171,25 @@ impl ConnectionValues {
 
     /// Values as the file holds them.
     pub fn stored(values: BTreeMap<String, Option<StoredValue>>) -> Self {
-        Self(values)
+        Self::read(values, BTreeSet::new())
+    }
+
+    /// Values as the file holds them, and the keys it sets to something that does not read.
+    pub fn read(
+        values: BTreeMap<String, Option<StoredValue>>,
+        unreadable: BTreeSet<String>,
+    ) -> Self {
+        Self { values, unreadable }
     }
 
     /// The value of `key` as the file holds it; `None` unset or cleared.
     pub fn get_stored(&self, key: &str) -> Option<&StoredValue> {
-        self.0.get(key).and_then(Option::as_ref)
+        self.values.get(key).and_then(Option::as_ref)
     }
 
     /// The secrets stored sealed, by key.
     pub fn sealed(&self) -> impl Iterator<Item = (&str, &StoredSecret)> {
-        self.0.iter().filter_map(|(key, value)| match value {
+        self.values.iter().filter_map(|(key, value)| match value {
             Some(StoredValue::Sealed(secret)) => Some((key.as_str(), secret)),
             Some(StoredValue::Text(_)) | None => None,
         })
@@ -187,5 +203,9 @@ impl ConfigSource for ConnectionValues {
             StoredValue::Text(text) => Some(text.clone()),
             StoredValue::Sealed(_) => None,
         }
+    }
+
+    fn unreadable(&self, key: &str) -> bool {
+        self.unreadable.contains(key)
     }
 }
