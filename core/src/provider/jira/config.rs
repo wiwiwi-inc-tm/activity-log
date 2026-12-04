@@ -2,13 +2,18 @@ use crate::provider::fix_action::credential::{CredentialAddress, CredentialSetup
 
 crate::provider_config! {
     pub struct JiraConfig {
-        pub url => JIRA_URL "Jira URL": Url [account, binds],
+        // No default: every Jira site, Cloud or Data Center, has an address of its own. The
+        // placeholder suggests a Cloud site, the usual case.
+        pub url => JIRA_URL "Jira URL": Url [account, binds]
+            placeholder "https://your-site.atlassian.net",
         pub token => JIRA_TOKEN "Jira Token": Password [account],
         pub insecure => JIRA_INSECURE "Jira Insecure": Bool [binds],
         // Not `binds`: the token still goes only to `JIRA_URL`'s origin, and a new binding key
-        // would leave every token already sealed for Jira unopened.
+        // would leave every token already sealed for Jira unopened. Left empty, the connection
+        // is Jira Data Center. Declared last, so `sources add` asks in the order it did before
+        // the email came, and a script piping a Data Center connection's answers still fits.
         pub email => JIRA_EMAIL "Atlassian Email": Email [account, optional]
-            placeholder "Jira Cloud only: you@example.com" check BasicAuthUser,
+            placeholder "you@example.com" check BasicAuthUser,
     }
 }
 
