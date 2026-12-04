@@ -56,7 +56,8 @@ import {
   formOf,
   isSwitchOn,
   sameDraft,
-  switchInput,
+  switchEdit,
+  inputOf,
   saveRequestOf,
 } from './source-draft-request'
 
@@ -718,11 +719,12 @@ export class SettingsSourcePaneComponent {
 
   /** Whether a `bool` field's switch shows on, as its input holds it now. */
   protected switchOn(field: SingleField): boolean {
-    return isSwitchOn(this.draftValues()[field.key])
+    return isSwitchOn(field, this.draftValues()[field.key])
   }
 
   protected setSwitch(field: SingleField, on: boolean): void {
-    this.draftValues.update(values => ({ ...values, [field.key]: switchInput(field, on) }))
+    const input = inputOf(field, switchEdit(field, on))
+    this.draftValues.update(values => ({ ...values, [field.key]: input }))
   }
 
   /** What a field's label names: a switch's button, or the field's input. */
