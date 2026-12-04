@@ -811,17 +811,14 @@ fn calendar_help_is_on_the_secret_field_even_without_a_link() {
 }
 
 /// A token for a connection without an address is an issue at the token's field, as the save
-/// would be refused; with the address in the same save it is none.
+/// would be refused; with the address in the same save it is none. Jira's URL has no default.
 #[test]
 fn a_token_without_an_address_is_an_issue_at_the_token() {
-    let read = file("[[gitlab]]\nlabel = \"New\"\nname = \"new\"\n");
-    let id = "gitlab/new".parse::<ConnectionId>().unwrap();
+    let read = file("[[jira]]\nlabel = \"New\"\nname = \"new\"\n");
+    let id = "jira/new".parse::<ConnectionId>().unwrap();
     let base = || SaveBase::Known(read.edit_base(&id, &[]).unwrap());
 
-    let token = save(
-        "gitlab/new",
-        vec![("GITLAB_TOKEN", text("glpat-test-0001"))],
-    );
+    let token = save("jira/new", vec![("JIRA_TOKEN", text("jira-test-0001"))]);
     let issues = check_issues(&token, base(), Some(&read));
     assert_eq!(
         issues
@@ -830,20 +827,104 @@ fn a_token_without_an_address_is_an_issue_at_the_token() {
             .collect::<Vec<_>>(),
         [(
             ProviderConfigFieldRefDto::Value {
-                key: "GITLAB_TOKEN".to_string()
+                key: "JIRA_TOKEN".to_string()
             },
             ProviderConfigIssueKindDto::Invalid
         )]
     );
 
     let with_url = save(
-        "gitlab/new",
+        "jira/new",
         vec![
-            ("GITLAB_URL", text("https://gitlab.example.test")),
-            ("GITLAB_TOKEN", text("glpat-test-0001")),
+            ("JIRA_URL", text("https://jira.example.test")),
+            ("JIRA_TOKEN", text("jira-test-0001")),
         ],
     );
     assert!(check_issues(&with_url, base(), Some(&read)).is_empty());
+}
+
+/// A GitHub or GitLab token saved with the URL empty (unset, blank, or cleared by the draft)
+/// is no issue: the URL's default, the public server, is what it is bound to.
+#[test]
+fn a_token_without_a_url_is_no_issue_where_the_url_has_a_default() {
+    for (kind, url_key, token_key) in [
+        ("github", "GITHUB_URL", "GITHUB_TOKEN"),
+        ("gitlab", "GITLAB_URL", "GITLAB_TOKEN"),
+    ] {
+        for saved in ["", "url = \"\"\n"] {
+            let read = file(&format!(
+                "[[{kind}]]\nlabel = \"New\"\nname = \"new\"\n{saved}"
+            ));
+            let id = format!("{kind}/new").parse::<ConnectionId>().unwrap();
+            let base = || SaveBase::Known(read.edit_base(&id, &[]).unwrap());
+            for values in [
+                vec![(token_key, text("test-token-0001"))],
+                vec![(url_key, text("")), (token_key, text("test-token-0001"))],
+            ] {
+                let request = save(&id.to_string(), values);
+                assert!(
+                    check_issues(&request, base(), Some(&read)).is_empty(),
+                    "{kind} {saved:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A defaulted URL is no required field, and its default is its placeholder; Jira's has no
+/// default, so it stays required and shows only the site it suggests.
+#[test]
+fn the_snapshot_shows_a_default_as_the_placeholder() {
+    use crate::provider::jira::JIRA_URL;
+
+    let read =
+        file("[[github]]\nname = 'gh'\n\n[[gitlab]]\nname = 'gl'\n\n[[jira]]\nname = 'jr'\n");
+    assert_eq!(JIRA_URL.default, None);
+    for (connection, key, required, placeholder) in [
+        ("github/gh", "GITHUB_URL", false, Some("https://github.com")),
+        ("gitlab/gl", "GITLAB_URL", false, Some("https://gitlab.com")),
+        ("jira/jr", "JIRA_URL", true, JIRA_URL.placeholder),
+    ] {
+        let state = connection_state(&read, connection);
+        let field = state.fields.iter().find(|field| field.key == key).unwrap();
+        assert_eq!(field.required, required, "{key}");
+        assert_eq!(field.placeholder.as_deref(), placeholder, "{key}");
+        assert!(!field.is_set, "{key}");
+    }
+}
+
+/// The token link of a GitLab connection whose URL is unset, blank or cleared by the draft
+/// points at the public server.
+#[test]
+fn a_token_link_uses_the_default_address() {
+    let url_of = |action: WebFixAction| match action {
+        WebFixAction::CreateToken { url, .. } => url,
+        _ => panic!("expected token setup"),
+    };
+    let public = "https://gitlab.com/-/user_settings/personal_access_tokens";
+    for saved in ["", "url = ''\n"] {
+        let read = file(&format!("[[gitlab]]\nname = 'work'\n{saved}"));
+        let state = connection_state(&read, "gitlab/work");
+        let token = state
+            .fields
+            .iter()
+            .find(|field| field.key == "GITLAB_TOKEN")
+            .unwrap();
+        assert!(
+            url_of(token.fix_action.clone().unwrap()).starts_with(public),
+            "{saved:?}"
+        );
+    }
+    let read = file("[[gitlab]]\nname = 'work'\nurl = 'https://gitlab.example.org'\n");
+    let id = "gitlab/work".parse::<ConnectionId>().unwrap();
+    let base = SaveBase::Known(
+        read.edit_base(&id, &[crate::settings::FieldId::Value("GITLAB_URL")])
+            .unwrap(),
+    );
+    let cleared = save("gitlab/work", vec![("GITLAB_URL", None)]);
+    let fix = check_save(&cleared, base, Some(&read)).field_fix.unwrap();
+    assert_eq!(fix.key, "GITLAB_TOKEN");
+    assert!(url_of(fix.action).starts_with(public));
 }
 
 #[test]
@@ -1074,4 +1155,34 @@ fn a_jira_email_with_a_colon_is_an_issue_at_the_email() {
     );
     assert_eq!(normalize(key, Submitted::Text("   ")), Ok(None));
     assert!(problem(Source::Jira, "JIRA_EMAIL", "review:alias@example.org").is_some());
+}
+
+/// A `bool` field says what its value reads as, so the settings' switch needs no reading of
+/// its own: unset and a value that does not read say nothing, and the readers take both as
+/// `false`.
+#[test]
+fn a_bool_field_says_what_it_reads_as() {
+    for (saved, reads_as) in [
+        ("", None),
+        ("insecure = 'true'\n", Some(true)),
+        ("insecure = ' TRUE '\n", Some(true)),
+        ("insecure = 'false'\n", Some(false)),
+        ("insecure = 'yes'\n", None),
+    ] {
+        let read = file(&format!(
+            "[[jira]]\nname = 'work'\nurl = 'https://jira.example.org'\n{saved}"
+        ));
+        let state = connection_state(&read, "jira/work");
+        let ProviderConfigFieldValueDto::Bool {
+            reads_as: found, ..
+        } = field(&state, "JIRA_INSECURE")
+        else {
+            panic!("expected a bool");
+        };
+        assert_eq!(found, reads_as, "{saved:?}");
+        assert!(matches!(
+            field(&state, "JIRA_URL"),
+            ProviderConfigFieldValueDto::Single { .. }
+        ));
+    }
 }

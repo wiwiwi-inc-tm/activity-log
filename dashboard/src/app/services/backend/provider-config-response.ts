@@ -57,10 +57,29 @@ export function isSettingsSnapshot(value: unknown): boolean {
           (field: unknown) =>
             isRecord(field) &&
             typeof field['key'] === 'string' &&
-            (field['fixAction'] === undefined || isWebFixAction(field['fixAction']))
+            (field['fixAction'] === undefined || isWebFixAction(field['fixAction'])) &&
+            hasFittingShape(field)
         )
     )
   )
+}
+
+/**
+ * A field is of a shape the pane draws, and only a `bool` field says what the backend reads it as
+ * (`readsAs`, absent or a boolean), which its switch shows.
+ */
+function hasFittingShape(field: Record<string, unknown>): boolean {
+  const readsAs = field['readsAs']
+  switch (field['shape']) {
+    case 'bool':
+      return readsAs === undefined || typeof readsAs === 'boolean'
+    case 'single':
+    case 'secret':
+    case 'list':
+      return readsAs === undefined
+    default:
+      return false
+  }
 }
 
 export function hasSavedSettings(value: unknown): boolean {

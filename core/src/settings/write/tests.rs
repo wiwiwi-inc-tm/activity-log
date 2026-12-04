@@ -482,6 +482,33 @@ mod preconditions {
     }
 
     #[test]
+    fn an_unreadable_address_removed_meanwhile_is_a_change() {
+        // Unset reads as the public server, an address of no readable shape as no server, so
+        // a token saved against one must not go through against the other.
+        let unreadable = "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\nurl = { host = \"gitlab.example.com\" }\ntoken = \"one\"\n";
+        let (_dir, path) = config(unreadable);
+        let stale = base(&path, "gitlab/work", &[FieldId::Value("GITLAB_TOKEN")]);
+        fs::write(
+            &path,
+            "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\ntoken = \"one\"\n",
+        )
+        .unwrap();
+
+        let refused = edit_config(&path, stale, None, |file| {
+            file.set(&id("gitlab/work"), GITLAB_TOKEN, Some("two"))
+        });
+
+        assert_eq!(
+            conflict(refused),
+            (ConflictKind::Changed, vec![FieldId::Value("GITLAB_URL")])
+        );
+        assert_eq!(
+            value(&path, "gitlab/work", "GITLAB_TOKEN").as_deref(),
+            Some("one")
+        );
+    }
+
+    #[test]
     fn two_label_edits_from_two_bases_conflict_on_the_label() {
         let (_dir, path) = config(WORK);
         let first = base(&path, "gitlab/work", &[FieldId::Label]);
@@ -894,7 +921,9 @@ mod sealing {
     use crate::{
         provider::{
             connection::{StoredSecret, StoredValue},
+            github::{GITHUB_TOKEN, GITHUB_URL},
             gitlab::{GITLAB_TOKEN, GITLAB_URL},
+            jira::JIRA_TOKEN,
         },
         settings::{ConfigEditError, Precondition, edit_config},
         vault::{
@@ -1031,17 +1060,18 @@ mod sealing {
     }
 
     /// A new secret whose table names no address is refused, never written as plain text,
-    /// with a key or without; a plain one the file held already stays as it was.
+    /// with a key or without; a plain one the file held already stays as it was. Jira's URL
+    /// has no default, so its table can name none.
     #[test]
     fn a_new_secret_without_an_address_is_refused() {
-        let held = "[[gitlab]]\nname = \"old\"\nlabel = \"Old\"\ntoken = \"glpat-test-0009\"\n";
+        let held = "[[jira]]\nname = \"old\"\nlabel = \"Old\"\ntoken = \"jira-test-0009\"\n";
         let (_dir, path) = config(&format!(
-            "{held}\n[[gitlab]]\nname = \"new\"\nlabel = \"New\"\n"
+            "{held}\n[[jira]]\nname = \"new\"\nlabel = \"New\"\n"
         ));
         let before = read(&path);
         for sealing in [Some(sealer(1)), None] {
             let refused = edit_config(&path, Precondition::None, sealing.as_ref(), |file| {
-                file.set(&id("gitlab/new"), GITLAB_TOKEN, Some("glpat-test-0000"))
+                file.set(&id("jira/new"), JIRA_TOKEN, Some("jira-test-0000"))
             })
             .err()
             .unwrap();
@@ -1050,9 +1080,9 @@ mod sealing {
                     &refused,
                     EditError::Rejected(ConfigEditError::SecretUnbound {
                         connection,
-                        secret: "GITLAB_TOKEN",
-                        why: BindingError::NoOrigin { key: "GITLAB_URL" },
-                    }) if *connection == id("gitlab/new")
+                        secret: "JIRA_TOKEN",
+                        why: BindingError::NoOrigin { key: "JIRA_URL" },
+                    }) if *connection == id("jira/new")
                 ),
                 "{refused:?}"
             );
@@ -1060,10 +1090,144 @@ mod sealing {
         }
 
         edit_config(&path, Precondition::None, Some(&sealer(1)), |file| {
-            file.rename(&id("gitlab/new"), "Newer")
+            file.rename(&id("jira/new"), "Newer")
         })
         .unwrap();
-        assert!(read(&path).contains("token = \"glpat-test-0009\""));
+        assert!(read(&path).contains("token = \"jira-test-0009\""));
+    }
+
+    /// The token of `connection` as the file holds it, sealed, and the binding its table
+    /// names now.
+    fn sealed_with_binding(
+        path: &std::path::Path,
+        connection: &str,
+        key: &str,
+    ) -> (SealedValue, Binding) {
+        let connection = load(path)
+            .connections()
+            .connections
+            .into_iter()
+            .find(|candidate| candidate.id == id(connection))
+            .unwrap();
+        let value = match connection.values().get_stored(key) {
+            Some(StoredValue::Sealed(StoredSecret::Sealed(value))) => value.clone(),
+            other => panic!("{other:?}"),
+        };
+        let binding = Binding::of(connection.source(), connection.values()).unwrap();
+        (value, binding)
+    }
+
+    /// A GitHub token saved with the URL empty is sealed for github.com, the URL's default,
+    /// with no address written: no `SecretUnbound`. Typing the public address out is no new
+    /// address, so the token stays; another server needs the token again.
+    #[test]
+    fn a_github_token_without_a_url_is_sealed_for_the_public_server() {
+        let (_dir, path) = config("[[github]]\nname = \"work\"\nlabel = \"Work\"\n");
+        let sealer = sealer(1);
+        edit_config(&path, Precondition::None, Some(&sealer), |file| {
+            file.set(&id("github/work"), GITHUB_TOKEN, Some("github-test-0000"))
+        })
+        .unwrap();
+        assert!(!read(&path).contains("url"), "{}", read(&path));
+        let (token, binding) = sealed_with_binding(&path, "github/work", "GITHUB_TOKEN");
+        let public = Binding::of(
+            &crate::model::Source::Github,
+            &crate::provider::connection::ConnectionValues::new(
+                [(
+                    "GITHUB_URL".to_owned(),
+                    Some("https://github.com".to_owned()),
+                )]
+                .into(),
+            ),
+        )
+        .unwrap();
+        assert_eq!(binding, public);
+        assert_eq!(
+            sealer
+                .open(&token, GITHUB_TOKEN, &binding)
+                .unwrap()
+                .as_str(),
+            "github-test-0000"
+        );
+
+        edit_config(&path, Precondition::None, None, |file| {
+            file.set(&id("github/work"), GITHUB_URL, Some("https://github.com/"))
+        })
+        .unwrap();
+        let before = read(&path);
+        let refused = edit_config(&path, Precondition::None, None, |file| {
+            file.set(
+                &id("github/work"),
+                GITHUB_URL,
+                Some("https://ghe.example.test"),
+            )
+        })
+        .err()
+        .unwrap();
+        assert!(matches!(
+            refused,
+            EditError::Rejected(ConfigEditError::BindingChanged {
+                secret: "GITHUB_TOKEN",
+                ..
+            })
+        ));
+        assert_eq!(read(&path), before);
+    }
+
+    /// Clearing a self-hosted address moves its token's binding to the public server: refused
+    /// without the token, as any other new address. A pin.
+    #[test]
+    fn clearing_a_self_hosted_url_is_a_binding_change() {
+        let (_dir, path) = config(GITLAB);
+        let sealer = sealer(1);
+        edit_config(&path, Precondition::None, Some(&sealer), |file| {
+            file.set(&id("gitlab/work"), GITLAB_TOKEN, Some("glpat-test-0000"))
+        })
+        .unwrap();
+        let before = read(&path);
+        let refused = edit_config(&path, Precondition::None, None, |file| {
+            file.set(&id("gitlab/work"), GITLAB_URL, None)
+        })
+        .err()
+        .unwrap();
+        assert!(matches!(
+            refused,
+            EditError::Rejected(ConfigEditError::BindingChanged {
+                secret: "GITLAB_TOKEN",
+                ..
+            })
+        ));
+        assert_eq!(read(&path), before);
+    }
+
+    /// A plain token the file holds with no URL, typed in by hand, means the public server as
+    /// an empty URL does everywhere: the next sealing pass seals it for gitlab.com.
+    #[test]
+    fn a_plain_token_without_a_url_is_sealed_for_the_public_server() {
+        let (_dir, path) = config(
+            "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\ntoken = \"glpat-test-0009\"\n\n[[gitlab]]\nname = \"other\"\nlabel = \"Other\"\n",
+        );
+        let sealer = sealer(1);
+        edit_config(&path, Precondition::None, Some(&sealer), |file| {
+            file.rename(&id("gitlab/other"), "Another")
+        })
+        .unwrap();
+        assert!(!read(&path).contains("glpat-test-0009"), "{}", read(&path));
+        let (token, binding) = sealed_with_binding(&path, "gitlab/work", "GITLAB_TOKEN");
+        assert_eq!(
+            sealer
+                .open(&token, GITLAB_TOKEN, &binding)
+                .unwrap()
+                .as_str(),
+            "glpat-test-0009"
+        );
+        assert_eq!(
+            Binding::defaulted(
+                &crate::model::Source::Gitlab,
+                &crate::provider::connection::ConnectionValues::new(Default::default())
+            ),
+            [(GITLAB_URL, "https://gitlab.com")]
+        );
     }
 
     /// A value sealed for an address edited since by hand (it no longer opens) is left as it

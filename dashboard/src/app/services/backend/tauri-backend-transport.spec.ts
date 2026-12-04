@@ -96,7 +96,7 @@ describe('TauriBackendTransport', () => {
   }
 
   it.each([undefined, createToken])('reads a settings action of %j', async action => {
-    const field = { key: 'JIRA_TOKEN', ...(action && { fixAction: action }) }
+    const field = { key: 'JIRA_TOKEN', shape: 'secret', ...(action && { fixAction: action }) }
     const snapshot = { revision: 'r1', kinds: [], connections: [{ fields: [field] }] }
     const check = { issues: [], ...(action && { fieldFix: { key: field.key, action } }) }
     mockInvoke(command => (command === 'check_provider_config' ? check : snapshot))
@@ -115,7 +115,7 @@ describe('TauriBackendTransport', () => {
     { kind: 'createToken', url: createToken.url },
     { kind: 'local', target: { kind: 'openApp', app: 'outlook' } },
   ])('rejects a settings action of %j', async action => {
-    const field = { key: 'JIRA_TOKEN', fixAction: action }
+    const field = { key: 'JIRA_TOKEN', shape: 'secret', fixAction: action }
     mockInvoke(command =>
       command === 'check_provider_config'
         ? { issues: [], fieldFix: { key: field.key, action } }
@@ -128,6 +128,35 @@ describe('TauriBackendTransport', () => {
     await expect(
       setup().call(BackendOperations.checkProviderConfig, checkRequest)
     ).rejects.toMatchObject({
+      kind: 'internal',
+    })
+  })
+
+  const urlField = { key: 'JIRA_URL', shape: 'single', valueType: 'url' }
+  const boolField = { key: 'JIRA_INSECURE', shape: 'bool' }
+
+  it.each([{ ...boolField, readsAs: true }, { ...boolField, readsAs: false }, boolField, urlField])(
+    'reads a field of %j',
+    async field => {
+      const snapshot = { revision: 'r1', kinds: [], connections: [{ fields: [field] }] }
+      mockInvoke(() => snapshot)
+
+      await expect(setup().call(BackendOperations.providerConfig, undefined)).resolves.toEqual(
+        snapshot
+      )
+    }
+  )
+
+  it.each([
+    { ...boolField, readsAs: 'true' },
+    { ...urlField, readsAs: true },
+    { key: 'GIT_DIRS', shape: 'list', itemType: 'string', items: [], readsAs: false },
+    { key: 'JIRA_INSECURE', shape: 'boolean', readsAs: true },
+    { key: 'JIRA_URL' },
+  ])('rejects a field of %j', async field => {
+    mockInvoke(() => ({ revision: 'r1', kinds: [], connections: [{ fields: [field] }] }))
+
+    await expect(setup().call(BackendOperations.providerConfig, undefined)).rejects.toMatchObject({
       kind: 'internal',
     })
   })

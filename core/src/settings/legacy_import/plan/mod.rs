@@ -61,7 +61,9 @@ impl Planned {
         }
     }
 
-    /// Leaves a secret out unless its connection names what it is bound to.
+    /// Leaves a secret out unless its connection names what it is bound to. 0.0.7 had no
+    /// default address, so a token whose address is unset is left out too, never bound to
+    /// today's default: its server is unknown.
     fn bind_secret(&mut self, legacy: &'static str, secret: ProviderConfigKey) {
         let values = ConnectionValues::new(
             self.values
@@ -70,7 +72,8 @@ impl Planned {
                 .collect(),
         );
         if self.values.iter().any(|(key, _)| *key == secret)
-            && Binding::of(&self.source, &values).is_err()
+            && (Binding::of(&self.source, &values).is_err()
+                || !Binding::defaulted(&self.source, &values).is_empty())
         {
             self.values.retain(|(key, _)| *key != secret);
             self.skipped.push((legacy, LegacySkipReason::NoAddress));

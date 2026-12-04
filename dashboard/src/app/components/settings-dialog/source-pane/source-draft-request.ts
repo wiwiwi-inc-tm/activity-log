@@ -12,9 +12,13 @@ import type {
 export type DraftValues = Record<string, string | null>
 /** Items of `list` fields by key; blank rows are dropped on save. */
 export type ListDrafts = Record<string, string[]>
+/** What each `bool` field's switch asks for, by key: a switch holds no text, so its edit is kept as such. */
+export type SwitchDrafts = Record<string, ValueEdit>
 
-/** A field of one value: plain, or a secret, of which only how it is stored is sent. */
+/** A field of one value typed in: plain, or a secret, of which only how it is stored is sent. */
 export type SingleField = Extract<ProviderConfigFieldStateDto, { shape: 'single' | 'secret' }>
+/** A `bool` field, which shows as a switch. */
+export type BoolField = Extract<ProviderConfigFieldStateDto, { shape: 'bool' }>
 export type SecretField = Extract<ProviderConfigFieldStateDto, { shape: 'secret' }>
 export type ListField = Extract<ProviderConfigFieldStateDto, { shape: 'list' }>
 
@@ -49,6 +53,7 @@ export interface SourceDraft {
 export interface DraftForm {
   readonly label: string
   readonly values: DraftValues
+  readonly switches: SwitchDrafts
   readonly lists: ListDrafts
   /** List keys reset to their default. */
   readonly resets: ReadonlySet<string>
@@ -64,6 +69,10 @@ export function isSecretField(field: ProviderConfigFieldStateDto): field is Secr
 
 export function isListField(field: ProviderConfigFieldStateDto): field is ListField {
   return field.shape === 'list'
+}
+
+export function isBoolField(field: ProviderConfigFieldStateDto): field is BoolField {
+  return field.shape === 'bool'
 }
 
 /** What each single field shows before an edit: plain values as saved, secrets empty. */
@@ -98,6 +107,48 @@ export function valueEditOf(field: SingleField, drafted: string | null | undefin
   return value === '' ? { kind: 'clear' } : { kind: 'replace', value }
 }
 
+/** The stored form of `true`, which a `bool` field's switch writes when on. */
+const STORED_TRUE = 'true'
+
+/**
+ * Whether a `bool` field's switch shows on: by its edit, over what the backend read the saved
+ * value as (`readsAs`), so nothing here reads a bool. Unset, or a value that does not read, is
+ * off: every reader takes it as `false`.
+ */
+export function isSwitchOn(field: BoolField, edit: ValueEdit = UNTOUCHED): boolean {
+  switch (edit.kind) {
+    case 'untouched':
+      return field.readsAs === true
+    case 'clear':
+      return false
+    case 'replace':
+      return edit.value === STORED_TRUE
+  }
+}
+
+/**
+ * The edit a `bool` field's switch asks for. On stores `true`, unless the value already reads as
+ * `true`. Off clears a set value, unless the backend read it as `false`, which stays as saved;
+ * a value that does not read (`yes`) is cleared, which repairs it; unset stays unset.
+ */
+export function switchEdit(field: BoolField, on: boolean): ValueEdit {
+  const reading = field.readsAs
+  if (on) return reading === true ? UNTOUCHED : { kind: 'replace', value: STORED_TRUE }
+  return reading === false || !field.isSet ? UNTOUCHED : { kind: 'clear' }
+}
+
+/** What a single field's input holds for `edit`: what is saved, the new value, or cleared. */
+export function inputOf(field: SingleField, edit: ValueEdit): string | null {
+  switch (edit.kind) {
+    case 'untouched':
+      return initialValueFor(field)
+    case 'replace':
+      return edit.value
+    case 'clear':
+      return isSecretField(field) ? null : ''
+  }
+}
+
 /** The edit a list's rows make, or its reset. */
 export function listEditOf(
   field: ListField,
@@ -122,6 +173,9 @@ export function draftOf(
     if (isListField(field)) {
       const edit = listEditOf(field, form.lists[field.key], form.resets.has(field.key))
       if (edit.kind !== 'untouched') lists[field.key] = edit
+    } else if (isBoolField(field)) {
+      const edit = form.switches[field.key] ?? UNTOUCHED
+      if (edit.kind !== 'untouched') values[field.key] = edit
     } else {
       const edit = valueEditOf(field, form.values[field.key])
       if (edit.kind !== 'untouched') values[field.key] = edit
@@ -164,6 +218,7 @@ function sameEdits<Edit>(
 /** The inputs for `state`'s saved settings with `draft`'s edits over them. */
 export function formOf(state: ProviderConfigConnectionStateDto, draft?: SourceDraft): DraftForm {
   const values = initialValues(state.fields)
+  const switches: SwitchDrafts = {}
   const lists = initialLists(state.fields)
   const resets = new Set<string>()
   for (const field of state.fields) {
@@ -173,11 +228,12 @@ export function formOf(state: ProviderConfigConnectionStateDto, draft?: SourceDr
       if (edit?.kind === 'reset') resets.add(field.key)
     } else {
       const edit = draft?.values[field.key]
-      if (edit?.kind === 'replace') values[field.key] = edit.value
-      if (edit?.kind === 'clear') values[field.key] = isSecretField(field) ? null : ''
+      if (edit === undefined) continue
+      if (isBoolField(field)) switches[field.key] = edit
+      else values[field.key] = inputOf(field, edit)
     }
   }
-  return { label: draft?.label ?? state.label, values, lists, resets }
+  return { label: draft?.label ?? state.label, values, switches, lists, resets }
 }
 
 /** The request that saves `draft` for `state`'s connection; null when it changes nothing. */
@@ -212,10 +268,7 @@ function requestValue(
 }
 
 function initialValueFor(field: SingleField): string {
-  const value = field.shape === 'single' ? (field.value ?? '') : ''
-  if (field.valueType !== 'bool') return value
-  const normalized = value.trim().toLowerCase()
-  return normalized === 'true' || normalized === 'false' ? normalized : value
+  return field.shape === 'single' ? (field.value ?? '') : ''
 }
 
 /** Trimmed, without blank rows: what the backend would store. */

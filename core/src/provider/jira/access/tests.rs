@@ -152,3 +152,26 @@ fn debug_output_names_the_way_in_only() {
         assert!(!shown.contains("someone@example.com"), "{shown}");
     }
 }
+
+/// Jira Cloud is the usual case, yet a Cloud site has no one address: the URL keeps no default
+/// and stays required, and its placeholder is a Cloud site, which needs the email it suggests.
+#[test]
+fn the_empty_fields_suggest_a_cloud_site_and_its_email() {
+    use crate::provider::{
+        jira::{JIRA_EMAIL, JIRA_URL},
+        provider_config::value_problem,
+    };
+
+    const { assert!(JIRA_URL.required && JIRA_URL.default.is_none()) };
+    let site = JIRA_URL.placeholder.expect("the Jira URL suggests a site");
+    let email = JIRA_EMAIL
+        .placeholder
+        .expect("the email suggests an address");
+    assert_eq!(value_problem(site, JIRA_URL), None);
+    assert_eq!(value_problem(email, JIRA_EMAIL), None);
+    assert_eq!(
+        mode_problems(&values(site, None, None)),
+        vec![JiraModeProblem::EmailMissing]
+    );
+    assert_eq!(mode_problems(&values(site, Some(email), None)), Vec::new());
+}

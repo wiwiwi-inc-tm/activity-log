@@ -5,7 +5,7 @@
 <h1 align="center">Activity Log</h1>
 
 <p align="center">
-  A local activity timeline for developers. Collects your Git commits, GitLab events, GitHub activity, Jira issues (Data Center and Cloud), calendar meetings, system sessions, and Figma activity into one private desktop app, web dashboard, or CLI report.
+  A local activity timeline for developers. Collects your Git commits, GitLab events, GitHub activity, Jira issues (Cloud and Data Center), calendar meetings, system sessions, and Figma activity into one private desktop app, web dashboard, or CLI report.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 Reconstructing a week of work usually means hopping across Git logs, GitLab, GitHub, Jira, calendars, and Figma. Activity Log puts all of it in one place without sending your history to a third party.
 
-- **One timeline across your sources.** Combines local Git commits, GitLab and GitHub activity, Jira Data Center and Jira Cloud issues, Outlook meetings, ICS calendar feeds, OS boot/sleep history, and Figma edits and comments. Each local Git row can absorb a matching event from each code host.
+- **One timeline across your sources.** Combines local Git commits, GitLab and GitHub activity, Jira Cloud and Jira Data Center issues, Outlook meetings, ICS calendar feeds, OS boot/sleep history, and Figma edits and comments. Each local Git row can absorb a matching event from each code host.
 - **Local and private.** Everything runs on your machine. Nothing leaves your computer except requests to the servers you configure. Your config file and per-day cache are written as owner-only files.
 - **Fast and live.** The app opens immediately without blocking on slow servers. Provider startup checks run in the background, entries stream in live as each source finishes, and remote API sources cache completed days on disk.
 - **Desktop app, web dashboard, or CLI.** Run the Tauri desktop app on macOS, Windows, or Linux, use the browser dashboard against the local Rocket API, or export Markdown and JSON straight from the command line.
@@ -274,7 +274,7 @@ Total: 70 events
 | **Git**      | Commits (local and WSL on Windows) and local stashes            | Windows, macOS, Linux | Yes                  | No             |
 | **GitLab**   | Merge requests, pushes, comments, and reviews                   | Windows, macOS, Linux | Yes                  | Yes            |
 | **GitHub**   | Pull requests, reviews, issues, comments, commits, and releases | Windows, macOS, Linux | Yes                  | Yes            |
-| **Jira**     | Issues assigned to or reported by you (Jira Data Center, Cloud) | Windows, macOS, Linux | Yes                  | Yes            |
+| **Jira**     | Issues assigned to or reported by you (Jira Cloud, Data Center) | Windows, macOS, Linux | Yes                  | Yes            |
 | **Outlook**  | Calendar meetings from the running Outlook desktop app          | Windows, macOS        | No                   | No             |
 | **Calendar** | Events from `https://`/`webcal://` ICS feeds or `.ics` files    | Windows, macOS, Linux | Yes                  | No             |
 | **System**   | Boot, shutdown, and (macOS) sleep/wake sessions                 | Windows, macOS        | No                   | No             |
@@ -316,7 +316,7 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 - **Merge:** Push events (`pushedTo`, `pushedNew`) whose commit SHA matches a local Git commit fold into that commit's **git/lab** entry.
 - **Stack:** When a merge request event's merge request is still open and part of a stack, its detail panel shows a **Stack** section: the branch it builds on, the open merge requests below it, and those built on it, each linked to its page on the configured GitLab server. Stacks are looked up fresh on every collection (never cached, up to 50 requests within the shared 20-second annotation deadline; capped at 12 changes per direction and 30 members), which can delay settling by up to about 22 seconds on a slow server. Without merge request read access, entries still show without stacks and **Settings → Logs** says why.
 - **Token & permissions:** Needs a personal access token with `read_api` (or `api`) scope. **Create token** beside the token field opens your GitLab instance, including its context path; choose **Legacy token** if offered and select `read_api` if the form leaves it unset. [GitLab personal access tokens](https://docs.gitlab.com/user/profile/personal_access_tokens/)
-- **Configuration:** `url`, `token`, and `user` (all required). Tokens are sent only to the configured origin (cross-origin redirects are rejected). Uses the [per-day cache](#per-day-cache).
+- **Configuration:** `token` and `user` (required), and `url` (optional, `https://gitlab.com` when empty; set it for a self-hosted GitLab). The settings show the default in the empty field and nothing is written for it. Tokens are sent only to the configured origin, or to gitlab.com when `url` is empty (cross-origin redirects are rejected). Uses the [per-day cache](#per-day-cache).
 
 </td>
 <td width="44%" valign="top"><img src="pics/source-gitlab.png" alt="Detail panel of a GitLab merged event"></td>
@@ -331,7 +331,7 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 - **Merge:** Default-branch commits (`committed`) whose full SHA matches a local Git commit fold into that commit's local Git entry (alongside any matching GitLab push).
 - **Stack:** Open pull requests (opened, reviewed, commented on, or closed and later reopened) show a **Stack** section when part of a stack; merged pull requests skip stack lookup. Activity Log reads native GitHub stacks first and falls back to walking open pull requests between branches when native membership is unavailable or unsupported. Stacks are looked up fresh on every collection (never cached, up to 50 requests and 20 seconds; capped at 12 changes per direction and 30 members), which can delay settling by up to about 22 seconds on a slow server.
 - **Token & permissions:** **Create fine-grained token** beside the token field opens your GitHub site with 365 days and read-only **Metadata**, **Pull requests**, **Issues**, and **Contents** prefilled. Choose one owner and the repositories to include, and follow any approval, SSO, or shorter lifetime your organization requires. Commit history and releases require **Contents**. [Create a fine-grained token on GitHub.com](https://github.com/settings/personal-access-tokens/new?name=Activity+Log&description=Read+activity+for+Activity+Log&metadata=read&pull_requests=read&issues=read&contents=read&expires_in=365) If you need a **classic token**, grant `repo` (Activity Log makes read-only requests) and authorize it for SSO if required. [Authorize a classic token for SSO](https://docs.github.com/en/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)
-- **Configuration:** `url` and `token` (both required, one connection per account). Add **GitHub** in the desktop app or run `activity-log sources add github`. Use `https://github.com`, `https://<tenant>.ghe.com`, or your GitHub Enterprise Server web URL (without `/api/v3` or `/api/graphql`). Activity Log derives and pins the API endpoints and seals the token for the web origin ([ADR 0007](docs/adr/0007-github-api-origin.md)). Uses the [per-day cache](#per-day-cache).
+- **Configuration:** `token` (required, one connection per account) and `url` (optional, `https://github.com` when empty). Add **GitHub** in the desktop app or run `activity-log sources add github`, where Enter keeps the default. For another site, use `https://<tenant>.ghe.com` or your GitHub Enterprise Server web URL (without `/api/v3` or `/api/graphql`). Activity Log derives and pins the API endpoints and seals the token for the web origin ([ADR 0007](docs/adr/0007-github-api-origin.md)). Uses the [per-day cache](#per-day-cache).
 - **Limits:** Commits cover default-branch history only and use the commit date; a repository may be omitted when GitHub assigns its contribution to an author date outside the requested range. Inline review comments use their review's submission time, while conversation comments use their creation time. Merge and close searches miss actions outside GitHub's involvement and review qualifiers, allow up to 24 search requests and 24 close-timeline continuations per 364-day window (warning when limits are reached), and refreshing a settled day after its TTL can drop an earlier close if the item was later re-closed. Settled GitHub days stay fresh for 30 days, so repositories you grant access to later appear as cached days are re-fetched.
 - **Release coverage:** GitHub attributes releases by author. A release-only repository can be missed when you have no commit contribution there in the window. A draft created before the window can be missed if it is published in the window but falls beyond the scanned pages. The scan warns when it reaches a request or page cap.
 
@@ -341,16 +341,16 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 <tr>
 <td width="56%" valign="top">
 
-- **Entries:** Issues assigned to or reported by you on **Jira Data Center** (REST API v2) or **Jira Cloud** (REST API v3).
+- **Entries:** Issues assigned to or reported by you on **Jira Cloud** (REST API v3) or **Jira Data Center** (REST API v2).
   - `issueCreated`: issue created in the date range.
   - `statusChanged`: one entry per status transition in the date range.
   - `issueUpdated`: latest update falls in the date range and is not creation or a status change.
 - **Timeline line:** issue type · status
 - **Detail panel:** Event, Key, Title, Status, Issue type, From status, To status
-- **Data Center or Cloud:** an **Atlassian Email** makes a connection a Jira Cloud one; without it the connection is Jira Data Center. A site on `*.atlassian.net` without an email is reported as needing one before anything is sent. Data Center and Cloud connections can run side by side, so during a move to Cloud add a second Jira connection instead of editing the old one: editing its address or email makes it another account, and its Data Center entries stop showing.
-- **Token & permissions (Data Center):** Needs a Personal Access Token (Bearer authentication); the token uses your Jira account permissions. **Create token** opens your Jira profile, including the installed context path—choose **Personal access tokens → Create token**. [Jira Data Center personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html)
+- **Cloud or Data Center:** a Jira Cloud connection takes your site's address (`https://<site>.atlassian.net`, which the empty field suggests), your **Atlassian Email** and an API token. For Jira Data Center, leave the email empty and give a personal access token instead: without an email the connection is Data Center. A site on `*.atlassian.net` without an email is reported as needing one before anything is sent. Cloud and Data Center connections can run side by side, so during a move to Cloud add a second Jira connection instead of editing the old one: editing its address or email makes it another account, and its Data Center entries stop showing.
 - **Token & permissions (Cloud):** Needs your Atlassian account email and a classic API token (Basic authentication), sent only to the site's own address over `https` with certificate checks on. **Create token** opens [Atlassian's API tokens page](https://id.atlassian.com/manage-profile/security/api-tokens)—choose **Create API token**, not the one with scopes: scoped tokens and service accounts work only through Atlassian's `api.atlassian.com` gateway, which is not supported yet.
-- **Configuration:** `url` and `token` (required), `insecure` (optional boolean to accept self-signed certificates; Data Center only), `email` (optional; Jira Cloud only). Uses the [per-day cache](#per-day-cache).
+- **Token & permissions (Data Center):** Needs a Personal Access Token (Bearer authentication); the token uses your Jira account permissions. **Create token** opens your Jira profile, including the installed context path—choose **Personal access tokens → Create token**. [Jira Data Center personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html)
+- **Configuration:** `url` (required; every site has its own address, so it has no default), `email` (your Atlassian account email on Cloud; leave it empty for Data Center), `token` (required: an API token on Cloud, a personal access token on Data Center), and `insecure` (optional, a switch in the settings, off by default, to accept self-signed certificates; Data Center only). Uses the [per-day cache](#per-day-cache).
 - **Limits:** Jira must identify the token's account on startup: Data Center by its account `key` (an anonymous reply reports a credential refusal), Cloud by its `accountId`. Each Cloud search page must name the same account (`X-AAccountId`); a page that names none fails the collection, and one that names another account counts as a change of account. Search responses must include an `issues` list ([Jira Data Center REST response headers](https://developer.atlassian.com/server/jira/platform/about-the-jira-server-rest-apis/#special-request-and-response-headers)). A Cloud search reads at most 200 pages of 50 issues. Status changes outside Jira's embedded changelog page are omitted with a warning, and `issueUpdated` reflects only an issue's latest non-status update.
 
 </td>
@@ -449,15 +449,15 @@ url = "https://github.com"
 token = "github_pat_example"
 
 [[jira]]
-label = "Work Jira"
-url = "https://jira.example.org"
-token = "pat-example"
-
-[[jira]]
 label = "Jira Cloud"
 url = "https://example.atlassian.net"
 email = "alex@example.com"
 token = "atlassian-api-token-example"
+
+[[jira]]
+label = "Jira Data Center"
+url = "https://jira.example.org"
+token = "pat-example"
 
 [[git]]
 label = "This computer"
@@ -495,7 +495,7 @@ Key rules:
 Tokens and secret links (GitLab, GitHub, Jira, and Figma tokens, and a calendar's ICS address) are stored in `config.toml` sealed, as `token = { sealed = "v1:…" }`, with one key that lives in the OS keychain (macOS Keychain, Windows Credential Manager, a Secret Service such as GNOME Keyring or KWallet on Linux). A copy of `config.toml` (a backup, a dotfiles repository, a paste into an issue) gives away no token.
 
 - **Where the key lives:** the desktop app keeps it only in the keychain; without one it cannot save a token and says how to set one up. The CLI uses the keychain too, and where there is none (a headless Linux, a CI runner, Docker) a key file, `activity-log/secret.key` in the local data directory, saying so once. `ACTIVITY_LOG_SECRET_STORE=file` forces the key file (over SSH on a Mac, where the keychain cannot ask), `=os` forbids it. The API server never saves tokens. The settings show where the key lives when it is not the keychain.
-- **Bound to the server:** a token opens only for the server address it was entered for (and a Jira token only with the same `insecure` setting; a Jira Cloud email is not part of it, so changing it keeps the token), so a file that points it elsewhere never sends it there. Changing the address in the settings or with `sources set` asks for the token again (outside a terminal, give it in the same call with `--secret -`), and a token is saved only once its connection has an address.
+- **Bound to the server:** a token opens only for the server address it was entered for (and a Jira token only with the same `insecure` setting; a Jira Cloud email is not part of it, so changing it keeps the token), so a file that points it elsewhere never sends it there. Changing the address in the settings or with `sources set` asks for the token again (outside a terminal, give it in the same call with `--secret -`), and a token is saved only once its connection has an address. An empty GitHub or GitLab URL is an address: the public server (github.com, gitlab.com), also for a token typed into `config.toml` by hand.
 - **Typed by hand:** a token written into the file as plain text still works; it is sealed the next time a token is saved, or at the desktop app's start where the keychain needs no dialog. `config edit` seals a token typed there when it can, and otherwise saves it as typed, with a warning.
 - **Don't sync `config.toml` between computers:** each computer has its own key, so a token entered on one cannot be opened on the other, and the settings ask for it again there. The same happens after the keychain is reset or the key file deleted: enter the tokens again.
 - **On macOS** the keychain asks once whether Activity Log may use its key, after each update of the app (and for the CLI after each new build).

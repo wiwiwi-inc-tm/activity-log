@@ -14,7 +14,10 @@ use toml_edit::{Item, Table, Value};
 
 use super::{
     ConfigFile, INSTANCE,
-    config_file::instances::{InstanceRead, fresh_instance, set_instance, valid_instance},
+    config_file::{
+        SealedForDefaults,
+        instances::{InstanceRead, fresh_instance, set_instance, valid_instance},
+    },
     warn_if_shared,
     write::{self, EditError},
 };
@@ -169,11 +172,18 @@ pub fn edit_externally(
             .map(|original| file.rebound(original))
             .unwrap_or_default();
         let content = with_fresh_instances(edited, file, &fresh)?;
-        let content = match &sealing {
-            Some(sealer) => sealed_content(&locked.path, content, sealer, original.as_ref())?,
-            None => content,
+        let (content, defaults) = match &sealing {
+            Some(sealer) => {
+                let (content, defaults) =
+                    sealed_content(&locked.path, content, sealer, original.as_ref())?;
+                (content, Some(defaults))
+            }
+            None => (content, None),
         };
         let written = locked.write_checked(current.as_deref(), content)?;
+        if let Some(defaults) = defaults {
+            defaults.log();
+        }
         // Saved as the user wrote it: a token sealed for the address before no longer opens.
         let rebound = rebound.into_iter().map(|(connection, secret)| {
             format!(
@@ -386,17 +396,18 @@ fn canonical_value(value: &Value) -> String {
 
 /// `content` with every plain secret sealed by `sealer`, its line endings kept, and opened
 /// again from those bytes before they are published; `original` is the file as read under the
-/// lock, whose values are left as they were.
+/// lock, whose values are left as they were. What was sealed for a default address comes
+/// back beside it, to be logged once the bytes are written.
 fn sealed_content(
     path: &Path,
     content: Vec<u8>,
     sealer: &Sealer,
     original: Option<&ConfigFile>,
-) -> Result<Vec<u8>, EditError> {
+) -> Result<(Vec<u8>, SealedForDefaults), EditError> {
     let mut file = ConfigFile::parse(path, &content).map_err(EditError::Invalid)?;
     let new = file.new_plain_secrets(original);
-    file.seal_plain(sealer).report(&new)?;
+    let defaults = file.seal_plain(sealer).report(&new)?;
     let sealed = write::with_line_endings_of(file.to_string(), Some(&content));
     write::check_sealed(path, &sealed, sealer, original)?;
-    Ok(sealed)
+    Ok((sealed, defaults))
 }

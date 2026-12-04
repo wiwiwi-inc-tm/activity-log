@@ -41,6 +41,18 @@ pub fn shown_unless_secret(
 
 /// Declares a kind's settings: each a key with its wire name, label, type and marks.
 ///
+/// `= "default"` is the value an unset or blank key stands for (`ProviderConfigKey::effective`):
+/// the key is not required, the default is its placeholder unless one is given, and it is never
+/// written into the file:
+///
+/// ```
+/// activity_log_core::provider_config! {
+///     struct Example {
+///         url => EXAMPLE_URL "Url": Url = "https://example.org" [binds],
+///     }
+/// }
+/// ```
+///
 /// `[optional]` is for a single `String` or `Email` without a default, read as an `Option`:
 ///
 /// ```
@@ -57,6 +69,27 @@ pub fn shown_unless_secret(
 /// activity_log_core::provider_config! {
 ///     struct Example {
 ///         url => EXAMPLE_URL "Url": Url [optional],
+///     }
+/// }
+/// ```
+///
+/// A default makes a value that is never unset, so `[optional]` with one is refused too:
+///
+/// ```compile_fail
+/// activity_log_core::provider_config! {
+///     struct Example {
+///         note => EXAMPLE_NOTE "Note": String = "none" [optional],
+///     }
+/// }
+/// ```
+///
+/// A `Bool` has no default: unset reads as `false` everywhere, and the settings' switch shows
+/// what a value reads as, so a default would make the switch and the connection disagree:
+///
+/// ```compile_fail
+/// activity_log_core::provider_config! {
+///     struct Example {
+///         insecure => EXAMPLE_INSECURE "Insecure": Bool = "true",
 ///     }
 /// }
 /// ```
@@ -77,7 +110,8 @@ macro_rules! provider_config {
                 $crate::provider::provider_config::ProviderConfigKey {
                     name: stringify!($key),
                     label: $label,
-                    placeholder: $crate::provider_config!(@placeholder $( $placeholder )?),
+                    placeholder: $crate::provider_config!(@placeholder [$( $placeholder )?] [$( $default )?]),
+                    default: $crate::provider_config!(@default $( $default )?),
                     check: $crate::provider_config!(@check $( $check )?),
                     required: $crate::provider_config!(@required $vtype $( , $default )? ; $( $( $mark )+ )?),
                     shape: $crate::provider_config!(@shape $vtype),
@@ -154,8 +188,12 @@ macro_rules! provider_config {
     (@mark account) => {};
     (@mark binds) => {};
     (@mark optional) => {};
-    (@placeholder) => { None };
-    (@placeholder $value:literal) => { Some($value) };
+    // An explicit placeholder, else the default: the default is written once.
+    (@placeholder [] []) => { None };
+    (@placeholder [$value:literal] [$( $default:literal )?]) => { Some($value) };
+    (@placeholder [] [$default:literal]) => { Some(concat!($default)) };
+    (@default) => { None };
+    (@default $default:literal) => { Some(concat!($default)) };
     (@check) => { None };
     (@check $value:ident) => { Some($crate::provider::provider_config::ConfigValueCheck::$value) };
     (@account) => { false };
@@ -182,6 +220,11 @@ macro_rules! provider_config {
         $crate::provider_config!(@required $vtype $( , $default )?)
     };
     (@required Bool)                  => { false };
+    // Unset reads as `false` everywhere a bool is read, so a default would make the settings'
+    // switch show one value while the connection runs with another.
+    (@required Bool , $default:literal) => {
+        compile_error!("a `Bool` setting has no default: unset reads as `false`")
+    };
     (@required [String])              => { false };
     (@required $vtype:ident , $default:literal) => { false };
     (@required $vtype:ident)          => { true };
@@ -199,15 +242,14 @@ macro_rules! provider_config {
     (@field_type $vtype:tt $( , $default:literal )? ; $other:ident $( $rest:ident )*) => {
         $crate::provider_config!(@field_type $vtype $( , $default )? ; $( $rest )*)
     };
+    // A default changes no field's type: the value in effect is read as one without.
     (@field_type $vtype:tt $( , $default:literal )? ;) => {
-        $crate::provider_config!(@field_type $vtype $( , $default )?)
+        $crate::provider_config!(@field_type $vtype)
     };
-    (@field_type Bool)                            => { bool };
-    (@field_type [String])                        => { Option<Vec<String>> };
-    (@field_type Int)                             => { i64 };
-    (@field_type Int , $default:literal)          => { i64 };
-    (@field_type $vtype:ident , $default:literal) => { String };
-    (@field_type $vtype:ident)                    => { String };
+    (@field_type Bool)          => { bool };
+    (@field_type [String])      => { Option<Vec<String>> };
+    (@field_type Int)           => { i64 };
+    (@field_type $vtype:ident)  => { String };
 
     // ── from_config resolution ────────────────────────────────────────────
     (@resolve $config:ident, $key:ident, $vtype:ident ; optional $( $rest:ident )*) => {
@@ -217,7 +259,7 @@ macro_rules! provider_config {
         $crate::provider_config!(@resolve $config, $key, $vtype $( , $default )? ; $( $rest )*)
     };
     (@resolve $config:ident, $key:ident, $vtype:tt $( , $default:literal )? ;) => {
-        $crate::provider_config!(@resolve $config, $key, $vtype $( , $default )?)
+        $crate::provider_config!(@resolve $config, $key, $vtype)
     };
     (@resolve $config:ident, $key:ident, Bool) => {
         $config.bool($key)
@@ -225,14 +267,12 @@ macro_rules! provider_config {
     (@resolve $config:ident, $key:ident, [String]) => {
         $config.list($key)
     };
+    // A key with a default resolves as one without: `ProviderConfig::resolve` filled the
+    // default in where the value is unset or blank (`ProviderConfigKey::effective`). A value
+    // that is set stays as written, so an `Int` key whose value is no number fails to resolve
+    // (the connection is not configured) rather than fall back to its default.
     (@resolve $config:ident, $key:ident, Int) => {
         $config.require($key)?.parse::<i64>()?
-    };
-    (@resolve $config:ident, $key:ident, Int , $default:literal) => {
-        $config.get($key).and_then(|s| s.parse::<i64>().ok()).unwrap_or($default)
-    };
-    (@resolve $config:ident, $key:ident, $vtype:ident , $default:literal) => {
-        $config.get($key).unwrap_or($default).to_string()
     };
     (@resolve $config:ident, $key:ident, $vtype:ident) => {
         $config.require($key)?.to_string()

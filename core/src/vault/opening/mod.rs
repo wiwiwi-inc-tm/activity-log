@@ -56,6 +56,10 @@ impl ConfigSource for WithOpened<'_> {
             None => self.values.get(key),
         }
     }
+
+    fn unreadable(&self, key: &str) -> bool {
+        self.values.unreadable(key)
+    }
 }
 
 /// Why a connection's sealed secret did not open: the first that did not decides.

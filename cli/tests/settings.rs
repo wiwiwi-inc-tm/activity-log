@@ -311,13 +311,33 @@ fn no_token_on_standard_input_changes_nothing() {
 }
 
 /// A token for a connection without an address is refused, never written as plain text.
+/// Jira's URL has no default.
 #[test]
 fn a_token_without_an_address_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let key_file = dir.path().join("secret.key");
-    let text = "[[gitlab]]\nname = \"new\"\nlabel = \"New\"\n";
+    let text = "[[jira]]\nname = \"new\"\nlabel = \"New\"\n";
     fs::write(&path, text).unwrap();
+
+    let output = sources_with_input(
+        dir.path(),
+        &key_file,
+        &["set", "jira/new", "token", "-"],
+        Some(b"jira-from-stdin\n"),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}
+
+/// A GitLab token set with the URL empty is sealed for gitlab.com, the URL's default, and no
+/// URL is written.
+#[test]
+fn a_gitlab_token_without_a_url_is_sealed_for_the_public_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let key_file = dir.path().join("secret.key");
+    fs::write(&path, "[[gitlab]]\nname = \"new\"\nlabel = \"New\"\n").unwrap();
 
     let output = sources_with_input(
         dir.path(),
@@ -325,8 +345,11 @@ fn a_token_without_an_address_is_refused() {
         &["set", "gitlab/new", "token", "-"],
         Some(b"glpat-from-stdin\n"),
     );
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(!written.contains("glpat-from-stdin"), "{written}");
+    assert!(written.contains("sealed = "), "{written}");
+    assert!(!written.contains("url"), "{written}");
 }
 
 /// Outside a terminal a new address under a sealed token is refused without the token, and

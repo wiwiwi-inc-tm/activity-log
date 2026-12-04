@@ -75,7 +75,7 @@
           @for (field of configFields(); track field.key) {
             <div class="config-field" [class.has-error]="fieldError(field.key)">
               <div class="config-field-head">
-                <label [id]="fieldId(field) + '-label'" [attr.for]="fieldId(field)">{{
+                <label [id]="fieldId(field) + '-label'" [attr.for]="controlId(field)">{{
                   field.label
                 }}</label>
                 <span class="config-badges">
@@ -144,22 +144,17 @@
                 </div>
               } @else {
                 <div class="config-control-row">
-                  @if (field.valueType === 'bool') {
-                    <mat-form-field
-                      appearance="outline"
-                      subscriptSizing="dynamic"
-                      class="config-control"
-                    >
-                      <mat-select
-                        [id]="fieldId(field)"
-                        [formField]="draftForm[field.key]"
-                        [aria-describedby]="fieldError(field.key) ? fieldId(field) + '-error' : ''"
-                      >
-                        <mat-option value="">Unset</mat-option>
-                        <mat-option value="true">True</mat-option>
-                        <mat-option value="false">False</mat-option>
-                      </mat-select>
-                    </mat-form-field>
+                  @if (field.shape === 'bool') {
+                    <!-- Off is unset (false); on stores `true`. The label's `for` names the switch's button. -->
+                    <mat-slide-toggle
+                      hideIcon
+                      [id]="fieldId(field)"
+                      [aria-labelledby]="fieldId(field) + '-label'"
+                      [aria-describedby]="fieldError(field.key) ? fieldId(field) + '-error' : ''"
+                      [checked]="switchOn(field)"
+                      [disabled]="savingConfig()"
+                      (change)="setSwitch(field, $event.checked)"
+                    />
                   } @else {
                     <mat-form-field
                       appearance="outline"

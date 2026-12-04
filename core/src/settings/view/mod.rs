@@ -17,8 +17,8 @@ use crate::{
         git::{GIT_DIRS, WSL_HOME, default_git_root},
         provider_config::{
             ConfigSource, ProviderConfigKey, ProviderConfigShape, ProviderConfigValueType,
-            clean_config_list, encode_config_list, parse_config_list, url_with_credentials,
-            value_problem,
+            clean_config_list, encode_config_list, parse_bool, parse_config_list,
+            url_with_credentials, value_problem,
         },
         provider_registry,
     },
@@ -183,7 +183,7 @@ fn draft_field_fix(
         {
             return None;
         }
-        Some(key) => drafted.values().get(key.name),
+        Some(key) => drafted.values().effective(key),
         None => None,
     };
     Some(ProviderConfigFieldFixDto {
@@ -519,6 +519,12 @@ fn field_value(
             ProviderConfigFieldValueDto::Secret {
                 value_type: value_type.into(),
                 stored: stored_secret(connection, key, secrets),
+            }
+        }
+        ProviderConfigShape::Single(ProviderConfigValueType::Bool) => {
+            ProviderConfigFieldValueDto::Bool {
+                reads_as: configured.as_deref().and_then(parse_bool),
+                value: configured,
             }
         }
         ProviderConfigShape::Single(value_type) => ProviderConfigFieldValueDto::Single {
