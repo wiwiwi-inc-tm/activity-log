@@ -89,7 +89,7 @@ impl CredentialSetup {
     pub(crate) fn saved(&self, connection: &Connection) -> Option<WebFixAction> {
         let address = self
             .address_key()
-            .and_then(|key| connection.values().get(key.name));
+            .and_then(|key| connection.values().effective(key));
         self.action(address.as_deref())
     }
 

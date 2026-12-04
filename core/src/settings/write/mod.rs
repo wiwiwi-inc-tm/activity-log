@@ -201,10 +201,13 @@ fn edit_locked<T>(
     // The change was accepted: a failure here is the writer's own.
     file.assign_instances()
         .map_err(|err| EditError::Internal(anyhow!(err).context("Giving connections instances")))?;
-    if let Some(sealer) = sealing {
-        let new = file.new_plain_secrets(Some(&before));
-        file.seal_plain(sealer).report(&new)?;
-    }
+    let defaults = match sealing {
+        Some(sealer) => {
+            let new = file.new_plain_secrets(Some(&before));
+            Some(file.seal_plain(sealer).report(&new)?)
+        }
+        None => None,
+    };
     let serialized = file.to_string();
     // An edit that changed nothing keeps the file's own bytes: its spelling, comments and line
     // endings.
@@ -216,6 +219,9 @@ fn edit_locked<T>(
         check_sealed(&locked.path, &content, sealer, Some(&before))?;
     }
     let written = locked.write_checked(found.as_deref(), content)?;
+    if let Some(defaults) = defaults {
+        defaults.log();
+    }
     Ok(Edited {
         value,
         file: written.file,

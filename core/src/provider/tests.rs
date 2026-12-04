@@ -1819,3 +1819,107 @@ fn a_data_center_jira_connection_keeps_its_pre_cloud_fingerprint() {
         "an email joins the fingerprint"
     );
 }
+
+/// A GitHub token sealed for a self-hosted server whose URL was then removed by hand does not
+/// open for github.com, the empty URL's default: the connection is not configured and its
+/// check, the only place a `GitHubApi` is built, never runs, so the token goes nowhere.
+#[tokio::test]
+async fn a_token_whose_self_hosted_url_was_removed_is_never_sent() {
+    use crate::{
+        provider::{
+            connection::{StoredSecret, StoredValue},
+            github::{GITHUB_TOKEN, GitHubConfig},
+        },
+        vault::{
+            DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreKind,
+            opening::{Unopened, open_connection},
+            sealed::{Binding, Unopenable, seal},
+        },
+    };
+    let key = DataKey::from_slice(&[1; KEY_LEN]).unwrap();
+    let self_hosted = Binding::of(
+        &Source::Github,
+        &ConnectionValues::new(
+            [(
+                "GITHUB_URL".to_owned(),
+                Some("https://ghe.example.test".to_owned()),
+            )]
+            .into(),
+        ),
+    )
+    .unwrap();
+    let sealed = seal(
+        &key,
+        StoreKind::Os,
+        GITHUB_TOKEN,
+        &self_hosted,
+        "github-test-0000",
+    )
+    .unwrap();
+    let values = ConnectionValues::stored(
+        [(
+            "GITHUB_TOKEN".to_owned(),
+            Some(StoredValue::Sealed(StoredSecret::Sealed(sealed))),
+        )]
+        .into(),
+    );
+    let connection = Connection::new(
+        "github/work".parse().unwrap(),
+        "Work",
+        ConnectionLocation::Local,
+        values,
+    );
+    let file: Arc<dyn SecretStore> = Arc::new(MemoryStore::new(StoreKind::File));
+    let secrets = Secrets::with_stores(
+        FrontEnd::Desktop,
+        Some((
+            Arc::new(MemoryStore::holding(StoreKind::Os, key)) as Arc<dyn SecretStore>,
+            None,
+        )),
+        (file, None),
+    );
+
+    let unopened = open_connection(&Source::Github, connection.values(), &secrets)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            unopened,
+            Unopened::Unopenable {
+                why: Unopenable::OtherAddress,
+                ..
+            }
+        ),
+        "{unopened:?}"
+    );
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = ProviderRuntime::inspect(
+        Arc::new(TestProvider {
+            supported_os: &[SupportedOs::Windows, SupportedOs::Macos, SupportedOs::Linux],
+            requirements: GitHubConfig::binding().requirements,
+            startup_result: ProviderCheckResult::available(),
+            calls: Arc::clone(&calls),
+        }),
+        &connection,
+        &secrets,
+    )
+    .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.info().problem, Some(ProviderProblem::NotConfigured));
+    assert!(!runtime.usable());
+}
+
+/// Jira's URL has no default: unset, it is still a missing required key.
+#[test]
+fn an_unset_jira_url_is_still_missing() {
+    use crate::provider::jira::JiraConfig;
+    let requirements = JiraConfig::binding().requirements;
+    let values =
+        ConnectionValues::new([("JIRA_TOKEN".to_owned(), Some("jira-test".to_owned()))].into());
+    let context = ProviderContext::resolve(&values, requirements);
+    assert_eq!(
+        context.missing_required_keys(requirements),
+        vec!["JIRA_URL"]
+    );
+}

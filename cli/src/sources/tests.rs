@@ -2,7 +2,13 @@ use std::collections::VecDeque;
 
 use activity_log_core::{
     model::{ConnectionId, ProviderFixAction, ProviderInfo, ProviderStatus, Source, WebFixAction},
-    provider::{connection::Connection, jira::JIRA_INSECURE, provider_config::ConfigSource},
+    provider::{
+        connection::Connection,
+        github::{GITHUB_TOKEN, GITHUB_URL},
+        gitlab::{GITLAB_TOKEN, GITLAB_URL},
+        jira::JIRA_INSECURE,
+        provider_config::ConfigSource,
+    },
     settings::ConfigFile,
 };
 
@@ -15,6 +21,7 @@ use super::{
 #[derive(Default)]
 struct Script {
     answers: VecDeque<&'static str>,
+    questions: Vec<String>,
     secret_questions: Vec<String>,
 }
 
@@ -22,6 +29,7 @@ impl Script {
     fn new(answers: &[&'static str]) -> Self {
         Self {
             answers: answers.iter().copied().collect(),
+            questions: Vec::new(),
             secret_questions: Vec::new(),
         }
     }
@@ -29,6 +37,7 @@ impl Script {
 
 impl Prompt for Script {
     fn ask(&mut self, question: &str, secret: bool) -> anyhow::Result<String> {
+        self.questions.push(question.to_string());
         if secret {
             self.secret_questions.push(question.to_string());
         }
@@ -84,6 +93,44 @@ fn adds_a_connection_and_asks_for_its_values() {
             "token (password, required): "
         ]
     );
+}
+
+/// A URL with a default says so, and Enter keeps it unset: nothing is written for it, and the
+/// connection reads the public server.
+#[test]
+fn enter_for_a_defaulted_url_writes_nothing() {
+    for (source, url, token, answers, default) in [
+        (
+            Source::Github,
+            GITHUB_URL,
+            GITHUB_TOKEN,
+            &["", "ghp-test"][..],
+            "https://github.com",
+        ),
+        (
+            Source::Gitlab,
+            GITLAB_URL,
+            GITLAB_TOKEN,
+            &["", "glpat-test", "jane"][..],
+            "https://gitlab.com",
+        ),
+    ] {
+        let mut file = ConfigFile::parse("config.toml", b"").unwrap();
+        let mut script = Script::new(answers);
+
+        let values = ask_values(&source, &mut script).unwrap();
+        assert_eq!(
+            script.questions[0],
+            format!("url (url, Enter for {default}): ")
+        );
+        assert!(values.iter().all(|(key, _)| *key != url));
+        let id = add(&mut file, &source, Some("Work"), None, &values).unwrap();
+        assert_eq!(value(&file, &id.to_string(), url.name), None);
+        assert_eq!(
+            value(&file, &id.to_string(), token.name).as_deref(),
+            Some(answers[1])
+        );
+    }
 }
 
 #[test]

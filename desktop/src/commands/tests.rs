@@ -716,7 +716,7 @@ fn a_draft_saved_into_a_source_added_again_changes_the_one_created() {
 
 /// A token for a connection without an address is refused at its field by the check and as
 /// `invalidRequest` by the save, with the OS store holding a key: it is never written as plain
-/// text.
+/// text. Jira's URL has no default.
 #[test]
 fn a_token_without_an_address_is_refused() {
     use std::sync::Arc;
@@ -725,7 +725,7 @@ fn a_token_without_an_address_is_refused() {
         DataKey, FrontEnd, MemoryStore, SecretStore, Secrets, StoreKind,
     };
 
-    let text = "[[gitlab]]\nname = \"new\"\nlabel = \"New\"\n";
+    let text = "[[jira]]\nname = \"new\"\nlabel = \"New\"\n";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, text).unwrap();
@@ -739,8 +739,8 @@ fn a_token_without_an_address_is_refused() {
         Secrets::with_stores(FrontEnd::Desktop, Some((os, None)), (file, None)),
     );
     let request = serde_json::json!({
-        "connection": { "source": "gitlab", "name": "new" },
-        "values": [{ "key": "GITLAB_TOKEN", "value": "glpat-test-0000" }],
+        "connection": { "source": "jira", "name": "new" },
+        "values": [{ "key": "JIRA_TOKEN", "value": "jira-test-0000" }],
         "basedOn": snapshot_revision(&state),
     });
 
@@ -755,7 +755,7 @@ fn a_token_without_an_address_is_refused() {
 
     assert_eq!(
         issues[0]["field"],
-        serde_json::json!({ "kind": "value", "key": "GITLAB_TOKEN" })
+        serde_json::json!({ "kind": "value", "key": "JIRA_TOKEN" })
     );
     assert_eq!(issues[0]["problem"], "invalid");
     assert_eq!(refused.kind, BackendErrorKind::InvalidRequest);

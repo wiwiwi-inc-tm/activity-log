@@ -4,8 +4,8 @@ use crate::provider::fix_action::credential::{
 
 crate::provider_config! {
     pub struct GitHubConfig {
-        pub url => GITHUB_URL "GitHub URL": Url [account, binds]
-            placeholder "https://github.com" check GitHubWebUrl,
+        pub url => GITHUB_URL "GitHub URL": Url = "https://github.com" [account, binds]
+            check GitHubWebUrl,
         pub token => GITHUB_TOKEN "GitHub Token": Password [account],
     }
 }

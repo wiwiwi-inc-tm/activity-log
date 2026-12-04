@@ -183,7 +183,7 @@ fn draft_field_fix(
         {
             return None;
         }
-        Some(key) => drafted.values().get(key.name),
+        Some(key) => drafted.values().effective(key),
         None => None,
     };
     Some(ProviderConfigFieldFixDto {
