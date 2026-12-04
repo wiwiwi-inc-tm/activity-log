@@ -8,8 +8,13 @@ import {
   type SourceDraft,
   draftOf,
   formOf,
+  isSwitchOn,
   sameDraft,
   saveRequestOf,
+  type SingleField,
+  switchInput,
+  type ValueEdit,
+  valueEditOf,
 } from './source-draft-request'
 
 const fields: ProviderConfigFieldStateDto[] = [
@@ -149,5 +154,62 @@ describe('drafts and the requests they make', () => {
     expect(sameDraft(draft, { ...draft, lists: { projects: { kind: 'reset' } } })).toBe(false)
     // The same edits against another snapshot are another draft: its check and its save differ.
     expect(sameDraft(draft, { ...draft, basedOn: 'r2' })).toBe(false)
+  })
+})
+
+describe("a bool field's switch", () => {
+  /** A `JIRA_INSECURE` field as the backend sends it: its saved text and what it reads as. */
+  const insecure = (value: string | undefined, readsAs?: boolean): SingleField => ({
+    key: 'JIRA_INSECURE',
+    label: 'Jira Insecure',
+    required: false,
+    shape: 'single',
+    valueType: 'bool',
+    isSet: value !== undefined,
+    value,
+    ...(readsAs === undefined ? {} : { readsAs }),
+  })
+  const edit = (field: SingleField, on: boolean): ValueEdit =>
+    valueEditOf(field, switchInput(field, on))
+
+  it('shows on only for what the switch writes', () => {
+    expect(isSwitchOn(switchInput(insecure(undefined), true))).toBe(true)
+    expect(isSwitchOn(switchInput(insecure(undefined), false))).toBe(false)
+    expect(isSwitchOn(undefined)).toBe(false)
+  })
+
+  it('shows a saved value as the backend reads it', () => {
+    for (const [saved, readsAs, on] of [
+      [' TRUE ', true, true],
+      ['false', false, false],
+      ['yes', undefined, false],
+      [undefined, undefined, false],
+    ] as const) {
+      const form = formOf({
+        connection: { source: 'jira', name: 'work' },
+        label: 'Work',
+        fields: [insecure(saved, readsAs)],
+      })
+      expect(isSwitchOn(form.values['JIRA_INSECURE'])).toBe(on)
+    }
+  })
+
+  it('on stores true, unless the value already reads as true', () => {
+    expect(edit(insecure(' TRUE ', true), true)).toEqual({ kind: 'untouched' })
+    for (const field of [insecure(undefined), insecure('false', false), insecure('yes')]) {
+      expect(edit(field, true)).toEqual({ kind: 'replace', value: 'true' })
+    }
+  })
+
+  it('off clears a true, leaves unset or false as saved, and repairs a value that does not read', () => {
+    expect(edit(insecure('true', true), false)).toEqual({ kind: 'clear' })
+    expect(edit(insecure('yes'), false)).toEqual({ kind: 'clear' })
+    for (const field of [
+      insecure(undefined),
+      insecure('false', false),
+      insecure(' False ', false),
+    ]) {
+      expect(edit(field, false)).toEqual({ kind: 'untouched' })
+    }
   })
 })

@@ -214,6 +214,7 @@ fn saves_values_and_labels_of_one_connection() {
         ProviderConfigFieldValueDto::Single {
             value_type: ProviderConfigValueTypeDto::Url,
             value: Some("https://gitlab.example.com".to_string()),
+            reads_as: None,
         }
     );
     let refused = |request| apply(&mut file("[[gitlab]]\n"), &request).unwrap_err().kind;
@@ -1151,4 +1152,35 @@ fn a_jira_email_with_a_colon_is_an_issue_at_the_email() {
     );
     assert_eq!(normalize(key, Submitted::Text("   ")), Ok(None));
     assert!(problem(Source::Jira, "JIRA_EMAIL", "review:alias@example.org").is_some());
+}
+
+/// A `bool` field says what its value reads as, so the settings' switch needs no reading of
+/// its own: unset and a value that does not read say nothing, and the readers take both as
+/// `false`.
+#[test]
+fn a_bool_field_says_what_it_reads_as() {
+    for (saved, reads_as) in [
+        ("", None),
+        ("insecure = 'true'\n", Some(true)),
+        ("insecure = ' TRUE '\n", Some(true)),
+        ("insecure = 'false'\n", Some(false)),
+        ("insecure = 'yes'\n", None),
+    ] {
+        let read = file(&format!(
+            "[[jira]]\nname = 'work'\nurl = 'https://jira.example.org'\n{saved}"
+        ));
+        let state = connection_state(&read, "jira/work");
+        let ProviderConfigFieldValueDto::Single {
+            reads_as: found, ..
+        } = field(&state, "JIRA_INSECURE")
+        else {
+            panic!("expected a single value");
+        };
+        assert_eq!(found, reads_as, "{saved:?}");
+        let ProviderConfigFieldValueDto::Single { reads_as: url, .. } = field(&state, "JIRA_URL")
+        else {
+            panic!("expected a single value");
+        };
+        assert_eq!(url, None);
+    }
 }

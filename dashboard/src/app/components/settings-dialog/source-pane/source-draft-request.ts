@@ -98,6 +98,30 @@ export function valueEditOf(field: SingleField, drafted: string | null | undefin
   return value === '' ? { kind: 'clear' } : { kind: 'replace', value }
 }
 
+/** What a `bool` field's switch writes when on: the stored form of `true`. */
+const SWITCH_ON = 'true'
+/** What it writes when off: nothing, which clears the value; unset reads as `false`. */
+const SWITCH_OFF = ''
+
+/**
+ * Whether a `bool` field's input shows its switch on. The input holds what the switch wrote, or
+ * the saved value, shown as `SWITCH_ON` where the backend read it as `true` (`readsAs`), so
+ * nothing here reads a bool.
+ */
+export function isSwitchOn(drafted: string | null | undefined): boolean {
+  return drafted === SWITCH_ON
+}
+
+/**
+ * The input a `bool` field's switch sets. On stores `true`. Off clears the value, unless the
+ * backend read the saved value as `false`, which stays as saved: off asks for no edit there. A
+ * saved value that does not read (`yes`) is cleared, which repairs it.
+ */
+export function switchInput(field: SingleField, on: boolean): string {
+  if (on) return SWITCH_ON
+  return field.shape === 'single' && field.readsAs === false ? initialValueFor(field) : SWITCH_OFF
+}
+
 /** The edit a list's rows make, or its reset. */
 export function listEditOf(
   field: ListField,
@@ -212,10 +236,9 @@ function requestValue(
 }
 
 function initialValueFor(field: SingleField): string {
-  const value = field.shape === 'single' ? (field.value ?? '') : ''
-  if (field.valueType !== 'bool') return value
-  const normalized = value.trim().toLowerCase()
-  return normalized === 'true' || normalized === 'false' ? normalized : value
+  if (field.shape !== 'single') return ''
+  // A `bool` read as `true` shows as what the switch writes, so a saved `TRUE` is no edit.
+  return field.readsAs === true ? SWITCH_ON : (field.value ?? '')
 }
 
 /** Trimmed, without blank rows: what the backend would store. */
