@@ -121,7 +121,7 @@ fn the_first_typed_cause_names_the_problem() {
 /// one that ran out of time: never `timedOut`, which is a slow server.
 #[test]
 fn a_store_that_gave_no_key_is_secret_unavailable() {
-    use crate::secrets::{StoreError, StoreErrorKind};
+    use crate::vault::{StoreError, StoreErrorKind};
     for kind in [
         StoreErrorKind::Unavailable,
         StoreErrorKind::Refused,

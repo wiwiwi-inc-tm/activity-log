@@ -167,7 +167,7 @@ async fn missing_required_config_skips_startup_check() {
             calls: Arc::clone(&calls),
         }),
         &test_connection(TestConfigSource::default()),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -196,7 +196,7 @@ async fn unsupported_os_is_derived_from_provider_metadata() {
             calls: Arc::clone(&calls),
         }),
         &test_connection(TestConfigSource::default()),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -226,7 +226,7 @@ async fn startup_check_runs_with_resolved_config() {
             calls: Arc::clone(&calls),
         }),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -256,7 +256,7 @@ async fn invalid_typed_config_skips_startup_check() {
             calls: Arc::clone(&calls),
         }),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -289,7 +289,7 @@ async fn strict_bool_config_rejects_non_true_false_values() {
             calls: Arc::clone(&calls),
         }),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -383,7 +383,7 @@ async fn typed_config_is_available_in_startup_check() {
             calls: Arc::clone(&calls),
         }),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -537,7 +537,7 @@ async fn git_provider_is_unavailable_when_no_repositories_are_found() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitProvider),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -561,7 +561,7 @@ async fn git_wsl_connection_off_windows_is_unsupported() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitProvider),
         &connection,
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -587,7 +587,7 @@ async fn git_provider_names_a_folder_it_may_not_read() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitProvider),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -609,7 +609,7 @@ async fn git_provider_is_available_when_a_repository_can_be_opened() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitProvider),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -630,7 +630,7 @@ async fn git_provider_is_unavailable_when_discovered_repositories_are_invalid() 
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitProvider),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -710,7 +710,7 @@ async fn git_provider_accepts_quoted_paths_from_windows_copy_as_path() {
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitProvider),
         &test_connection(config),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -933,7 +933,7 @@ async fn cached_runtime(
     let runtime = ProviderRuntime::inspect(
         Arc::new(adapter),
         &connection,
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     assert!(runtime.usable());
@@ -995,7 +995,7 @@ async fn a_nameless_github_answer_never_starts_collection() {
     let runtime = ProviderRuntime::inspect(
         crate::provider::adapter(&Source::Github).clone(),
         &connection,
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     let report = crate::collect_runtimes(last_week(), std::slice::from_ref(&runtime)).await;
@@ -1612,7 +1612,7 @@ fn no_declared_secret_reaches_a_fingerprint_the_snapshot_or_debug() {
             &[connection],
             &current_os(),
             "r1".to_string(),
-            &crate::secrets::Secrets::none(),
+            &crate::vault::Secrets::none(),
         );
         let json = serde_json::to_string(&snapshot).unwrap();
         assert!(json.contains("\"connection\""), "{json}");
@@ -1695,9 +1695,9 @@ impl ProviderAdapter for OpenedTokenCheck {
 }
 
 /// A GitLab connection whose token is sealed with `key` for its URL.
-fn sealed_gitlab(key: &crate::secrets::DataKey) -> Connection {
+fn sealed_gitlab(key: &crate::vault::DataKey) -> Connection {
     use crate::provider::connection::{StoredSecret, StoredValue};
-    use crate::secrets::{StoreKind, sealed};
+    use crate::vault::{StoreKind, sealed};
     let mut values = std::collections::BTreeMap::new();
     for (name, value) in [
         ("GITLAB_URL", "https://gitlab.example.test"),
@@ -1732,9 +1732,7 @@ fn sealed_gitlab(key: &crate::secrets::DataKey) -> Connection {
 /// the check gets the opened token.
 #[tokio::test(start_paused = true)]
 async fn a_sealed_token_is_opened_before_the_check_timeout_starts() {
-    use crate::secrets::{
-        DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreKind,
-    };
+    use crate::vault::{DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreKind};
     let key = DataKey::from_slice(&[1; KEY_LEN]).unwrap();
     let os = Arc::new(MemoryStore::holding(StoreKind::Os, key.clone()));
     let gate = os.hold_reads();
@@ -1764,7 +1762,7 @@ async fn a_sealed_token_is_opened_before_the_check_timeout_starts() {
 /// checked again, without running its check.
 #[tokio::test]
 async fn a_token_without_its_key_is_secret_unavailable() {
-    use crate::secrets::{
+    use crate::vault::{
         DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreCall, StoreErrorKind,
         StoreKind,
     };

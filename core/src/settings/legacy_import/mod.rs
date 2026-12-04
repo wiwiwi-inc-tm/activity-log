@@ -27,7 +27,7 @@ use crate::{
         LegacySource, LegacyStoreWait, SupportedOs,
     },
     profile::{self, Profile},
-    secrets::{FrontEnd, Interaction, Secrets, StoreErrorKind},
+    vault::{FrontEnd, Interaction, Secrets, StoreErrorKind},
 };
 
 mod files;

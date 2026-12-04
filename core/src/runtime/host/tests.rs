@@ -151,7 +151,7 @@ impl World {
                 source: connection.source().clone(),
                 world: world.clone(),
             });
-            start_check_with(adapter, connection, &crate::secrets::Secrets::none())
+            start_check_with(adapter, connection, &crate::vault::Secrets::none())
         })
     }
 }
@@ -396,7 +396,7 @@ fn host_of(world: &Arc<World>, connections: &[Connection]) -> (Host, Spawned) {
     let (spawner, spawned) = spawner();
     let host = Host::build_with(
         None,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         world.starter(),
         planned_collector(),
         spawner,
@@ -430,7 +430,7 @@ async fn provider_fix_actions_follow_the_displayed_check_or_collection_outcome()
         let (spawner, mut spawned) = spawner();
         let host = Host::build_with(
             None,
-            crate::secrets::Secrets::none(),
+            crate::vault::Secrets::none(),
             world.starter(),
             planned_collector(),
             spawner,
@@ -567,7 +567,7 @@ fn host_at(path: &Path, world: &Arc<World>) -> (Host, Spawned) {
     let (spawner, spawned) = spawner();
     let host = Host::build_with(
         Some(path.to_path_buf()),
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         world.starter(),
         planned_collector(),
         spawner,
@@ -737,7 +737,7 @@ async fn an_edit_answers_its_new_connections_checking_even_when_their_checks_end
         Some(path),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -990,7 +990,7 @@ async fn work_is_handed_over_with_no_lock_held_and_ends_after_it_shows() {
     let world = World::shared();
     let host = Host::build_with(
         Some(path.clone()),
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         world.starter(),
         planned_collector(),
         spawner,
@@ -1027,7 +1027,7 @@ async fn an_edit_whose_caller_went_away_is_still_installed() {
         Some(path),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1059,7 +1059,7 @@ async fn a_save_that_writes_nothing_installs_what_another_writer_wrote() {
         Some(path.clone()),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1097,7 +1097,7 @@ async fn an_edit_without_a_settings_location_fails() {
         None,
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1245,7 +1245,7 @@ async fn a_label_edit_after_a_failed_run_runs_whole() {
     let (spawner, mut spawned) = spawner();
     let host = Host::build_with(
         Some(path.clone()),
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         world.starter(),
         collector,
         spawner,
@@ -1297,7 +1297,7 @@ async fn a_shared_commit_follows_the_first_git_table() {
         Some(path.clone()),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1486,7 +1486,7 @@ async fn an_outside_edit_is_installed_within_one_look() {
         Some(path.clone()),
         spawner,
         BadConfig::StartEmpty,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1516,7 +1516,7 @@ async fn a_change_still_being_written_is_installed_once_complete() {
         Some(path.clone()),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1621,7 +1621,7 @@ async fn a_file_that_does_not_parse_is_logged_once_and_the_last_good_config_stay
         Some(path.clone()),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1650,7 +1650,7 @@ async fn a_file_that_cannot_be_read_is_tried_again_and_installed_once_it_can() {
         Some(path.clone()),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1687,7 +1687,7 @@ async fn a_file_that_does_not_parse_fails_the_server_and_starts_the_app_empty() 
             Some(path.clone()),
             failing,
             BadConfig::Fail,
-            crate::secrets::Secrets::none(),
+            crate::vault::Secrets::none(),
             FixSurface::Web,
         )
         .err()
@@ -1701,7 +1701,7 @@ async fn a_file_that_does_not_parse_fails_the_server_and_starts_the_app_empty() 
         Some(path.clone()),
         spawner,
         BadConfig::StartEmpty,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -1725,7 +1725,7 @@ async fn after_shutdown_nothing_holds_the_spawner_or_watches_the_file() {
         Some(path),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -2013,7 +2013,7 @@ async fn a_watcher_waiting_for_the_config_lock_at_shutdown_installs_nothing() {
         Some(path.clone()),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -2042,7 +2042,7 @@ async fn an_edit_after_shutdown_installs_nothing() {
         Some(path),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -2068,7 +2068,7 @@ async fn an_edit_written_before_shutdown_installs_nothing_after_it() {
         Some(path),
         spawner,
         BadConfig::Fail,
-        crate::secrets::Secrets::none(),
+        crate::vault::Secrets::none(),
         FixSurface::Web,
     )
     .unwrap();
@@ -2360,7 +2360,7 @@ async fn shutdown_stops_an_annotation_under_way() {
 async fn the_providers_say_where_new_secrets_are_sealed() {
     use crate::{
         model::{OsStoreState, SecretStoreInfo},
-        secrets::{
+        vault::{
             FrontEnd, MemoryStore, SecretStore, Secrets, StoreCall, StoreErrorKind, StoreKind,
         },
     };

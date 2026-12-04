@@ -37,7 +37,7 @@ fn connection_state(file: &ConfigFile, id: &str) -> ProviderConfigConnectionStat
         &connections(file),
         &OS,
         "r1".to_string(),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .connections
     .into_iter()
@@ -97,7 +97,7 @@ fn fields_are_labelled_as_their_keys_declare() {
         &connections(&file),
         &OS,
         "r1".to_string(),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .connections
     .into_iter()
@@ -121,7 +121,7 @@ fn snapshot_lists_kinds_and_connections() {
         &connections(&file("")),
         &OS,
         "r1".to_string(),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     );
     assert!(empty.connections.is_empty());
     let gitlab = empty
@@ -139,7 +139,7 @@ fn snapshot_lists_kinds_and_connections() {
         &[],
         &SupportedOs::Linux,
         "r1".to_string(),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     );
     let outlook = on_linux
         .kinds
@@ -157,7 +157,7 @@ fn snapshot_lists_kinds_and_connections() {
         &connections(&file("[[git]]\n")),
         &OS,
         "r1".to_string(),
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     );
     assert_eq!(
         snapshot.connections[0].connection,
@@ -357,7 +357,7 @@ fn debug_output_of_a_settings_snapshot_shows_no_url_query() {
             &connections(&file),
             &OS,
             "r1".to_string(),
-            &crate::secrets::Secrets::none()
+            &crate::vault::Secrets::none()
         )
     );
 
@@ -590,7 +590,7 @@ async fn a_secret_shows_how_it_is_stored() {
 
     use crate::{
         model::{SecretStoreKindDto, SecretStoredDto},
-        secrets::{DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreKind},
+        vault::{DataKey, FrontEnd, KEY_LEN, MemoryStore, SecretStore, Secrets, StoreKind},
     };
 
     // Sealed with [1; 64] for https://gitlab.example.test (the pinned vector).

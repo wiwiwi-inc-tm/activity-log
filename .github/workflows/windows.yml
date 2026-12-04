@@ -9,7 +9,7 @@
 # (Actions › Windows › Run workflow, or `gh workflow run windows.yml --ref
 # <branch>`) before merging a change to Windows-gated code: the modules with
 # `cfg(windows)` or `target_os = "windows"` code, file and path handling
-# (`platform`, `settings`, `cache`, `secrets`), the desktop crate, dependencies.
+# (`platform`, `settings`, `cache`, `vault`), the desktop crate, dependencies.
 name: Windows
 
 on:

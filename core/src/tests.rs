@@ -144,7 +144,7 @@ async fn git_connections_share_emails_and_entries_name_their_connection() {
             git_connection("default", work.path()),
             git_connection("side", side.path()),
         ],
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     assert!(runtimes.iter().all(|runtime| runtime.usable()));
@@ -203,7 +203,7 @@ async fn a_commit_in_two_clones_is_listed_once() {
             git_connection("original", original.path()),
             git_connection("clones", clones.path()),
         ],
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 
@@ -338,12 +338,8 @@ async fn fake_runtimes(release: &Arc<Notify>, names: &[&str]) -> Vec<ProviderRun
             ConnectionValues::default(),
         );
         runtimes.push(
-            ProviderRuntime::inspect(
-                adapter.clone(),
-                &connection,
-                &crate::secrets::Secrets::none(),
-            )
-            .await,
+            ProviderRuntime::inspect(adapter.clone(), &connection, &crate::vault::Secrets::none())
+                .await,
         );
     }
     runtimes
@@ -465,7 +461,7 @@ async fn git_commits_appear_once_their_email_is_found() {
             git_connection("side", side.path()),
             git_connection("work", work.path()),
         ],
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     let checked = Arc::new(Notify::new());
@@ -620,7 +616,7 @@ async fn a_commit_two_clones_of_one_connection_hold_is_not_numbered() {
     }
     let runtimes = inspect_provider_runtimes_with(
         &[git_connection("both-clones", parent.path())],
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
 

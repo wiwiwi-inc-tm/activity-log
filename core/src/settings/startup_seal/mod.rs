@@ -7,7 +7,7 @@ use std::{path::Path, time::Duration};
 use super::{ConfigFile, Precondition, edit_config};
 use crate::{
     diagnostics,
-    secrets::{Interaction, Secrets},
+    vault::{Interaction, Secrets},
 };
 
 #[cfg(test)]

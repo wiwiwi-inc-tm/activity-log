@@ -1,7 +1,7 @@
 use std::{fs, sync::Arc};
 
 use super::{StartupSeal, seal_without_asking};
-use crate::secrets::{
+use crate::vault::{
     FrontEnd, Interaction, MemoryStore, SecretStore, Secrets, StoreCall, StoreCalls,
     StoreErrorKind, StoreKind,
 };

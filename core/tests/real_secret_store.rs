@@ -4,7 +4,7 @@
 //! the tests' own, never the config key. Anywhere else the store refuses to be built and the
 //! tests fail saying why, so they never touch a developer's keychain.
 
-use activity_log_core::secrets::{Created, DataKey, Interaction, Lookup, OsStore, SecretStore};
+use activity_log_core::vault::{Created, DataKey, Interaction, Lookup, OsStore, SecretStore};
 
 fn store() -> OsStore {
     OsStore::for_real_store_tests().unwrap_or_else(|refusal| {
@@ -72,7 +72,7 @@ async fn the_store_reads_creates_once_and_never_overwrites() {
 #[tokio::test]
 #[ignore = "run by CI without a session bus"]
 async fn without_a_session_bus_the_store_is_unavailable() {
-    use activity_log_core::secrets::StoreErrorKind;
+    use activity_log_core::vault::StoreErrorKind;
 
     let store = store();
     for err in [

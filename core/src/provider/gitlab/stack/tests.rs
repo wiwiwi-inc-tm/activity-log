@@ -809,7 +809,7 @@ async fn runtime(server: &TestServer, name: &str) -> ProviderRuntime {
     let runtime = ProviderRuntime::inspect(
         Arc::new(GitLabProvider),
         &connection,
-        &crate::secrets::Secrets::none(),
+        &crate::vault::Secrets::none(),
     )
     .await;
     assert!(runtime.usable(), "{:?}", runtime.info().reason);

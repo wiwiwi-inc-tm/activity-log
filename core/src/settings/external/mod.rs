@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     provider::provider_registry,
-    secrets::{Sealer, StoreError},
+    vault::{Sealer, StoreError},
 };
 
 mod editor;

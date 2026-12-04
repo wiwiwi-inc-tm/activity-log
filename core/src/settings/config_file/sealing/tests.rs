@@ -1,5 +1,5 @@
 use super::Sealed;
-use crate::{provider::gitlab::GITLAB_TOKEN, secrets::sealed::SealError, settings::EditError};
+use crate::{provider::gitlab::GITLAB_TOKEN, settings::EditError, vault::sealed::SealError};
 
 /// A secret the writer brought that the cipher refuses fails the edit with the `SealError`
 /// itself in its chain; one the file held already only stays as it was.

@@ -17,7 +17,7 @@ use crate::{
         remote_api::test_server::{Reply, Request, TestServer},
         remote_error::{ApiError, OAuthRefusal, QueryAnswer},
     },
-    secrets::Secrets,
+    vault::Secrets,
 };
 
 use super::{

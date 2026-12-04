@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use crate::secrets::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
+use crate::vault::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod fallback;
@@ -197,7 +197,7 @@ fn key_of(bytes: &[u8]) -> Result<Lookup, StoreError> {
             StoreError::failed(anyhow::anyhow!(
                 "The config key item holds {} bytes, not {}",
                 bytes.len(),
-                crate::secrets::KEY_LEN
+                crate::vault::KEY_LEN
             ))
         })
 }

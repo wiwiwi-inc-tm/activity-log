@@ -21,8 +21,8 @@ use crate::{
     provider::{
         ProviderRuntime, connection::Connection, current_os, fix_action::FixSurface, start_check,
     },
-    secrets::Secrets,
     settings::warn_no_location,
+    vault::Secrets,
 };
 
 mod check;

@@ -10,11 +10,11 @@ use activity_log_core::{
     },
     provider::current_os,
     runtime::{answer_collect, answer_recheck},
-    secrets::{Interaction, Sealer},
     settings::{
         ConfigEditError, ConfigFile, Conflict, EditError, Precondition,
         view::{apply_add, apply_save, build_snapshot, check_save, save_changes, touched_fields},
     },
+    vault::{Interaction, Sealer},
 };
 use std::path::Path;
 

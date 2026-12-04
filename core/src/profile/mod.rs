@@ -91,7 +91,7 @@ pub fn init(explicit_config: Option<&Path>) -> Result<Profile, UnknownProfile> {
             format!(
                 "Using the dev profile: settings in {}, secrets in a key file at {}",
                 shown(crate::settings::ConfigFile::resolve_path(explicit_config).as_deref()),
-                shown(crate::secrets::KeyFileStore::default_path().as_deref()),
+                shown(crate::vault::KeyFileStore::default_path().as_deref()),
             ),
         ),
         (Chosen::Profile(_), Profile::Installed) => {}

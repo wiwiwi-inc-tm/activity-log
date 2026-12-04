@@ -179,7 +179,7 @@ pub fn problem_of(err: &anyhow::Error) -> Option<ClassifiedProblem> {
             return Some(ClassifiedProblem::plain(ProviderProblem::NotConfigured));
         }
         // The key store gave no key, whatever it took: never a slow server or a timeout.
-        if cause.is::<crate::secrets::StoreError>() {
+        if cause.is::<crate::vault::StoreError>() {
             return Some(ClassifiedProblem::plain(ProviderProblem::SecretUnavailable));
         }
         apple_script_problem(cause)

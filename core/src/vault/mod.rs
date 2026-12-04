@@ -426,7 +426,7 @@ impl Secrets {
     }
 
     /// The key a writer seals new secrets with, read again from the store this front end
-    /// seals with (`secrets/choice`), and created there over a definite absence: then
+    /// seals with (`vault/choice`), and created there over a definite absence: then
     /// `orphans(kind)` counts the file's values sealed with that store, which no key here
     /// opens any more, and one warning says how many must be entered again. Where the OS
     /// store is missing the CLI falls back to the key file, saying so once; the desktop app

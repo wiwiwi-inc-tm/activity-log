@@ -13,11 +13,11 @@ use crate::{
         connection::{StoredSecret, StoredValue},
         current_os,
     },
-    secrets::{
+    settings::ConfigFile,
+    vault::{
         DataKey, FrontEnd, Interaction, MemoryStore, SecretStore, Secrets, StoreCall,
         StoreErrorKind, StoreKind,
     },
-    settings::ConfigFile,
 };
 
 const TOKEN: &str = "glpat-test-0000";

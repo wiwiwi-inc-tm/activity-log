@@ -13,7 +13,7 @@ use anyhow::anyhow;
 use security_framework::os::macos::{keychain::SecKeychain, passwords::find_generic_password};
 
 use super::{ItemName, Place, Status, key_of, macos_status};
-use crate::secrets::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
+use crate::vault::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
 
 const SERVICE: &str = "Activity Log";
 

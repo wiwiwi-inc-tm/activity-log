@@ -14,7 +14,7 @@ use windows::{
 };
 
 use super::{ItemName, Place, Status, key_of, windows_status};
-use crate::secrets::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
+use crate::vault::{Created, DataKey, Interaction, Lookup, StoreError, StoreErrorKind};
 
 fn target(name: ItemName) -> Vec<u16> {
     let name = match name {
