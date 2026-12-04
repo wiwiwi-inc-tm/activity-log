@@ -144,7 +144,7 @@
                 </div>
               } @else {
                 <div class="config-control-row">
-                  @if (field.valueType === 'bool') {
+                  @if (field.shape === 'bool') {
                     <!-- Off is unset (false); on stores `true`. The label's `for` names the switch's button. -->
                     <mat-slide-toggle
                       hideIcon
@@ -152,7 +152,7 @@
                       [aria-labelledby]="fieldId(field) + '-label'"
                       [aria-describedby]="fieldError(field.key) ? fieldId(field) + '-error' : ''"
                       [checked]="switchOn(field)"
-                      [disabled]="draftForm[field.key]().disabled()"
+                      [disabled]="savingConfig()"
                       (change)="setSwitch(field, $event.checked)"
                     />
                   } @else {

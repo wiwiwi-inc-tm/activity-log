@@ -17,8 +17,17 @@ pub enum ProviderConfigFieldValueDto {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         value: Option<String>,
-        /// A `bool` value as every reader reads it (`parse_bool`); absent for another type,
-        /// and for a `bool` that is unset or does not read (which the readers take as `false`).
+    },
+    /// A `bool`, which the settings show as a switch.
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
+    Bool {
+        /// The saved text, which may not read as a `bool`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        value: Option<String>,
+        /// The value as every reader reads it (`parse_bool`); absent when it is unset or does
+        /// not read, which the readers take as `false`.
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         reads_as: Option<bool>,
@@ -54,17 +63,17 @@ impl std::fmt::Debug for ProviderConfigFieldValueDto {
                 .field("value_type", value_type)
                 .field("stored", stored)
                 .finish(),
-            Self::Single {
-                value_type,
-                value,
-                reads_as,
-            } => f
+            Self::Single { value_type, value } => f
                 .debug_struct("Single")
                 .field("value_type", value_type)
                 .field(
                     "value",
                     &value.as_deref().map(|value| shown(value_type, value)),
                 )
+                .finish(),
+            Self::Bool { value, reads_as } => f
+                .debug_struct("Bool")
+                .field("value", value)
                 .field("reads_as", reads_as)
                 .finish(),
             Self::List { item_type, items } => f

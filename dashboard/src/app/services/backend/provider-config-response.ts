@@ -58,22 +58,28 @@ export function isSettingsSnapshot(value: unknown): boolean {
             isRecord(field) &&
             typeof field['key'] === 'string' &&
             (field['fixAction'] === undefined || isWebFixAction(field['fixAction'])) &&
-            hasFittingReading(field)
+            hasFittingShape(field)
         )
     )
   )
 }
 
 /**
- * `readsAs` is what the backend reads a `bool` value as: absent, or a boolean on a single `bool`
- * field only, since the form shows a value read as `true` as its switch's on.
+ * A `bool` field comes as its own shape, with what the backend reads it as (`readsAs`, absent or
+ * a boolean), which its switch shows; a typed `single` field is never a `bool`, which the form
+ * would show as text.
  */
-function hasFittingReading(field: Record<string, unknown>): boolean {
-  const readsAs = field['readsAs']
-  if (readsAs === undefined) return true
-  return (
-    typeof readsAs === 'boolean' && field['shape'] === 'single' && field['valueType'] === 'bool'
-  )
+function hasFittingShape(field: Record<string, unknown>): boolean {
+  switch (field['shape']) {
+    case 'bool': {
+      const readsAs = field['readsAs']
+      return readsAs === undefined || typeof readsAs === 'boolean'
+    }
+    case 'single':
+      return field['valueType'] !== 'bool'
+    default:
+      return true
+  }
 }
 
 export function hasSavedSettings(value: unknown): boolean {

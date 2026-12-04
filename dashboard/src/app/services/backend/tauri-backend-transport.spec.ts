@@ -133,10 +133,10 @@ describe('TauriBackendTransport', () => {
   })
 
   const urlField = { key: 'JIRA_URL', shape: 'single', valueType: 'url' }
-  const boolField = { key: 'JIRA_INSECURE', shape: 'single', valueType: 'bool' }
+  const boolField = { key: 'JIRA_INSECURE', shape: 'bool' }
 
   it.each([{ ...boolField, readsAs: true }, { ...boolField, readsAs: false }, boolField, urlField])(
-    'reads a field reading of %j',
+    'reads a field of %j',
     async field => {
       const snapshot = { revision: 'r1', kinds: [], connections: [{ fields: [field] }] }
       mockInvoke(() => snapshot)
@@ -148,11 +148,9 @@ describe('TauriBackendTransport', () => {
   )
 
   it.each([
-    { ...urlField, readsAs: true },
-    { ...urlField, readsAs: false },
     { ...boolField, readsAs: 'true' },
-    { key: 'GIT_DIRS', shape: 'list', itemType: 'string', items: [], readsAs: true },
-  ])('rejects a field reading of %j', async field => {
+    { key: 'JIRA_INSECURE', shape: 'single', valueType: 'bool', value: 'true' },
+  ])('rejects a field of %j', async field => {
     mockInvoke(() => ({ revision: 'r1', kinds: [], connections: [{ fields: [field] }] }))
 
     await expect(setup().call(BackendOperations.providerConfig, undefined)).rejects.toMatchObject({
