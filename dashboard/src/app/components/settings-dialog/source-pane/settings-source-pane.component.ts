@@ -50,6 +50,7 @@ import {
   type ListDrafts,
   type ListField,
   type SecretField,
+  isBoolField,
   isSecretField,
   type SingleField,
   type SourceDraft,
@@ -551,6 +552,13 @@ export class SettingsSourcePaneComponent {
   /** Whether anything differs from what is saved. */
   protected readonly dirty = computed(() => this.pendingRequest() !== null)
 
+  /** A switch is in no form, so the issue the backend reported at it holds Save here. */
+  private readonly switchesValid = computed(() =>
+    this.configFields().every(
+      field => !isBoolField(field) || this.issueAt({ kind: 'value', key: field.key }) === undefined
+    )
+  )
+
   protected readonly canSave = computed(
     () =>
       this.isDesktop &&
@@ -560,7 +568,8 @@ export class SettingsSourcePaneComponent {
       !this.conflicted() &&
       this.labelForm().valid() &&
       this.draftForm().valid() &&
-      this.listForm().valid()
+      this.listForm().valid() &&
+      this.switchesValid()
   )
 
   constructor() {

@@ -65,20 +65,20 @@ export function isSettingsSnapshot(value: unknown): boolean {
 }
 
 /**
- * A `bool` field comes as its own shape, with what the backend reads it as (`readsAs`, absent or
- * a boolean), which its switch shows; a typed `single` field is never a `bool`, which the form
- * would show as text.
+ * A field is of a shape the pane draws, and only a `bool` field says what the backend reads it as
+ * (`readsAs`, absent or a boolean), which its switch shows.
  */
 function hasFittingShape(field: Record<string, unknown>): boolean {
+  const readsAs = field['readsAs']
   switch (field['shape']) {
-    case 'bool': {
-      const readsAs = field['readsAs']
+    case 'bool':
       return readsAs === undefined || typeof readsAs === 'boolean'
-    }
     case 'single':
-      return field['valueType'] !== 'bool'
+    case 'secret':
+    case 'list':
+      return readsAs === undefined
     default:
-      return true
+      return false
   }
 }
 
