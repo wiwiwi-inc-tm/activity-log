@@ -38,10 +38,12 @@ pub fn select(
         && let Some(setup) =
             super::adapter(connection.source()).credential_setup(connection.values())
     {
-        add_hint(info, &setup.recovery_hint(problem));
-        return setup
-            .saved(connection)
-            .map(|action| ProviderFixAction::Web { action });
+        // The action carries the guide under its link; the reason carries it only without one.
+        let action = setup.saved(connection);
+        if action.is_none() {
+            add_hint(info, &setup.recovery_hint(problem));
+        }
+        return action.map(|action| ProviderFixAction::Web { action });
     }
     let cause = cause.filter(|cause| info.problem == Some(cause.problem()))?;
     if let (Source::Calendar, FixCause::FeedUnavailable(service)) = (connection.source(), cause) {
@@ -73,7 +75,13 @@ pub fn select(
 
 fn add_hint(info: &mut ProviderInfo, hint: &str) {
     let reason = info.reason.get_or_insert_with(String::new);
+    let reason_end = reason.trim_end().len();
+    reason.truncate(reason_end);
     if !reason.is_empty() {
+        // Punctuation only: the hint is a sentence of its own after the reason.
+        if !reason.ends_with(['.', '!', '?']) {
+            reason.push('.');
+        }
         reason.push(' ');
     }
     reason.push_str(hint);

@@ -347,8 +347,22 @@ pub(crate) fn list_lines(providers: &[ProviderInfo]) -> Vec<String> {
             );
             let recovery = match &info.fix_action {
                 Some(ProviderFixAction::Web {
-                    action: WebFixAction::CreateToken { url, .. },
-                }) => vec![format!("    Create token  {url}")],
+                    action:
+                        WebFixAction::CreateToken {
+                            url,
+                            instructions,
+                            classic_url,
+                        },
+                }) => match classic_url {
+                    Some(classic) => vec![
+                        format!("    Create fine-grained token  {url}"),
+                        format!("    Classic token              {classic}"),
+                    ],
+                    None => vec![format!("    Create token  {url}")],
+                }
+                .into_iter()
+                .chain([format!("    {instructions}")])
+                .collect(),
                 Some(ProviderFixAction::Web {
                     action: WebFixAction::FeedHelp { guides, recovery },
                 }) => recovery
