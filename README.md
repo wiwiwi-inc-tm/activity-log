@@ -688,6 +688,8 @@ desktop/installer/template.sh diff                         # our changes against
 desktop/installer/template.sh merge <tauri-bundler version>  # three-way merge of upstream's changes
 ```
 
+On Windows, Tauri CLI 2.13 looks for `makensis.exe` in `NSIS_PATH` or `PATH` before downloading NSIS. `NSIS_PATH` points to the directory containing the compiler.
+
 After changing the app icon, redraw the installer's icon (a frame for the logo at each display scale) and commit what the script writes:
 
 ```bash

@@ -12,8 +12,8 @@
 set -eu
 
 # The tauri-bundler our copy came from, and the @tauri-apps/cli that bundles it.
-BUNDLER=2.10.4
-CLI=2.12.4
+BUNDLER=2.11.0
+CLI=2.13.0
 
 here=$(cd "$(dirname "$0")" && pwd)
 ours="$here/installer.nsi"
