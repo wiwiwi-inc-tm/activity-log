@@ -287,6 +287,8 @@ describe('SettingsAddSourcePaneComponent', () => {
     const upcoming = within(screen.getByRole('list', { name: 'Coming soon' }))
     expect(upcoming.queryByText('GitHub')).toBeNull()
     expect(upcoming.getByText('Microsoft Teams')).toBeTruthy()
+    expect(upcoming.getByText('Confluence')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Confluence' })).toBeNull()
     expect(upcoming.queryByRole('button')).toBeNull()
 
     await userEvent.click(tile)
