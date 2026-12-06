@@ -719,7 +719,7 @@ The default token's push skips CI for the release commit and its tag. A push wit
 
 These items are in progress or planned and are not yet part of the current build:
 
-- Additional sources: Microsoft Teams, Miro, and Odoo
+- Additional sources: Microsoft Teams, Confluence, Miro, and Odoo
 
 ## Contributing
 
