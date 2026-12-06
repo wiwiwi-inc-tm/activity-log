@@ -1,0 +1,888 @@
+{
+  "topic": "Activity Log 2.0 roadmap",
+  "intent": "Bring the drafted 2.0 update (search, read, write and time tracking on sources, with agent access over MCP) up to today's code and turn it into GitHub issues an agent can implement one at a time, with a clear path instead of one bulk implementation.",
+  "created": "2026-12-06T13:42:14.940Z",
+  "terms": [
+    {
+      "term": "Collect",
+      "def": "What Activity Log does today: your own activity in a time range, as timeline entries.",
+      "avoid": [
+        "sync",
+        "import"
+      ]
+    },
+    {
+      "term": "Work item",
+      "def": "A thing in a remote system with a current state: a Jira issue, a GitLab issue or merge request, an Odoo task.",
+      "avoid": [
+        "ticket (for all sources)",
+        "entry"
+      ]
+    },
+    {
+      "term": "Time entry",
+      "def": "Time booked against a work item: a Jira worklog, a GitLab timelog, an Odoo timesheet line.",
+      "avoid": [
+        "timesheet (for all sources)"
+      ]
+    },
+    {
+      "term": "Action",
+      "def": "Something done on a work item through a connection: search, read, create, comment, update, log time.",
+      "avoid": [
+        "command",
+        "operation"
+      ]
+    },
+    {
+      "term": "Agent",
+      "def": "An AI assistant (Claude, Codex, …) that uses Activity Log through its MCP server, with its own permissions per connection.",
+      "avoid": [
+        "bot",
+        "AI user"
+      ]
+    },
+    {
+      "term": "Story",
+      "def": "One GitHub issue sized for one agent session and one pull request that ships on its own.",
+      "avoid": [
+        "task",
+        "ticket"
+      ]
+    },
+    {
+      "term": "Read phase",
+      "def": "Search and open work items in the app; time entries and the Time view come later, with the writes.",
+      "avoid": [
+        "read step (for the whole phase)"
+      ]
+    },
+    {
+      "term": "Permissions",
+      "def": "Per-connection settings for what you and the agent may do: AI access (Off, Read only, Read and prepare changes) and whether writes are on.",
+      "avoid": [
+        "allow list (in the UI)",
+        "rights"
+      ]
+    },
+    {
+      "term": "Auto",
+      "def": "Agent write level where the agent's writes apply without your confirmation; off by default, switched on per connection with a warning, every write audited and listed in Review.",
+      "avoid": [
+        "yolo (in the UI)",
+        "trusted"
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "round": 1,
+      "title": "Which of these premises do you agree with?",
+      "body": "These are claims about the problem, not choices of approach. Tick each one that is true for you; an unticked one changes the roadmap. The draft is `docs/plans/provider-actions.md` (decisions up to 2026-11-22), written before 1.0.0, Jira Cloud and the GitHub provider.",
+      "options": [
+        {
+          "k": "A",
+          "text": "2.0 is about working with the systems behind your sources (search, open, create, comment, move, log time), and an agent using it over MCP is a first-class user, not an add-on.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "mixed",
+            "steps": "na"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Small safe steps beat speed: every story ships on its own in one agent session and one pull request, and after any story the app works and can be released.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Nothing writes to another system without you confirming it in the desktop app; the agent may only ask, never write on its own.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "na"
+          }
+        }
+      ],
+      "rec": {
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "why": "All three match what the draft decided and what you asked for today (a clear step-by-step path, no bulk implementation). C is the one that costs speed: every agent write waits for you in a Review view, which is slower for repetitive bookings but keeps a wrong write from ever leaving the app."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "dont make the stories to small if we have more workaround that feature later that makes no sense",
+          "at": "2026-12-06T13:50:29.808Z"
+        },
+        {
+          "who": "agent",
+          "text": "Agreed: a story is one whole feature that ships complete, never a slice that needs a temporary workaround replaced later. The planner's draft has 68 issues; I will have them merged into fewer, feature-sized stories (one PR each, sized L where needed), and only split where both halves are useful on their own.",
+          "at": "2026-12-06T13:51:24.610Z"
+        },
+        {
+          "who": "agent",
+          "text": "Premise C ('nothing writes without you confirming') is being revised by your proposal in Q9's thread: a per-connection Auto level where the agent writes without asking. Q10 settles it; until then C holds as the default.",
+          "at": "2026-12-06T13:55:53.925Z"
+        }
+      ]
+    },
+    {
+      "id": "q2",
+      "round": 1,
+      "title": "Which shape should the 2.0 roadmap take?",
+      "body": "Three structurally different orders. The draft follows A, and its first slices are partly built on `main` (`JiraApi` and `GitLabApi`, error cleanup, `Host::action_target`). Every shape ends with the same features; what differs is what you can use first and what the early stories have to build. With A, whether time tracking or the agent comes right after the read step is its own question in a later round (the planner recommends time first, agent after the first writes).",
+      "options": [
+        {
+          "k": "A",
+          "text": "Read first, then grow: search and open work items in the app first (proving the shared action core and per-connection access on reads), then time tracking, confirmed writes and the agent over MCP in an order a later round settles.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Agent first: an MCP server over what Activity Log already has (your collected activity, sources and their status, the export) as the first slice, then search and open, then writes.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Time tracking first: Jira worklogs on the timeline and 'log this meeting as 1h on ABC-123' with confirmation as the first end-to-end slice; search, open and MCP only as far as that needs, the rest after.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "poor",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A continues what is already half built and proves the shared parts (the action core, access per connection) on reads before anything writes; the planner's refreshed plan also lands on A. Its weakest axis is early value: the first stories give you search and open in the app, not yet time booking or an agent. B gets an agent working sooner but builds the agent socket and permissions before any action exists to protect. C reaches the most useful feature first but makes the very first slice a write to Jira, the riskiest step."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "text",
+        "text": "A, in this order: read first (search and open work items in the app), then MCP read, then the write features in the app, then MCP write. Add whatever is missing in between."
+      },
+      "thread": []
+    },
+    {
+      "id": "q3",
+      "round": 2,
+      "title": "Where does time tracking go in your order?",
+      "body": "Your order (read, MCP read, writes, MCP write) does not name time tracking yet. Time has a read half (your worklogs and timelogs as time entries, a Time view with day and week totals) and a write half (log time, e.g. 'log this meeting as 1h on ABC-123'). The planner's draft (`~/activity-log-plan/v2/roadmap.md`, epic E3) treats them separately.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Split it along your order: reading time entries and the Time view join the read phase (and MCP read gets a time report); logging time is the first write in the app and the first thing an agent may request.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Keep time as its own phase after MCP write: read and log time together, once every other write and the agent are done.",
+          "ratings": {
+            "value": "poor",
+            "fit": "mixed",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Leave time tracking out of 2.0 entirely and plan it with Odoo for 2.1.",
+          "ratings": {
+            "value": "poor",
+            "fit": "mixed",
+            "risk": "good",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A keeps your order intact and puts each half where it belongs: reading worklogs is a read, logging time is a write. It also makes log time the first write, a single simple change on one issue that exercises the whole confirm path without creating anything others see in their lists. Its weakest axis is none in particular; the cost is that the read phase grows by a few stories (worklog collection and the Time view)."
+      },
+      "deps": [
+        "q2"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "i never said you should not do it all that was planned there should be in",
+          "at": "2026-12-06T13:50:29.808Z"
+        },
+        {
+          "who": "agent",
+          "text": "Understood, and my earlier text answer misread you; it is replaced by A. Nothing planned is dropped: reading your time entries and the Time view join the read phase, MCP read gets a time report, and logging time is the first write.",
+          "at": "2026-12-06T13:51:24.610Z"
+        }
+      ]
+    },
+    {
+      "id": "q4",
+      "round": 2,
+      "title": "What does 2.0 include?",
+      "body": "Since the draft, GitHub became a source and Jira Cloud joined Data Center, so the planner widened the scope. Odoo would be a new source kind with its own settings type and unverified API facts (see `~/activity-log-plan/v2/decisions.md`, D1 and D8). ⌘K and saved searches were already 'later' in the draft.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Read, time, writes and the agent for Jira, GitLab and GitHub; Odoo in 2.1; the command palette (⌘K) and saved searches later.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "A plus Odoo (timesheets read, log time) in 2.0.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "poor",
+            "steps": "mixed"
+          }
+        },
+        {
+          "k": "C",
+          "text": "A small 2.0: the read step, MCP read and Jira log time; all other writes and providers in 2.x releases.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A is one coherent release around the three hosts you already connect, and every story still ships on its own, so you can cut a release at any point. Its weakest axis is risk: three providers' writes are a wide surface to review. B finishes time tracking for an Odoo company but adds a whole new source to the same release. C ships soonest but leaves 'create and do stuff' mostly for later."
+      },
+      "deps": [
+        "q2"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "command pallet can come before",
+          "at": "2026-12-06T13:50:29.808Z"
+        },
+        {
+          "who": "agent",
+          "text": "Then the command palette (⌘K) moves into 2.0 instead of 'later'. Where it lands is Q7 below; saved searches stay after 2.0 unless you say otherwise.",
+          "at": "2026-12-06T13:51:24.610Z"
+        }
+      ]
+    },
+    {
+      "id": "q5",
+      "round": 2,
+      "title": "Where does the MCP server run?",
+      "body": "Decided before: a thin stdio adapter talks to the running desktop app, which alone holds permissions, drafts, confirmation and the audit. MCP's current spec is 2026-07-28 and the Rust SDK `rmcp` is at 3.12.1 (planner's check). This shapes both MCP read and MCP write.",
+      "options": [
+        {
+          "k": "A",
+          "text": "The desktop app serves MCP on a private local socket; `activity-log mcp` only relays the agent's stdio to it.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "As drafted: the CLI is the MCP server and talks to the desktop over a protocol of its own.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "mixed",
+            "steps": "mixed"
+          }
+        },
+        {
+          "k": "C",
+          "text": "The desktop app serves MCP over HTTP on 127.0.0.1 with a token per start; no relay.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "poor",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "D",
+          "text": "A standalone CLI server that reads the config and tokens itself, without the desktop app.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "poor",
+            "risk": "poor",
+            "steps": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A keeps one protocol end to end with tool schemas from the Rust types, and the desktop stays the one place that decides and confirms. Its weakest axis is that the desktop app must be running for the agent to work. B adds a second protocol to version and secure; C opens a local port that web pages can reach; D has no Review to confirm writes in, so it could only ever read, and tokens would leave the desktop."
+      },
+      "deps": [
+        "q2"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "what ever is simpler with the libs we can use of local http is simpler than we do that",
+          "at": "2026-12-06T13:50:29.808Z"
+        },
+        {
+          "who": "agent",
+          "text": "That is a fact to check, not a choice, so a probe is now comparing the two with the actual libraries: `rmcp`'s socket versus Streamable HTTP transports, what your agent hosts (Claude Code, Codex, Claude Desktop) can connect to, and what local HTTP needs to stay safe (Origin check, a token that survives restarts). If HTTP comes out simpler, I reopen Q5 with C as the recommendation; HTTP would also make the stdio relay unnecessary.",
+          "at": "2026-12-06T13:51:24.610Z"
+        },
+        {
+          "who": "agent",
+          "text": "Probe result (a private note, rmcp 3.12.1 source and host docs checked today): local HTTP needs less server and packaging code for Claude Code and Codex CLI, but Claude Desktop's custom HTTP connectors run in Anthropic's cloud and cannot reach your machine's 127.0.0.1, so HTTP would leave Claude Desktop out. The socket plus a small stdio relay works for all three hosts, so A stays: it is the simpler one overall. rmcp serves a socket or a Windows named pipe directly through its `IntoTransport` without HTTP dependencies; the relay ships inside the desktop bundle.",
+          "at": "2026-12-06T13:54:55.691Z"
+        }
+      ]
+    },
+    {
+      "id": "q6",
+      "round": 2,
+      "title": "How much permission does MCP read need before the full permissions arrive?",
+      "body": "You put the permission settings right before the writes. An agent sees nothing by default (decided earlier: its own allow list per connection, empty until you grant it), so MCP read, which now comes before the permission stories, needs some way for you to let the agent read a connection. The full permissions (write on or off per connection, which actions, AI access 'Read and prepare changes') stay right before the writes either way.",
+      "options": [
+        {
+          "k": "A",
+          "text": "A minimal per-connection AI access switch (Off or Read only) lands right before MCP read; the full permissions (writes, actions, 'Read and prepare changes') land right before the writes.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "MCP read uses one app-wide on/off switch for the agent; all per-connection permissions come before the writes.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Move all permission settings forward, before MCP read, so they are done in one go.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A keeps your order (permissions before writes) and still lets you choose per connection what an agent may read, which matters when one connection is a work Jira and another a private GitHub. Its weakest axis is none; it only means the AI access setting arrives in two steps (Off or Read only first, the write levels later). B is quicker but all-or-nothing across your connections; C builds write settings long before anything can write."
+      },
+      "deps": [
+        "q2",
+        "q3"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "the only thing o care there that the end result of all is what the 2.0 plan had in",
+          "at": "2026-12-06T13:50:29.808Z"
+        },
+        {
+          "who": "agent",
+          "text": "It will be: the end state covers every capability of the 2.0 draft (search, read, time, create, comment, transition, log time, agent reads and writes, permissions, Odoo in 2.1), plus GitHub and the command palette. The answers so far only change when each piece lands.",
+          "at": "2026-12-06T13:51:24.610Z"
+        }
+      ]
+    },
+    {
+      "id": "q7",
+      "round": 3,
+      "title": "Where does the command palette (⌘K) land?",
+      "body": "You moved ⌘K into 2.0. Earlier decisions placed it later (UI direction B's palette, decided 2026-11-17). A palette is most useful when it can find work items as well as run commands, and the app already has a typed shortcut table (`models/shortcuts.ts`) it would read its commands from.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Right after search and open: one story builds the palette with commands and work item search together.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "First, before the read phase, with the app's own commands only; work items join it when search lands.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "good",
+            "steps": "mixed"
+          }
+        },
+        {
+          "k": "C",
+          "text": "At the end of 2.0, once reads and writes exist, so it can also start writes (log time, create).",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A builds the palette once, when it has both halves to show, which fits your 'no workaround stories' rule: B would ship a commands-only palette and rework it a few stories later. Writes join the palette as they land, each in its own write story. Its weakest axis is none; it simply waits for search."
+      },
+      "deps": [
+        "q4"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "please check for libs or see what matieral ui has in store we can use we should use as much comps from the lib as possible we can style them than to our needs",
+          "at": "2026-12-06T13:54:59.934Z"
+        },
+        {
+          "who": "agent",
+          "text": "Recorded as a rule for every UI story, not just ⌘K: build from Angular Material and CDK components and style them, before writing anything custom. Material has no ready command palette, so the ⌘K story starts by checking maintained Angular palette libraries and otherwise composes one from Material and CDK parts (an overlay dialog, a form field, a listbox with keyboard navigation), the way the app's dialogs and selects already work.",
+          "at": "2026-12-06T13:55:53.925Z"
+        }
+      ]
+    },
+    {
+      "id": "q8",
+      "round": 3,
+      "title": "In which order do Jira, GitLab and GitHub get their actions?",
+      "body": "All three are in 2.0 (Q4). Jira has tickets and time, GitLab has issues, merge requests and time, GitHub has issues and pull requests but no time tracking. Jira Cloud and Data Center are both supported for collection since 1.0.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Jira first, then GitLab, then GitHub, for both reads and writes.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Reads for all three together, writes in the same order as A.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "mixed",
+            "steps": "mixed"
+          }
+        },
+        {
+          "k": "C",
+          "text": "GitLab and GitHub first (code hosts you use daily), Jira after.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "mixed",
+            "risk": "good",
+            "steps": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Value falls in that order: Jira has tickets and time, GitLab both, GitHub no time. Each provider's read story proves the shared core again before the next joins. Its weakest axis is none; if you use GitHub more than Jira day to day, C is the honest alternative."
+      },
+      "deps": [
+        "q4"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q9",
+      "round": 3,
+      "title": "How do you confirm writes?",
+      "body": "Premise C (ticked): nothing writes without you confirming in the desktop app. What differs is how much friction an agent's request has. Decided earlier and still valid: the agent's request waits in a Review view, drawn by the app, never by the agent.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Every write has a confirm button that names it; an agent's request also unlocks only after you type its target key (e.g. ABC-123).",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "As A, but without typing the key for agent requests; a short input delay instead.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Per connection, small agent writes (a comment, time up to an hour) may apply without you; the rest as A.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "poor",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Typing the key is what makes it impossible to approve the wrong ticket by clicking through a queue of requests. Its weakest axis is speed: one more step per agent write. B is faster but easier to wave through; C breaks premise C, which you ticked."
+      },
+      "deps": [
+        "q6"
+      ],
+      "answer": {
+        "kind": "option",
+        "option": "B"
+      },
+      "thread": [
+        {
+          "who": "user",
+          "text": "i dont write a key if i approve with a button that is fine also we can have permission that is off/confirm/yolo and yolo is agent can write no confirm",
+          "at": "2026-12-06T13:54:59.934Z"
+        },
+        {
+          "who": "agent",
+          "text": "B it is: a confirm button that names the write, no typing. The third level (agent writes without confirmation) changes premise C, so it is Q10 below, with the guardrails it would need.",
+          "at": "2026-12-06T13:55:53.925Z"
+        }
+      ]
+    },
+    {
+      "id": "q10",
+      "round": 4,
+      "title": "What write levels does an agent get per connection?",
+      "body": "Your proposal from Q9: per connection, Off / Confirm / Auto (you called it yolo), where Auto lets the agent write without asking. Writes reach other people's Jira, GitLab and GitHub and cannot be undone from Activity Log (the draft's non-goals: no deletes). Whatever the level, every write stays in the audit log the draft already planned.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Off / Confirm / Auto per connection, for every action. Off by default; Auto needs an explicit switch with a warning; every Auto write is audited, listed in Review as 'Done by the agent', and counted against hourly limits; switching to Off stops it at once.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "poor",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "As A, but Auto covers only log time and comments; create and status changes always wait for your confirmation.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "No Auto: Off / Confirm only, premise C unchanged.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A is what you asked for, and the guardrails make it a deliberate choice per connection rather than a default: nothing is on unless you switch it, and every agent write is visible afterwards. Its weakest axis is risk in the 'could break' sense: an agent mistake on an Auto connection reaches other people before you see it, and Activity Log cannot undo it. B keeps the speed for the frequent, low-impact writes and still stops the visible ones (new tickets, moved statuses); C is the safest and slowest."
+      },
+      "deps": [
+        "q9",
+        "q6"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q11",
+      "round": 4,
+      "title": "What may the agent see besides work items?",
+      "body": "Work items, your activity and your time entries are what MCP read exists for. The question is what else the agent learns about your setup. Status reasons can carry text from your servers; settings tools would let an agent change its own access.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Work items, activity and time it may see, its write requests, and a list of the connections it may use (label, kind, what it can do there, usable or not); no settings tools.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "A plus each connection's status with its reason and setup hint, so it can explain a broken source.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "A plus settings edits (add a source, change access) as drafts you confirm.",
+          "ratings": {
+            "value": "good",
+            "fit": "mixed",
+            "risk": "poor",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A gives the agent enough to pick the right connection and nothing about your setup it does not need. Its weakest axis is that an agent cannot explain why a source is broken; you see that in the app. B leaks server text into the agent's context; C lets one careless confirm widen the agent's own access."
+      },
+      "deps": [
+        "q5"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q12",
+      "round": 4,
+      "title": "How does a desktop user get the MCP command?",
+      "body": "Q5 settled: the desktop serves MCP on a private socket and a small `activity-log mcp` relay connects agent hosts to it. Today the CLI is installed separately (`cargo install`); the desktop bundle has no CLI. The probe found Tauri ships extra binaries per target through `externalBin` (sidecar).",
+      "options": [
+        {
+          "k": "A",
+          "text": "Ship the relay inside the desktop bundle; Settings › AI access shows the exact command (or config snippet) for Claude Code, Claude Desktop and Codex to copy.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Require the CLI installed separately with `cargo install`.",
+          "ratings": {
+            "value": "poor",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "The desktop binary itself relays when started with `--mcp`.",
+          "ratings": {
+            "value": "good",
+            "fit": "poor",
+            "risk": "mixed",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A works for every desktop user without a Rust toolchain, and the copyable snippet removes the fiddly part of agent setup. Its weakest axis is a bit more to build and sign per platform (one more binary in each installer). B leaves most users unable to connect; C collides with the single-instance and window start-up that every desktop launch goes through."
+      },
+      "deps": [
+        "q5"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q13",
+      "round": 5,
+      "title": "Is Confluence part of 2.0?",
+      "body": "Confluence now shows under Coming soon in Add source (PR #15, merged). It would be a new source kind; with Jira Cloud it can share the Atlassian sign-in. Pages are documents, not work items, so searching them would need its own item kind.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Not in 2.0: a collect-only Confluence source (pages you created or edited, your comments) after 2.0.",
+          "ratings": {
+            "value": "mixed",
+            "fit": "good",
+            "risk": "good",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "A collect-only Confluence source inside 2.0, after the read phase.",
+          "ratings": {
+            "value": "good",
+            "fit": "good",
+            "risk": "mixed",
+            "steps": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Collect plus search and open of pages in Work items, in 2.0.",
+          "ratings": {
+            "value": "good",
+            "fit": "poor",
+            "risk": "poor",
+            "steps": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "2.0 is already wide (three providers, reads, writes, agent, ⌘K), and Confluence is a separate kind of thing to collect. Its weakest axis is that pages you wrote stay off the timeline until after 2.0. B fits the existing collector model well if you want it sooner; C needs a new item kind and its own design."
+      },
+      "deps": [
+        "q4"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q15",
+      "round": 5,
+      "title": "Names: setting, server and release",
+      "body": "Decided earlier and kept: Work items, 'Search work items…', Time, Review, Draft, 'Open in <source>', 'Filter activity…'. Still to name: the per-connection setting with Off / Confirm / Auto, the MCP server as agent hosts list it, and the release number.",
+      "options": [
+        {
+          "k": "A",
+          "text": "'AI access' (Off · Read only · Confirm writes · Auto); MCP server 'Activity Log', command `activity-log mcp`; released as 2.0.0."
+        },
+        {
+          "k": "B",
+          "text": "'Agent access' instead of 'AI access'; the rest as A."
+        },
+        {
+          "k": "C",
+          "text": "As A, but released as a 1.x minor (nothing in the config breaks)."
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Matches the decided mockups and plans, and 2.0.0 signals the new job (working with the systems, not only collecting)."
+      },
+      "deps": [
+        "q10",
+        "q12"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q16",
+      "round": 6,
+      "title": "Facts only you know (answer what you can)",
+      "body": "These decide what each story must test, not the design. 1) Does your Jira use Tempo Timesheets, and is it Cloud or Data Center? 2) Which Jira, GitLab and GitHub projects are safe for test writes (a sandbox project)? 3) Which agent hosts you use: Claude Code, Claude Desktop, Codex, others? 4) GitHub: fine-grained or classic tokens, and organizations with SSO? 5) Anything else 2.0 must do that the plan has not mentioned yet?",
+      "options": [],
+      "rec": {
+        "text": "Answer in the text box as a short list; 'unknown' is a fine answer.",
+        "why": "An unknown becomes the first check of the story that depends on it (for example, a Tempo probe before log time ships), so nothing waits on these answers."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "text",
+        "text": "1 maybe currently non and it is not my first thing we can support both and we should keep supporting both self hosted and cloud? 2. we can use activity log but we should clean up and dont break stuff. 3 Claude Code, Claude Desktop, Codex cli, t3code, Codex desktop, antigravity 4 unknown 5 unknown please double check"
+      },
+      "thread": [
+        {
+          "who": "agent",
+          "text": "Recorded. Jira: plain worklogs first, Tempo not targeted, every Jira story keeps Cloud and Data Center working. Test writes go to the activity-log project with cleanup afterwards (no stray issues, comments or time left behind). The relay snippet covers all six hosts, each checked against its own MCP config docs. GitHub token type becomes the first check of the GitHub stories. The roadmap rewrite double-checks the plan against the full 2.0 draft for anything missing.",
+          "at": "2026-12-06T14:10:54.771Z"
+        }
+      ]
+    }
+  ]
+}

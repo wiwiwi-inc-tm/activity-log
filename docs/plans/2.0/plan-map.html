@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2.0 Plan Map</title>
+<style>
+:root{--bg:#f7f7f4;--surface:#ffffff;--text:#1b1b1b;--muted:#555;--border:#d9d9d2;--hl-fill:#fff3c4;--hl-stroke:#b7791f;--gap:#c0392b;--off-fill:#eeeeee;--off-stroke:#888888}
+@media (prefers-color-scheme: dark){:root{--bg:#16181c;--surface:#1f2329;--text:#e9e9e6;--muted:#a6a9ae;--border:#363b44;--hl-fill:#4a3b12;--hl-stroke:#e0b040;--gap:#ff7b6b;--off-fill:#2a2e35;--off-stroke:#7d838c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px}
+header h1{font-size:1.2rem;margin:0 0 .25rem}
+.round{background:var(--hl-fill);border-left:4px solid var(--hl-stroke);padding:.5rem .75rem;border-radius:4px;margin:.5rem 0}
+p{margin:.4rem 0} .muted,.cap{color:var(--muted)}
+h2{font-size:1.05rem;margin:1.5rem 0 .25rem}
+.box{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;overflow:auto;overscroll-behavior:contain;max-width:100%}
+.box svg{max-width:none!important;display:block;margin:0 auto}
+pre.mermaid{margin:0}
+.legend span{display:inline-block;padding:0 .4rem;margin-right:.4rem;border-radius:3px}
+.legend .l-hl{background:var(--hl-fill);border:2px solid var(--hl-stroke)} .legend .l-gap{border:2px dashed var(--gap)}
+</style></head><body><main>
+<header><h1>Activity Log 2.0 — plan map</h1>
+<p class="round"><b>Round 6: Q13 → A, Q15 → A. Every decision settled.</b></p>
+<p class="muted">A solution sketch, not a UI wireframe. Settled decisions are short labels on the part they shape; open decisions are dashed and named by their question id. Q1 (premises) frames the problem and is not on the map.</p>
+<p><b>Settled:</b> <b>Q1</b> premises ticked · <b>Q2</b> shape A, the user&#x27;s order · <b>Q3</b> A: time entries and the Time view in the read phase, log time the first write · <b>Q4</b> A: Jira, GitLab, GitHub in 2.0, Odoo in 2.1, ⌘K in 2.0 · <b>Q5</b> A: the desktop serves MCP on a private socket, the bundled relay forwards stdio (probe: HTTP can&#x27;t reach Claude Desktop) · <b>Q6</b> A: an AI access switch (Off / Read only) right before MCP read · <b>Q7</b> A: the command palette right after Read in the app, from Angular Material/CDK parts · <b>Q8</b> A: Jira → GitLab → GitHub · <b>Q9</b> B: a confirm button that names the write, no key typing. · <b>Q10</b> A: agent write level per connection, Off / Confirm / Auto for every action, off by default, Auto behind a warning, audited, listed in Review as done by the agent, hourly limits · <b>Q11</b> A: the agent also sees the connection list, no settings tools · <b>Q12</b> A: the relay is bundled in the desktop, with a copyable snippet per host. · <b>Q13</b> A: Confluence collect-only, after 2.0 · <b>Q15</b> A: release 2.0.0, setting &quot;AI access&quot;, command <code>activity-log mcp</code>.</p>
+<p><b>Open:</b> none on the map (the facts question stays in the grill).</p>
+<p class="legend"><span class="l-hl">Round 6</span> changed this round <span class="l-gap">GAP</span> open decision · Stories are whole features (user: no workaround slices). Every UI story uses library components first (Angular Material/CDK), styled.</p>
+</header>
+<section><h2>View 1 — Roadmap path</h2><p class="cap">how 2.0 is built, top to bottom; each step starts once the one above has shipped.</p><div class="box"><pre class="mermaid">flowchart TB
+  G[&quot;&lt;b&gt;Groundwork&lt;/b&gt;&lt;br/&gt;2.0 design record&lt;br/&gt;shared action core&quot;]
+  R[&quot;&lt;b&gt;Read in the app&lt;/b&gt;&lt;br/&gt;search · open a work item&lt;br/&gt;time entries · Time view&lt;br/&gt;Jira → GitLab → GitHub&quot;]
+  K[&quot;&lt;b&gt;Command palette&lt;/b&gt; ⌘K&lt;br/&gt;commands + work item search&lt;br/&gt;Material/CDK parts&quot;]
+  SW[&quot;AI access switch per connection&lt;br/&gt;Off / Read only&quot;]
+  M[&quot;&lt;b&gt;MCP read&lt;/b&gt;&lt;br/&gt;agent reads items and activity&lt;br/&gt;time report&lt;br/&gt;+ its connection list, no settings tools&quot;]
+  P[&quot;&lt;b&gt;Permissions&lt;/b&gt; per connection&lt;br/&gt;writes on/off · which actions&lt;br/&gt;AI access: Off · Read only · Confirm · Auto&lt;br/&gt;Auto off by default, behind a warning,&lt;br/&gt;audited, hourly limits&quot;]
+  W[&quot;&lt;b&gt;Writes in the app&lt;/b&gt;&lt;br/&gt;log time first, then&lt;br/&gt;create · comment · transition&lt;br/&gt;named confirm button&quot;]
+  MW[&quot;&lt;b&gt;MCP write&lt;/b&gt;&lt;br/&gt;agent write requests wait in Review&lt;br/&gt;Auto writes listed as done by the agent&quot;]
+  REL([&quot;&lt;b&gt;2.0.0&lt;/b&gt; release&lt;br/&gt;setting: AI access · command: activity-log mcp&lt;br/&gt;&lt;i&gt;Round 6 · Q15 A&lt;/i&gt;&quot;]):::hl
+  subgraph AFTER[&quot;After 2.0 / backlog&quot;]
+    direction TB
+    O[&quot;Odoo · 2.1&quot;]
+    SS[&quot;Saved searches&quot;]
+    C[&quot;Confluence · collect-only&lt;br/&gt;&lt;i&gt;Round 6 · Q13 A&lt;/i&gt;&quot;]:::hl
+  end
+  G --&gt; R --&gt; K --&gt; SW --&gt; M --&gt; P --&gt; W
+  W --&gt;|&quot;Confirm · Auto: no confirmation&quot;| MW
+  MW --&gt; REL --&gt; AFTER
+  classDef hl fill:#fff3c4,stroke:#b7791f,stroke-width:2px,color:#1a1a1a
+  classDef gap fill:#ffffff,stroke:#c0392b,stroke-width:2px,stroke-dasharray:6 4,color:#1a1a1a
+  classDef gaphl fill:#fff3c4,stroke:#c0392b,stroke-width:2px,stroke-dasharray:6 4,color:#1a1a1a
+</pre></div></section>
+<section><h2>View 2 — Boundaries</h2><p class="cap">who talks to whom; the desktop holds policy, drafts, Review and audit, and every path ends in the one shared core of actions.</p><div class="box"><pre class="mermaid">flowchart LR
+  AH[&quot;Agent host&quot;]
+  RL[&quot;activity-log mcp · stdio&lt;br/&gt;relay bundled, copyable snippet per host&quot;]
+  subgraph DESK[&quot;Desktop app&quot;]
+    direction TB
+    HOLD[&quot;policy · drafts&lt;br/&gt;Review · audit&quot;]
+    CMD[&quot;desktop commands&quot;]
+  end
+  DB[&quot;Dashboard&quot;]
+  CLI[&quot;CLI&quot;]
+  CORE[&quot;&lt;b&gt;core actions&lt;/b&gt;&quot;]
+  J[&quot;Jira&quot;]
+  GL[&quot;GitLab&quot;]
+  GH[&quot;GitHub&quot;]
+  API[&quot;HTTP API server&lt;br/&gt;no MCP&quot;]:::off
+  AH &lt;--&gt;|MCP over stdio| RL
+  RL &lt;--&gt;|&quot;Q5 A · private socket&quot;| HOLD
+  DB &lt;--&gt; CMD
+  HOLD &lt;--&gt; CORE
+  CMD &lt;--&gt; CORE
+  CLI &lt;--&gt; CORE
+  API ~~~ CORE
+  CORE &lt;--&gt; J
+  CORE &lt;--&gt; GL
+  CORE &lt;--&gt; GH
+  classDef hl fill:#fff3c4,stroke:#b7791f,stroke-width:2px,color:#1a1a1a
+  classDef off fill:#eeeeee,stroke:#888888,stroke-dasharray:3 3,color:#555555
+</pre></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.0/mermaid.min.js"></script>
+<script>
+const dark=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches;
+const v=n=>getComputedStyle(document.documentElement).getPropertyValue('--'+n).trim();
+const defs={hl:`fill:${v('hl-fill')},stroke:${v('hl-stroke')},stroke-width:2px,color:${v('text')}`,gap:`fill:${v('surface')},stroke:${v('gap')},stroke-width:2px,stroke-dasharray:6 4,color:${v('text')}`,gaphl:`fill:${v('hl-fill')},stroke:${v('gap')},stroke-width:2px,stroke-dasharray:6 4,color:${v('text')}`,off:`fill:${v('off-fill')},stroke:${v('off-stroke')},stroke-dasharray:3 3,color:${v('muted')}`};
+document.querySelectorAll('pre.mermaid').forEach(p=>{p.textContent=p.textContent.replace(/^(\s*classDef (\w+)) .*$/gm,(m,h,k)=>defs[k]?`${h} ${defs[k]}`:m).replace(/(linkStyle \d+ stroke:)#[0-9a-f]+/g,`$1${v('hl-stroke')}`)});
+mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:dark?'dark':'neutral',flowchart:{htmlLabels:true,useMaxWidth:false}});
+mermaid.run({querySelector:'pre.mermaid'}).then(()=>document.body.dataset.rendered='ok').catch(e=>{document.body.dataset.rendered='error';console.error(e)});
+</script>
+</body></html>

@@ -1,0 +1,827 @@
+{
+  "topic": "UI decision map for the next version",
+  "intent": "Settle which parts of the A/B/C mockups and later decisions the next version's UI takes, where the records are unclear (U1–U19), so the plan and mockups can be updated without losing the original A/B/C history.",
+  "created": "2026-11-21T16:38:22.924Z",
+  "terms": [
+    {
+      "term": "Draft",
+      "def": "A write prepared but not yet written, by the AI agent or saved by you with Save for later; kept locally for 7 days with its origin, prepared again with a fresh preview when opened, and written only once you confirm.",
+      "avoid": [
+        "pending plan",
+        "queued action"
+      ]
+    },
+    {
+      "term": "Review view",
+      "def": "The view in the sidebar's Work group (from A) where drafts wait for your decision.",
+      "avoid": [
+        "inbox",
+        "tray"
+      ]
+    },
+    {
+      "term": "Direction mix",
+      "def": "The recorded UI choice: A's backbone, C's calendar look, review cards and AI pieces, and B's ⌘K later; other picks recorded elsewhere.",
+      "avoid": [
+        "direction A",
+        "chosen mockup"
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "round": 1,
+      "title": "What moves from C into the Review view: only the cards, or C's whole review screen?",
+      "body": "The record adopts **C's review cards** inside A's Review view (what, where, why, who asked; Review / Discard). C's mockup draws more around them: opening a draft highlights its **sources on the calendar**, shows the **agent's reason** labelled as model text, lists **Sources it used**, and the tray holds an **agent activity feed**, a **status line** and **Pause**. The tray itself is deferred, so these pieces have no home yet (U7, U17: C19–C23, C13–C15). This decides how much of C's agent experience the first Review view carries.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Cards only, as recorded. The rest waits with the deferred tray.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Cards plus C's draft-opening screen (calendar source highlighting, the reason labelled as model text, Sources it used). The activity feed, status line and Pause stay with the deferred tray.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "All of C's review experience inside Review: cards, draft screen, activity feed, agent status and Pause.",
+          "ratings": {
+            "ux": "good",
+            "correct": "mixed",
+            "risk": "poor",
+            "cost": "mixed"
+          }
+        }
+      ],
+      "rec": {
+        "option": "B",
+        "why": "Opening a draft is where you decide whether to trust the agent. C's screen shows why it proposes the write and which activity it read, and seeing that source on the calendar is what makes confirming safe. The feed, status and Pause are about supervising a running agent, which is exactly what the deferred tray is for. Its weakest axis is risk: calendar source highlighting is new interaction in the calendar views that step 11 just rebuilt."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "B"
+      },
+      "thread": []
+    },
+    {
+      "id": "q2",
+      "round": 1,
+      "title": "Hatched and dashed already mean tentative and free. How do C's done / booked / drafted blocks fit?",
+      "body": "Today the calendar draws a **tentative** meeting hatched and a **free** meeting with a dashed outline. C's adopted calendar look uses **hatched for booked time** (time entries) and **dashed for drafts** (U1). Once time entries and drafts are drawn, both meanings collide in the same column. No record settles it.",
+      "options": [
+        {
+          "k": "A",
+          "text": "C's grammar wins for time; meetings get another mark: tentative as a lighter fill with a small label, free as a faint outline without dashes.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Keep today's meeting marks; give time entries and drafts other patterns (for example dotted for drafts, a left bar for booked).",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Separate lanes (C's three lanes): meetings and activity in one lane, booked and drafted time in their own, so the same pattern means one thing per lane.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "You adopted C's calendar look because it shows unlogged time at a glance, and that only works if solid / hatched / dashed means done / booked / drafted everywhere. Tentative and free meetings are rarer and read fine as a lighter fill with a label. Its weakest axis is risk: people used to today's hatched-means-tentative have to relearn it once."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q3",
+      "round": 1,
+      "title": "Day header: meeting time, logged-of-present, or both?",
+      "body": "Today each day header shows **meeting time** with tentative as a lighter extra (\"5h 30m · +1h tentative\"), a recorded decision. C's adopted look puts **logged of present** in the header, with an amber bar when the gap is large, or \"of tracked span\" without attendance data (U3). C draws only the latter. Which header does the next version show?",
+      "options": [
+        {
+          "k": "A",
+          "text": "Both: logged-of-present as the main line with its bar, meeting time as a small second line.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Logged-of-present replaces meeting time once Time exists; meeting time moves to the day's details.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Keep meeting time; logged-of-present shows only in the Time view.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Both numbers answer different questions: how much of the day went to meetings, and how much of it is logged. The header has room for a second small line, and nothing already decided is taken away. Best or tied on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q4",
+      "round": 2,
+      "title": "Browser shortcuts: which keys?",
+      "body": "The browser shortcut design is done (a private note). Each command keeps its current keys and gets a second key that also works in the browser. The designer's rule: **the desktop chord without ⌘**. So `R` Collect, `1`–`4` the views, `,` Settings, `/` Filter (as today on the Timeline). New calendar entries get `P` / `N` / `T` for previous, next and today, and the details get `P` / `N` for the previous and next event. Back keeps the browser's own Back. Export and Copy Link get no key, because one press would write a file or overwrite the clipboard. The designer pushed back on `g` sequences (`g t`, `g d`): they need a pending state, a timeout and a hint, and `aria-keyshortcuts` can't express them.",
+      "options": [
+        {
+          "k": "A",
+          "text": "The designer's table: the desktop chord without ⌘, plus P/N/T; no g sequences, no Export key.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "GitHub/Gmail style: C Collect, g t / g d / g w / g k for the views, J/K for next and previous.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "The designer's table, plus E for Export Markdown.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "One rule (drop the ⌘) means nothing new to learn, and the same keys work in the desktop app, so one key table covers both. Sequences add a hidden state for little gain. Best or tied on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q5",
+      "round": 2,
+      "title": "Does the single-key switch also turn off today's / and ?",
+      "body": "The design adds a \"Single-key shortcuts\" switch in Settings › General (a Keyboard card), on by default and stored on the device like the theme, as WCAG 2.1.4 requires. You said the switch covers the new browser keys. WCAG 2.1.4 also covers the existing `/` and `?`, because they are unmodified character keys too. When the switch is off, Escape and every ⌘/Ctrl chord keep working, and the key tags and the help drop the keys that are off.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Yes: the switch turns off every unmodified character key, / and ? included.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "No: only the new keys; / and ? always work.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "poor",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Someone who turns single-key shortcuts off, because voice control or a screen reader fires them by accident, needs all of them off. Otherwise the switch fails the rule it exists for. The help stays one click away in Settings. Best on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q6",
+      "round": 2,
+      "title": "Non-Latin keyboard layouts: match keys by their physical position?",
+      "body": "On a Russian, Greek or Hebrew layout, the key in R's place types another letter, so neither `R` nor today's ⌘R fires. The design proposes matching letters by their physical key (`KeyboardEvent.code`), the way most apps do, which also fixes ⌘R on those layouts. Punctuation (`/`, `?`, `,`) stays matched by the character it types.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Match letters by physical key; punctuation by its character.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Match by the character typed, as today.",
+          "ratings": {
+            "ux": "poor",
+            "correct": "mixed",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "It makes the shortcuts work for people on non-Latin layouts and costs nothing for everyone else. Best on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q7",
+      "round": 3,
+      "title": "Whose drafts wait in Review: only the agent's, or yours too?",
+      "body": "C's inbox holds \"the agent's and your own drafts saved for later\". The record's term **Draft** and its decision (saved for 7 days, prepared again, confirmed) speak only of agent drafts (U18). If your own half-finished writes (a time entry, a comment) can be saved for later too, Review becomes the one place for everything not yet written, and the draft model needs an origin: agent or you.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Agent drafts only, as recorded. Your own unfinished dialog is just closed or kept open.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Both: a write dialog gets \"Save for later\", and Review lists your drafts beside the agent's, marked by origin.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "B",
+        "why": "Logging time happens in bursts (Friday afternoon), and a half-filled worklog you can park and confirm later is the same object as an agent draft with a different origin: one store, one Review list, one confirm. Its weakest axis is risk: your own drafts are text on disk for 7 days, like the agent's, which the record accepts for agent drafts."
+      },
+      "deps": [
+        "q1"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "B"
+      },
+      "thread": []
+    },
+    {
+      "id": "q8",
+      "round": 3,
+      "title": "On a phone, is the write confirmation a full-height sheet or a page?",
+      "body": "Mockup A and the index say writes work on phones \"as full-height sheets\". A later decision made the phone **details** a full page with Back (native 13). Merged-plan R-X1 says the write UI's \"bottom sheet\" wording becomes \"page\", but step 9 limited that edit (U11). Phone details are pages that slide in, Back closes them, and their state is in the URL.",
+      "options": [
+        {
+          "k": "A",
+          "text": "A page, like the details: slides in, Back cancels, stays in history.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "A full-height sheet over the page, closed by a swipe or Cancel.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "One phone pattern: everything that covers the screen is a page that Back closes, as the details already are. A sheet would bring a second gesture and a second layer kind into TopLayer. Best on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q9",
+      "round": 3,
+      "title": "\"Not logged yet\": computed in core or in the dashboard?",
+      "body": "Mockup A computes \"present minus logged\" in the dashboard for the Time view's \"not logged yet\" row. AGENTS.md allows the dashboard to add up what it shows (meeting time), but your decision 9 moved time **suggestions** into core (U5). \"Not logged yet\" needs attendance (from System events) and time entries (from Jira/Odoo): it is a derived result across sources, not the sum of visible blocks.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Core computes it per day and sends it in the DTO, next to the suggestions; the dashboard only shows it.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "The dashboard computes it from the entries it shows, like meeting time.",
+          "ratings": {
+            "ux": "good",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "It combines two sources and feeds the suggestions, which already live in core, so it belongs beside them: the CLI and the export can then use it too. The dashboard version would also change with the source filter, which is wrong for a number about the day. Best on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q10",
+      "round": 4,
+      "title": "Review actions besides Confirm: Edit, Discard and \"no longer valid\"?",
+      "body": "The plans decide the confirm itself: it names the effect, shows a fresh preview, and an unknown outcome sticks. C also draws three more pieces no record decides (U19): **Edit**, which opens the regular write dialog with the draft filled in; **Discard**, which leaves an audit line saying who discarded what and when; and a grey **no longer valid** card when a fresh preview finds the target changed or gone. Your drafts and the agent's both land here now.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Edit: opens the regular write dialog with the draft filled in; saving replaces the draft.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Discard with an audit line in Logs (what, origin, when).",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "A grey \"no longer valid\" card, with the reason as a typed kind, when the fresh preview refuses it; only Discard or Edit remain.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "why": "Each covers a real case: a draft that is almost right (Edit), one you don't want (Discard, logged so an agent's work never silently vanishes), and one the world overtook (invalid, typed so nothing reads its text). None adds a new store or dialog. Best on every axis."
+      },
+      "deps": [
+        "q1",
+        "q7"
+      ],
+      "answer": {
+        "kind": "accept",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "thread": []
+    },
+    {
+      "id": "q11",
+      "round": 4,
+      "title": "C's lanes in the calendar column: adopt them?",
+      "body": "C draws three lanes in one day column: activity, booked time, and drafts in the booked lane (U2, C8). With your answer on blocks, solid / hatched / dashed already tell done, booked and drafted apart without lanes. Lanes make booked time line up against activity, so gaps show, but each lane is narrower, and the step 11 grid would need a lane concept.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Lanes in the Week and Work week views once Time exists; the Day view keeps one wide column with the patterns only.",
+          "ratings": {
+            "ux": "good",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "No lanes: one column, the patterns carry the meaning.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Lanes everywhere, as C draws them.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "B",
+        "why": "With the pattern grammar from your earlier answer, the meaning is already clear in one column, and overlapping activity and booked time is exactly what the sweep layout puts side by side. Lanes would halve the width in the Work week and Week views, where titles already truncate at 1440 px. Its weakest axis is ux: unlogged gaps are a little harder to see than in a dedicated lane. You liked C's calendar, so this is your call more than mine."
+      },
+      "deps": [
+        "q2"
+      ],
+      "answer": {
+        "kind": "option",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q12",
+      "round": 4,
+      "title": "Does a merge request opened in Work items show its Stack?",
+      "body": "Step 16 shows the **Stack** row in the details of a collected GitLab entry. A merge request opened in Work items (slice 9) is a `WorkItemDetail` read live from GitLab, not a collected entry, so no record says whether it shows the stack (U8). The core walk is provider-neutral and can run for one item on demand.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Yes: the work-item details show the same shared Stack section, computed on open for that one item.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "mixed"
+          }
+        },
+        {
+          "k": "B",
+          "text": "No: only collected entries show stacks.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Opening a merge request is exactly when you want to know what it sits on and what waits on it, and the shared component and neutral core make it one call. Its weakest axis is cost: a few requests per opened item, within the same budget rules."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q13",
+      "round": 5,
+      "title": "Which other agent pieces from C come in now?",
+      "body": "C draws several small agent pieces that no record decides (U17). With Review taking cards and the draft screen, these are left: a **legend** for the calendar's block patterns (C3); an **agent status line** in Review, connected / idle / working (C13); **No agent connected · Set up** when none is configured (C15); a **from agent** badge on drafts and on what the agent wrote, so its writes are recognisable (C21). Pause (C14) and the activity feed (C19) stay with the deferred tray, per your first answer.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Calendar legend for done / booked / drafted (and the meeting marks).",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Agent status line at the top of Review.",
+          "ratings": {
+            "ux": "good",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "\"No agent connected · Set up\" empty state in Review, linking to the AI access setting.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "D",
+          "text": "\"From agent\" badge on agent drafts and on the agent's confirmed writes in the timeline.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "options": [
+          "A",
+          "C",
+          "D"
+        ],
+        "why": "The legend is needed once the patterns change meaning. The Set up empty state is the only way in when no agent is connected. The badge keeps the agent's work visible, which the confirm-every-write model depends on. The status line needs a live connection state from the MCP side, which the first agent step doesn't build yet, so it fits with the deferred tray. Its weakest axis is ux: you can't see at a glance whether the agent is busy."
+      },
+      "deps": [
+        "q1",
+        "q7"
+      ],
+      "answer": {
+        "kind": "accept",
+        "options": [
+          "A",
+          "C",
+          "D"
+        ]
+      },
+      "thread": []
+    },
+    {
+      "id": "q14",
+      "round": 5,
+      "title": "Phone bar in the browser, where the Work group never shows",
+      "body": "Native 14 gives the phone bar one tab per nav group, with Settings last (Timeline · Calendar · Work · Settings), once the Work group exists. But Work items, Time and Review need the desktop app (writes and the agent), so the **browser build never shows a Work group** (U4). Today's browser phone bar has five tabs: Timeline, Day, Work wk, Week, Settings.",
+      "options": [
+        {
+          "k": "A",
+          "text": "The browser gets the grouped bar too: Timeline · Calendar (with a Day / Work week / Week switch inside) · Settings.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "The browser keeps today's five tabs; only the desktop app gets the grouped bar.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "mixed",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "One phone layout for both builds means one set of specs and no two ways to reach the Week view. Three wide tabs are easier to hit than five. The Calendar tab's switch is what the desktop gets anyway. Best on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q15",
+      "round": 5,
+      "title": "Access per connection: a tab or a section, and a summary in the sidebar?",
+      "body": "The shared mockup and the index draw **Access** as its own tab in a source's settings, and add an **access summary per source in the sidebar** (U10). The generic read step's choice 6 makes Access a **section** inside the source pane. The sidebar summary is in no decision.",
+      "options": [
+        {
+          "k": "A",
+          "text": "A section in the source pane (as the read step decided); no sidebar summary, a small AI badge on the source chip only when AI access is on.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "A tab, as drawn, plus the sidebar summary.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "mixed",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A section keeps one scroll for a source's settings, as the pane works today. The sidebar is already full on short screens. A badge only when AI access is on still shows the one setting that matters at a glance. Best on every axis."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q16",
+      "round": 6,
+      "title": "The AI access setting before any agent can connect",
+      "body": "The first generic read step stores and enforces each connection's AI access (Off / Read only / Read and prepare changes), but the MCP transport the agent connects through comes in a later step (U16). So in the first version the setting exists but no agent can use it yet; the plan lists this as a risk.",
+      "options": [
+        {
+          "k": "A",
+          "text": "Store and enforce it from the first step, but show the setting only once an agent can connect; until then Access shows search, open and writes only.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Show it from the first step with a note \"No agent can connect yet\".",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "A setting that does nothing invites the question \"why isn't it working?\". Storing it early still lets the policy and its tests land with the read step, and it appears together with the \"No agent connected · Set up\" state you just chose. Best on every axis."
+      },
+      "deps": [
+        "q13"
+      ],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    },
+    {
+      "id": "q17",
+      "round": 6,
+      "title": "Writes over plain http",
+      "body": "The shared mockup disables writes on a connection marked `insecure = true`, but no plan or code defines such a setting (U12). Today a connection's URL may be `http` or `https` (B64), and reads already send the token over it. The question is whether writes get a stricter rule than reads.",
+      "options": [
+        {
+          "k": "A",
+          "text": "No new setting. A connection on plain http (other than localhost) shows a warning in its Access section, and writes on it need a second confirmation that says so.",
+          "ratings": {
+            "ux": "good",
+            "correct": "good",
+            "risk": "mixed",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "B",
+          "text": "Writes are refused on plain http (other than localhost); reads stay allowed.",
+          "ratings": {
+            "ux": "mixed",
+            "correct": "good",
+            "risk": "good",
+            "cost": "good"
+          }
+        },
+        {
+          "k": "C",
+          "text": "Drop it: http and https behave the same for writes.",
+          "ratings": {
+            "ux": "good",
+            "correct": "mixed",
+            "risk": "poor",
+            "cost": "good"
+          }
+        }
+      ],
+      "rec": {
+        "option": "B",
+        "why": "A write over plain http can be changed in transit, not just read, and self-hosted Jira or GitLab on http is almost always an internal test box. Refusing writes there is one typed rule with no new setting, and the Access section says why. Its weakest axis is ux: someone with a legitimate internal http server can't write until it gets TLS."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "B"
+      },
+      "thread": []
+    },
+    {
+      "id": "q18",
+      "round": 6,
+      "title": "Names: \"Inbox\" or \"Review\", and the selection bar's look",
+      "body": "Two loose ends. The actions plan speaks of \"the desktop inbox\" with a badge; your decision puts drafts in A's **Review** view (U9), so the plan should use one name. And multi-select uses a selection bar \"the same everywhere\", which only mockup B draws (U6).",
+      "options": [
+        {
+          "k": "A",
+          "text": "Review everywhere (the badge sits on the Review nav item); B's selection bar look."
+        },
+        {
+          "k": "B",
+          "text": "Inbox everywhere; B's selection bar look."
+        },
+        {
+          "k": "C",
+          "text": "Review; a new selection bar drawn in A's style."
+        }
+      ],
+      "rec": {
+        "option": "A",
+        "why": "Review is the name on the screen you already chose, so the plan should use it too. B's bar is the only one drawn and fits any view."
+      },
+      "deps": [],
+      "answer": {
+        "kind": "accept",
+        "option": "A"
+      },
+      "thread": []
+    }
+  ]
+}
