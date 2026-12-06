@@ -31,7 +31,6 @@ describe('AutoAnimateDirective', () => {
   const enabled = signal(true)
   const filter = signal('all')
   let started: MockInstance<typeof setInterval>
-  let cleared: MockInstance<typeof clearInterval>
 
   let autoAnimate: typeof AutoAnimate.autoAnimate
 
@@ -41,14 +40,6 @@ describe('AutoAnimateDirective', () => {
   })
 
   afterAll(() => vi.unstubAllGlobals())
-
-  /** Intervals started and not cleared: AutoAnimate's position polls. */
-  function liveIntervals(): number {
-    const clearedIds = new Set(cleared.mock.calls.map(([id]) => id))
-    return started.mock.results.filter(
-      result => result.type === 'return' && !clearedIds.has(result.value)
-    ).length
-  }
 
   /** The host is empty when the directive is created, as in a template; its rows come after. */
   function create(rows = 3): DirectiveFixture<unknown> {
@@ -87,7 +78,6 @@ describe('AutoAnimateDirective', () => {
       ],
     })
     started = vi.spyOn(globalThis, 'setInterval')
-    cleared = vi.spyOn(globalThis, 'clearInterval')
   })
 
   afterEach(() => {
@@ -95,11 +85,11 @@ describe('AutoAnimateDirective', () => {
     vi.restoreAllMocks()
   })
 
-  it('polls only the host, never the rows', async () => {
+  it('observes the rows without starting position polls', async () => {
     const fixture = create()
     await settle(fixture, 2_500)
 
-    expect(started).toHaveBeenCalledTimes(1)
+    expect(started).not.toHaveBeenCalled()
     expect(liveIntersectionObservers()).toBeGreaterThan(1)
     fixture.destroy()
   })
@@ -115,38 +105,36 @@ describe('AutoAnimateDirective', () => {
       await settle(fixture, 600)
     }
     await settle(fixture, 2_500)
-    expect(liveIntervals()).toBe(0)
+    expect(started).not.toHaveBeenCalled()
 
     fixture.destroy()
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(liveIntervals()).toBe(0)
+    expect(started).not.toHaveBeenCalled()
     expect(liveIntersectionObservers()).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('clears the host poll that starts after an early destroy', async () => {
+  it('cancels the pending host poll on early destroy', async () => {
     const fixture = create()
     await settle(fixture)
     fixture.destroy()
 
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(started).toHaveBeenCalledTimes(1)
-    expect(liveIntervals()).toBe(0)
+    expect(started).not.toHaveBeenCalled()
     expect(liveIntersectionObservers()).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('stops polling while off, and does not set up again when turned back on', async () => {
+  it('does not start position polls when toggled off and back on', async () => {
     const fixture = create()
     await settle(fixture)
     enabled.set(false)
     await settle(fixture, 2_500)
-    expect(liveIntervals()).toBe(0)
+    expect(started).not.toHaveBeenCalled()
 
     enabled.set(true)
     await settle(fixture, 2_500)
-    expect(started).toHaveBeenCalledTimes(1)
-    expect(liveIntervals()).toBe(0)
+    expect(started).not.toHaveBeenCalled()
 
     fixture.destroy()
     await vi.advanceTimersByTimeAsync(10_000)

@@ -32,8 +32,7 @@ import { ExternalLinkDirective } from '../external-link/external-link.directive'
       /></span>
     }
     <ng-template #parts>
-      <span class="reference">{{ row.reference }}</span
-      >&ngsp;
+      <span class="reference">{{ row.reference }}</span>&ngsp;
       <span class="title">{{ row.title }}</span>
       @if (current) {
         &ngsp;<span class="tag">This change</span>

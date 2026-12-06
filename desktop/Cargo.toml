@@ -30,6 +30,7 @@ tokio.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The version Tauri's wry uses, for the controller `WebviewWindow::with_webview` hands out.
 webview2-com = "0.39.1"
+# WebView2 exposes interfaces that use windows-core 0.62.
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -47,7 +48,7 @@ activity-log-core = { package = "core", path = "../core", features = ["test-supp
 # The accelerator parser Tauri's menu uses (the version in its tree), to check ours parse.
 muda = { version = "0.22.2", default-features = false }
 strum.workspace = true
-tempfile = "3.27"
+tempfile = "3.27.0"
 tokio = { workspace = true, features = ["test-util"] }
 # The mock runtime, to call commands as the dashboard does and see what they answer.
 tauri = { version = "2.13.0", features = ["test"] }

@@ -25,9 +25,6 @@ export const AUTO_ANIMATE = new InjectionToken<typeof autoAnimate>('AUTO_ANIMATE
   factory: (): typeof autoAnimate => autoAnimate,
 })
 
-/** AutoAnimate (0.10) starts its position poll of an element at a random time 0–2 s after setup. */
-const POLL_START_MS = 2_100
-
 /**
  * Animates the host's children as they are added, removed or moved (FormKit AutoAnimate). Off
  * under `prefers-reduced-motion`.
@@ -36,10 +33,8 @@ const POLL_START_MS = 2_100
  * through an undecorated constructor parameter, and never disables its controller.
  *
  * AutoAnimate sets up when the host has no children yet, and its controller lives as long as the
- * directive; pauses and `[appAutoAnimate]="false"` disable it. That way only the host is ever
- * polled: AutoAnimate polls every child present at setup with an interval it clears only for
- * children still there, and starts each after a delay, so a disable or destroy can come first.
- * The host's own poll is cleared once it has started, and the controller destroyed after it.
+ * directive. The first render's pause cancels the pending host poll. The children are tracked
+ * by observers, and disabling or destroying the controller cancels its pending timers.
  */
 @Directive({ selector: '[appAutoAnimate]' })
 export class AutoAnimateDirective implements OnChanges {
@@ -55,14 +50,13 @@ export class AutoAnimateDirective implements OnChanges {
    */
   readonly pauseOn = input<unknown>(undefined, { alias: 'appAutoAnimatePauseOn' })
 
+  private readonly destroyRef = inject(DestroyRef)
   private readonly injector = inject(Injector)
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement
   private readonly controller = inject(AUTO_ANIMATE)(this.host, LIST_MOTION)
   /** The first render is one: its children are there from the start, not added. */
   private pauses = 1
   private tracking = false
-  private settled = false
-  private destroyed = false
 
   constructor() {
     this.resumeAfterRender()
@@ -74,18 +68,7 @@ export class AutoAnimateDirective implements OnChanges {
       this.enabled()
       untracked(() => this.apply())
     })
-    // A plain timer: it must outlive the directive to destroy the controller after the host's poll
-    // has started, which Signality's timers do not.
-    setTimeout(() => {
-      this.settled = true
-      if (this.destroyed) this.controller.destroy?.()
-      else if (!this.wanted()) this.controller.disable()
-    }, POLL_START_MS)
-    inject(DestroyRef).onDestroy(() => {
-      this.destroyed = true
-      this.controller.disable()
-      if (this.settled) this.controller.destroy?.()
-    })
+    this.destroyRef.onDestroy(() => this.controller.destroy?.())
   }
 
   // Inputs are set before the host's children render, so disabling here comes before the swap.
@@ -105,6 +88,7 @@ export class AutoAnimateDirective implements OnChanges {
     afterNextRender(
       () =>
         queueMicrotask(() => {
+          if (this.destroyRef.destroyed) return
           this.pauses--
           if (this.pauses === 0 && !this.tracking) this.trackChildren()
           this.apply()
@@ -122,12 +106,8 @@ export class AutoAnimateDirective implements OnChanges {
     this.host.dispatchEvent(new Event('animationend'))
   }
 
-  private wanted(): boolean {
-    return this.enabled() && this.pauses === 0 && !this.destroyed
-  }
-
   private apply(): void {
-    if (this.wanted()) this.controller.enable()
+    if (this.enabled() && this.pauses === 0) this.controller.enable()
     else this.controller.disable()
   }
 }

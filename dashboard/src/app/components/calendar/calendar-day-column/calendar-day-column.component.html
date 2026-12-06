@@ -30,8 +30,10 @@
       (click)="openEvent.emit(item.key)"
       [attr.aria-label]="item.label"
     >
-      <mat-icon class="cal-event-icon">{{ item.entry.entryIcon }}</mat-icon
-      ><span class="cal-event-title">{{ item.entry.title }}</span>
+      <mat-icon class="cal-event-icon">{{ item.entry.entryIcon }}</mat-icon><span
+        class="cal-event-title"
+        >{{ item.entry.title }}</span
+      >
     </button>
   }
 }
