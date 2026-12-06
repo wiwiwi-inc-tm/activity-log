@@ -451,7 +451,10 @@ fn credential_recovery_uses_the_same_permissions_on_web_and_desktop() {
                 continue;
             }
             let Some(ProviderFixAction::Web {
-                action: WebFixAction::CreateToken { url, .. },
+                action:
+                    WebFixAction::CreateToken {
+                        url, instructions, ..
+                    },
             }) = action
             else {
                 panic!("expected token recovery");
@@ -459,8 +462,54 @@ fn credential_recovery_uses_the_same_permissions_on_web_and_desktop() {
             assert!(url.starts_with("https://gitlab.example.org/"));
             assert!(url.contains("scopes=read_api"));
             assert!(!url.contains("example-secret"));
-            assert!(info.reason.as_deref().unwrap().contains("read_api"));
+            assert!(instructions.contains("read_api"), "{instructions}");
+            assert_eq!(info.reason.as_deref(), Some("Example failure"));
         }
+    }
+}
+
+#[test]
+fn credential_recovery_without_a_token_page_puts_the_guide_in_the_reason() {
+    let config = crate::settings::ConfigFile::parse(
+        "config.toml",
+        // An address no token page can be built on: not http(s).
+        b"[[gitlab]]\nurl = 'ftp://gitlab.example.org'\ntoken = 'example-secret'\n",
+    )
+    .unwrap();
+    let connection = &config.connections().connections[0];
+    for (reason, expected) in [
+        (
+            Some("Example failure"),
+            "Example failure. Check that the token is active and grants read_api.",
+        ),
+        (
+            Some("Example failure. "),
+            "Example failure. Check that the token is active and grants read_api.",
+        ),
+        (None, "Check that the token is active and grants read_api."),
+    ] {
+        let mut info = ProviderInfo {
+            connection: connection.id.clone(),
+            label: connection.label.clone(),
+            wsl_distro: None,
+            status: ProviderStatus::Unavailable,
+            usable: false,
+            supported_os: vec![SupportedOs::Linux],
+            reason: reason.map(str::to_string),
+            problem: Some(ProviderProblem::Refused),
+            fix_action: None,
+            recheckable: true,
+            checked_at: "2026-12-06T00:00:00Z".into(),
+        };
+        let action = select(
+            FixSurface::Web,
+            &SupportedOs::Linux,
+            connection,
+            &mut info,
+            None,
+        );
+        assert_eq!(action, None);
+        assert_eq!(info.reason.as_deref(), Some(expected));
     }
 }
 

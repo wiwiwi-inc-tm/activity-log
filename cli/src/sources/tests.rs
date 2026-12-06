@@ -286,6 +286,31 @@ fn lists_connections_in_columns() {
             "git/this-computer  This computer  ✓ ready",
             "gitlab/oss         OSS            ✗ GitLab credentials invalid",
             "    Create token  https://gitlab.example.org/-/user_settings/personal_access_tokens?scopes=read_api",
+            "    Create a legacy token with read_api.",
+        ]
+    );
+
+    let mut github = info(
+        Source::Github,
+        "work",
+        "Work",
+        false,
+        Some("GitHub credentials invalid"),
+    );
+    github.fix_action = Some(ProviderFixAction::Web {
+        action: WebFixAction::CreateToken {
+            url: "https://github.com/settings/personal-access-tokens/new".into(),
+            instructions: "Grant read-only access.".into(),
+            classic_url: Some("https://github.com/settings/tokens/new?scopes=repo".into()),
+        },
+    });
+    assert_eq!(
+        list_lines(&[github]),
+        [
+            "github/work  Work  ✗ GitHub credentials invalid",
+            "    Create fine-grained token  https://github.com/settings/personal-access-tokens/new",
+            "    Classic token              https://github.com/settings/tokens/new?scopes=repo",
+            "    Grant read-only access.",
         ]
     );
     assert_eq!(list_lines(&[]), [NO_SOURCES]);
