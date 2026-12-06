@@ -768,16 +768,24 @@ impl<'a> Events<'a> {
         }
     }
 
-    async fn until(&mut self, done: impl Fn(&Sent) -> bool) -> Vec<Sent> {
-        let mut seen = Vec::new();
-        loop {
-            let sent = self.next().await.expect("the stream is open");
-            let finished = done(&sent);
-            seen.push(sent);
-            if finished {
-                return seen;
+    async fn until(&mut self, waiting_for: &str, done: impl Fn(&Sent) -> bool) -> Vec<Sent> {
+        let timeout_message = format!("timed out waiting for {waiting_for}");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut seen = Vec::new();
+            loop {
+                let sent = self
+                    .next()
+                    .await
+                    .unwrap_or_else(|| panic!("stream ended while waiting for {waiting_for}"));
+                let finished = done(&sent);
+                seen.push(sent);
+                if finished {
+                    return seen;
+                }
             }
-        }
+        })
+        .await
+        .expect(&timeout_message)
     }
 }
 
@@ -821,12 +829,11 @@ async fn providers_and_events_only_publish_native_actions_for_a_desktop_host() {
         assert_eq!(events.next().await.unwrap().event, "state");
 
         post_collect(&client, MARCH_FIRST_WEEK).await;
-        let sent = tokio::time::timeout(
-            Duration::from_secs(5),
-            events.until(|sent| sent.event == "providers"),
-        )
-        .await
-        .expect("the collection failure publishes providers");
+        let sent = events
+            .until("the collection failure's providers part", |sent| {
+                sent.event == "providers"
+            })
+            .await;
         let incremental = &sent.last().unwrap().data["providers"]["providers"][0];
         assert_eq!(incremental["problem"], "permissionDenied");
         assert_eq!(incremental.get("fixAction"), expected.as_ref());
@@ -910,7 +917,9 @@ async fn a_collection_reaches_the_stream_as_activity_parts_of_rising_revisions()
     let running = events.next().await.unwrap();
     release.notify_one();
     let seen = events
-        .until(|sent| sent.event == "activity" && sent.data["state"]["kind"] == "ready")
+        .until("a ready activity part", |sent| {
+            sent.event == "activity" && sent.data["state"]["kind"] == "ready"
+        })
         .await;
 
     // The collect was installed before it ran on: the run is held, so it is seen running.
@@ -962,18 +971,43 @@ async fn a_reload_reaches_an_open_stream_as_one_state_and_the_stream_stays() {
     let installed = events.next().await.unwrap();
 
     assert_eq!(installed.event, "state");
-    assert_ne!(installed.data["activity"]["authority"], authority);
+    let installed_authority = &installed.data["activity"]["authority"];
+    assert_ne!(installed_authority, authority);
     assert_eq!(
-        installed.data["providers"]["providers"]["providers"][0]["connection"]["source"],
-        "calendar"
+        installed_authority,
+        &installed.data["providers"]["authority"]
     );
-    // The calendar's check (no URL) ends at once: a providers part under the new authority.
-    let checked = events.until(|sent| sent.event == "providers").await;
-    assert!(checked.iter().all(|sent| sent.event != "state"));
+    let calendar = &installed.data["providers"]["providers"]["providers"][0];
+    assert_eq!(calendar["connection"]["source"], "calendar");
+
+    // The calendar check can already be reflected in the pair.
+    let checked = if calendar["status"].as_str().expect("the calendar status") == "checking" {
+        events
+            .until("the completed calendar check", |sent| {
+                sent.event == "providers"
+                    && sent.data["providers"]["providers"][0]["status"]
+                        .as_str()
+                        .is_some_and(|status| status != "checking")
+            })
+            .await
+    } else {
+        Vec::new()
+    };
+
+    // A collection gives the same stream an update even if the pair included the check.
     assert_eq!(
-        checked.last().unwrap().data["authority"],
-        installed.data["activity"]["authority"]
+        post_collect(&client, MARCH_FIRST_WEEK).await.status(),
+        Status::Accepted
     );
+    let collected = events
+        .until("an activity part after the reload", |sent| {
+            sent.event == "activity"
+        })
+        .await;
+    for sent in checked.iter().chain(&collected) {
+        assert!(matches!(sent.event.as_str(), "activity" | "providers"));
+        assert_eq!(&sent.data["authority"], installed_authority);
+    }
 }
 
 /// A reader that read nothing while the host installed a config and went on gets the latest
