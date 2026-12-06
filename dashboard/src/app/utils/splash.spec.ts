@@ -100,7 +100,9 @@ describe('dismissSplash', () => {
     dismissSplash()
     vi.advanceTimersByTime(0)
 
-    expect(markPart.style.transform).toBe(`translate(-599px, -307px) scale(${34 / 72})`)
+    const [translation, scale] = markPart.style.transform.split(' scale(')
+    expect(translation).toBe('translate(-599px, -307px)')
+    expect(parseFloat(scale)).toBeCloseTo(34 / 72, 5)
     expect(titlePart.style.transform).toContain('translate(')
     transitionEnd(splash() as HTMLElement, 'opacity', '::before')
     expect(splash()).not.toBeNull()

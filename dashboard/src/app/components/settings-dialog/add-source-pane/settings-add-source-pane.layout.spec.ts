@@ -62,6 +62,7 @@ async function openAddSource(role: 'dialog' | 'region'): Promise<HTMLElement> {
       ],
     },
   })
+  await TestBed.compileComponents()
   const { settle } = await openApp('/timeline?settings=add')
   const settings = page.getByRole(role, { name: 'Settings' })
   await expect

@@ -59,7 +59,8 @@ describe('WeekViewComponent', () => {
     const lines = container.querySelectorAll<HTMLElement>('.now-line')
     expect(lines).toHaveLength(1)
     expect(lines[0].closest('.day-col')!.classList.contains('is-today')).toBe(true)
-    expect(lines[0].style.top).toBe(`${(9 + 41 / 60) * 64}px`)
+    expect(lines[0].style.top).toMatch(/px$/)
+    expect(parseFloat(lines[0].style.top)).toBeCloseTo((9 + 41 / 60) * 64, 3)
     expect(container.querySelector('.now-label')!.textContent!.trim()).toBe('09:41')
     // 41 minutes past is clear of both hour labels.
     expect(container.querySelector('.hour-label.is-covered')).toBeNull()

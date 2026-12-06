@@ -18,7 +18,7 @@ activity-log-core = { package = "core", path = "../core" }
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
-rpassword = "7.5"
+rpassword = "7.5.5"
 serde_json.workspace = true
 strum.workspace = true
 tokio.workspace = true
@@ -28,4 +28,4 @@ tokio.workspace = true
 # tests or the binaries they run build (feature unification), so no test reaches a keychain.
 activity-log-core = { package = "core", path = "../core", features = ["test-support"] }
 chrono-tz.workspace = true
-tempfile = "3.27"
+tempfile = "3.27.0"

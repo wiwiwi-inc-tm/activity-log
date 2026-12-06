@@ -7,8 +7,7 @@
       {{ health().checking ? 'Started' : 'Checked' }} {{ checkedAtLabel() }} ·
       <span role="list" aria-label="Supported operating systems">
         @for (os of info().supportedOs; track os; let last = $last) {
-          <span role="listitem">{{ supportedOsLabel(os) }}</span
-          >{{ last ? '' : ', ' }}
+          <span role="listitem">{{ supportedOsLabel(os) }}</span>{{ last ? '' : ', ' }}
         }
       </span>
     </p>
