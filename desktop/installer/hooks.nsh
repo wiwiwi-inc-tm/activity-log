@@ -2,9 +2,10 @@
 ; installer's own parts: `installer.nsi` (our copy of Tauri's template) includes this
 ; file before its first page, and its marked blocks insert what these files define.
 
-!define ACTIVITY_LOG_INSTALLER "${__FILEDIR__}"
-!include "${ACTIVITY_LOG_INSTALLER}/one-click.nsh"
-!include "${ACTIVITY_LOG_INSTALLER}/user-data.nsh"
+; `\`, not `/`: makensis on Windows finds an include by splitting its path at `\` alone, and
+; makensis elsewhere reads `\` as its own separator.
+!include "${__FILEDIR__}\one-click.nsh"
+!include "${__FILEDIR__}\user-data.nsh"
 
 ; The Install section's files go to the log, not the status line, which says what is happening
 ; (the WebView2 section before it prints its own steps there).
