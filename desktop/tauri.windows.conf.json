@@ -15,6 +15,13 @@
       }
     ]
   },
+  "plugins": {
+    "updater": {
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "windows": {
       "allowDowngrades": false,

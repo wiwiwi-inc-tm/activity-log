@@ -9,6 +9,7 @@ mod fix_action;
 mod legacy_import;
 mod provider_config;
 mod runtime_events;
+mod updater;
 mod window_chrome;
 mod window_state;
 
@@ -45,6 +46,9 @@ macro_rules! app_commands {
             deep_link::take_launch_deep_link,
             legacy_import::take_legacy_import_report,
             legacy_import::import_legacy_settings,
+            crate::updater::get_update_state,
+            crate::updater::check_for_update,
+            crate::updater::install_update,
             window_chrome::attach_maximize_button
         ]
     };
@@ -70,6 +74,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(window_state::plugin())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Shown from Rust only (`collection_notice`): the page may not notify. The plugin still
         // injects its `window.Notification` into every page, which asks whether notifications
         // are permitted as it loads; the capability allows that question alone (on the desktop
@@ -157,6 +162,7 @@ pub fn run() {
                 },
             ));
             app.manage(state);
+            crate::updater::start(app.handle());
 
             Ok(())
         })
