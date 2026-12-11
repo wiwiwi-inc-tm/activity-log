@@ -3,8 +3,14 @@ import { emit } from '@tauri-apps/api/event'
 import { mockIPC } from '@tauri-apps/api/mocks'
 import { clearTauriMocks } from '../../testing/tauri-mocks'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectingLog, exportRequest, MockBackendTransport } from '../../testing/activity-fixtures'
-import type { RuntimeState } from '../../generated/activity'
+import {
+  collectingLog,
+  exportRequest,
+  MockBackendTransport,
+  updateInfoOf,
+  updateOffer,
+} from '../../testing/activity-fixtures'
+import type { RuntimeState, UpdateInfo } from '../../generated/activity'
 import { BackendOperations } from './backend-contract'
 import { BackendFailure } from './backend-failure'
 import type { RuntimeStreamHandlers } from './runtime-stream'
@@ -530,6 +536,102 @@ describe('TauriBackendTransport', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
 
       expect(seen).toEqual([])
+    })
+  })
+
+  describe('following updates', () => {
+    /** The desktop app's update state at `revision`. */
+    const at = (revision: number): UpdateInfo =>
+      updateInfoOf(
+        { state: 'available', offer: updateOffer, checkedAt: '2026-12-11T09:00:00Z' },
+        revision
+      )
+
+    /** Answers `get_update_state` through `read`, which may send events first. */
+    function desktop(read: () => Promise<UpdateInfo> | UpdateInfo): string[] {
+      const commands: string[] = []
+      mockIPC(
+        command => {
+          commands.push(command)
+          return command === 'get_update_state' ? read() : null
+        },
+        { shouldMockEvents: true }
+      )
+      return commands
+    }
+
+    it('reads the state once it listens, then hands over each event', async () => {
+      const commands = desktop(() => at(2))
+      const seen: number[] = []
+
+      await setup().followUpdates(info => seen.push(info.revision))
+      await emit('update', at(3))
+
+      expect(commands).toEqual(['get_update_state'])
+      expect(seen).toEqual([2, 3])
+    })
+
+    it('loses no event sent between listening and the read', async () => {
+      desktop(async () => {
+        // The state changes while the read is on its way; the read answers the state before.
+        await emit('update', at(5))
+        return at(4)
+      })
+      const seen: number[] = []
+
+      await setup().followUpdates(info => seen.push(info.revision))
+      await emit('update', at(6))
+
+      expect(seen).toEqual([5, 6])
+    })
+
+    it('drops an event before the read whose revision is lower', async () => {
+      desktop(async () => {
+        await emit('update', at(2))
+        return at(3)
+      })
+      const seen: number[] = []
+
+      await setup().followUpdates(info => seen.push(info.revision))
+
+      expect(seen).toEqual([3])
+    })
+
+    it('logs and drops an event it cannot read, and goes on', async () => {
+      desktop(() => at(1))
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const seen: number[] = []
+
+      await setup().followUpdates(info => seen.push(info.revision))
+      await emit('update', { ...at(2), state: { state: 'paused' } })
+      await emit('update', at(3))
+
+      expect(seen).toEqual([1, 3])
+      expect(warn).toHaveBeenCalledOnce()
+      warn.mockRestore()
+    })
+
+    it('rejects when the read fails, hands over what it kept and follows events all the same', async () => {
+      desktop(async () => {
+        await emit('update', at(4))
+        throw { kind: 'internal', error: 'no updater' }
+      })
+      const seen: number[] = []
+
+      await expect(setup().followUpdates(info => seen.push(info.revision))).rejects.toMatchObject({
+        kind: 'internal',
+      })
+      await emit('update', at(5))
+
+      expect(seen).toEqual([4, 5])
+    })
+
+    it('refuses a read it cannot read as internal', async () => {
+      desktop(() => ({ ...at(1), revision: -1 }))
+
+      await expect(setup().followUpdates(() => undefined)).rejects.toMatchObject({
+        kind: 'internal',
+      })
     })
   })
 })

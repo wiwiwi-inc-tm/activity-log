@@ -7,7 +7,14 @@ import { loadView } from '../../app.routes'
 import { createEntryAdapter } from '../../providers/provider-adapter'
 import { failure } from '../../services/failure'
 import { NoticeService } from '../../services/notice.service'
-import { activityLog, MockBackendTransport } from '../../testing/activity-fixtures'
+import {
+  activityLog,
+  MockBackendTransport,
+  updateInfoOf,
+  updateOffer,
+} from '../../testing/activity-fixtures'
+import { ActivityDataService } from '../../services/activity-data.service'
+import { AppUpdateService } from '../../services/app-update.service'
 import { openApp as open } from '../../testing/app'
 import { mockPhone } from '../../testing/media'
 import { holdMotion } from '../../testing/motion'
@@ -188,6 +195,39 @@ describe('ShellLayoutComponent', APP_RENDER_TEST, () => {
     },
     SLOW_TEST
   )
+
+  it('keeps a failed update check out of the views: no notice, the collection as it was', async () => {
+    const backend = new MockBackendTransport()
+    backend.updateInfo = updateInfoOf({
+      state: 'available',
+      offer: updateOffer,
+      checkedAt: '2026-12-11T09:00:00Z',
+    })
+    await open('/timeline', { backend })
+    const data = TestBed.inject(ActivityDataService)
+    await vi.waitFor(() => expect(data.collectionStatus().kind).not.toBe('collecting'))
+    const before = data.collectionStatus()
+
+    backend.pushUpdate(
+      updateInfoOf(
+        {
+          state: 'checkFailed',
+          failure: 'offline',
+          offer: updateOffer,
+          at: '2026-12-11T10:00:00Z',
+        },
+        2
+      )
+    )
+
+    expect(TestBed.inject(AppUpdateService).info()?.state.state).toBe('checkFailed')
+    expect(TestBed.inject(NoticeService).current()).toBeNull()
+    expect(data.collectionStatus()).toEqual(before)
+    // The offer found before stays in reach.
+    expect(
+      within(sidebar()).getByRole('button', { name: 'Update available: Activity Log 1.4.0' })
+    ).toBeTruthy()
+  })
 
   it('hands the splash off once its header is in the page', async () => {
     const splash = document.createElement('div')

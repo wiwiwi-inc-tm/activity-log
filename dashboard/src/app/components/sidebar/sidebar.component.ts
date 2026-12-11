@@ -14,11 +14,13 @@ import { viewCommands } from '../../utils/app-url'
 import { SettingsDialogLauncher } from '../settings-dialog/settings-dialog-launcher.service'
 import { KeyTagComponent } from '../shortcut/key-tag.component'
 import { openShortcutHelp } from '../shortcut/shortcut-help-dialog.component'
+import { UpdateButtonComponent } from '../update/update-button/update-button.component'
 
 /**
- * The navigation, drawn from `NAV_GROUPS`, the keyboard shortcuts' help and Settings: a column on
- * wide screens, a rail of icons on narrower ones, and on a phone the bottom bar, with Settings as
- * its last tab (the help is in Settings › General there).
+ * The navigation, drawn from `NAV_GROUPS`, the keyboard shortcuts' help, the desktop app's update
+ * on offer and Settings: a column on wide screens, a rail of icons on narrower ones, and on a phone
+ * the bottom bar, with Settings as its last tab (the help and the update are in Settings › General
+ * there).
  */
 @Component({
   selector: 'app-sidebar',
@@ -29,6 +31,7 @@ import { openShortcutHelp } from '../shortcut/shortcut-help-dialog.component'
     NgTemplateOutlet,
     RouterLink,
     RouterLinkActive,
+    UpdateButtonComponent,
   ],
   templateUrl: './sidebar.component.html',
   styleUrl: './sidebar.component.scss',

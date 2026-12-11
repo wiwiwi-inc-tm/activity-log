@@ -1,6 +1,6 @@
 import { Service, inject, type ResourceRef } from '@angular/core'
 import type { BackendOperation, ReadOperation } from './backend-contract'
-import type { ExportOutcome, ExportRequest } from '../../generated/activity'
+import type { ExportOutcome, ExportRequest, UpdateInfo } from '../../generated/activity'
 import { HttpBackendTransport } from './http-backend-transport'
 import { RuntimeEnvironmentService } from './runtime-environment.service'
 import type { RuntimeStream, RuntimeStreamHandlers } from './runtime-stream'
@@ -49,4 +49,11 @@ export abstract class BackendTransport {
    * first. The browser gets none. The links are untrusted input.
    */
   abstract listenForDeepLinks(open: (link: string) => void): Promise<void>
+  /**
+   * Passes the desktop app's update state to `sink`: what it is now, then each change. A value
+   * may repeat or come late, so the sink keeps the highest `revision`. Rejects with a
+   * `BackendFailure` when listening or the first read fails; the browser has no updates and calls
+   * the sink never.
+   */
+  abstract followUpdates(sink: (info: UpdateInfo) => void): Promise<void>
 }

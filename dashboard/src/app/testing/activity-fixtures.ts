@@ -19,6 +19,9 @@ import type {
   ProviderInfo,
   ProvidersResponse,
   Source,
+  UpdateInfo,
+  UpdateOffer,
+  UpdateState,
 } from '../generated/activity'
 import {
   BackendOperations,
@@ -233,6 +236,13 @@ export class MockBackendTransport implements BackendTransport {
   exports: ExportRequest[] = []
   /** Every link passed to `openUrl`, in order. */
   openedUrls: string[] = []
+  /** What the desktop app says about updates as the dashboard follows them; none in a browser. */
+  updateInfo: UpdateInfo | null = null
+  /** Refuses `check_for_update` and `install_update` while set; else they answer `updateInfo`. */
+  updateError: BackendFailure | null = null
+  /** What `install_update` answers it did. */
+  installOutcome: 'started' | 'cancelled' = 'started'
+  private updateSink: ((info: UpdateInfo) => void) | null = null
   /** Every request passed to `call`, in order. */
   requests: unknown[] = []
   logs: LogEntry[] = []
@@ -389,6 +399,19 @@ export class MockBackendTransport implements BackendTransport {
     return Promise.resolve()
   }
 
+  /** Hands over `updateInfo`, then each one `pushUpdate` sends, as the desktop app would. */
+  followUpdates(sink: (info: UpdateInfo) => void): Promise<void> {
+    this.updateSink = sink
+    if (this.updateInfo !== null) sink(this.updateInfo)
+    return Promise.resolve()
+  }
+
+  /** The desktop app's `update` event: `info` is what it says now. */
+  pushUpdate(info: UpdateInfo): void {
+    this.updateInfo = info
+    this.updateSink?.(info)
+  }
+
   /** The host's state now, both parts. */
   runtimeState(): RuntimeState {
     return { activity: this.showActivity(this.activityResponse), providers: this.showProviders() }
@@ -461,6 +484,21 @@ export class MockBackendTransport implements BackendTransport {
         const { epoch, authority, revision, state } = this.showActivity(response)
         return this.gated(this.collectGate, collectAnswerOf(state, { epoch, authority, revision }))
       }
+      case BackendOperations.checkForUpdate:
+      case BackendOperations.installUpdate: {
+        if (this.updateError) return Promise.reject(this.updateError)
+        const info = this.updateInfo
+        if (info === null) {
+          return Promise.reject(
+            new BackendFailure('unsupported', `${operation.label} is desktop only`)
+          )
+        }
+        return Promise.resolve(
+          operation === BackendOperations.checkForUpdate
+            ? info
+            : { outcome: this.installOutcome, info }
+        )
+      }
       case BackendOperations.logs:
         return this.logsError
           ? Promise.reject(this.logsError)
@@ -513,6 +551,18 @@ function aborted(signal: AbortSignal): Promise<never> {
 
 export function provideMockBackend(backend: MockBackendTransport): Provider {
   return { provide: BackendTransport, useValue: backend }
+}
+
+/** An update the desktop app offers, which it installs in place. */
+export const updateOffer: UpdateOffer = {
+  version: '1.4.0',
+  releasePage: 'https://example.com/activity-log/releases/tag/v1.4.0',
+  delivery: 'inPlace',
+}
+
+/** What the desktop app says about updates: 1.3.0 installed, `state` at `revision`. */
+export function updateInfoOf(state: UpdateState, revision = 1): UpdateInfo {
+  return { installed: '1.3.0', revision, state }
 }
 
 /** Connection keys for the default connection of each kind. */

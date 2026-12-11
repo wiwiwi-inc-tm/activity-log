@@ -1,0 +1,24 @@
+@if (offer() && text(); as text) {
+  <button
+    type="button"
+    class="update-button"
+    [class.is-rail]="rail()"
+    [attr.aria-label]="text"
+    [attr.aria-disabled]="busy() || null"
+    [matTooltip]="text"
+    matTooltipPosition="right"
+    (click)="run()"
+  >
+    @if (working()) {
+      <mat-progress-spinner
+        aria-hidden="true"
+        [diameter]="18"
+        [strokeWidth]="2.5"
+        [mode]="percent() === null ? 'indeterminate' : 'determinate'"
+        [value]="percent() ?? 0"
+      />
+    } @else {
+      <mat-icon aria-hidden="true">upgrade</mat-icon>
+    }
+  </button>
+}

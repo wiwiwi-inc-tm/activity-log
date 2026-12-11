@@ -7,6 +7,7 @@ import type {
   ConnectionId,
   ExportOutcome,
   ExportRequest,
+  InstallUpdateAnswer,
   LegacyImportReportDto,
   OpenLocalFixRequest,
   ProviderConfigCheckResponseDto,
@@ -15,6 +16,7 @@ import type {
   ProviderConfigSnapshotDto,
   RemoveConnectionRequestDto,
   RecheckAnswer,
+  UpdateInfo,
 } from '../../generated/activity'
 import { BackendOperations, type ReadOperation } from './backend-contract'
 import { BackendTransport } from './backend-transport'
@@ -82,6 +84,21 @@ export class ActivityBackendClient {
 
   async openLocalFix(request: OpenLocalFixRequest): Promise<void> {
     await this.transport.call(BackendOperations.openLocalFix, request)
+  }
+
+  /** The desktop app's update state, then each change; the browser has none. */
+  followUpdates(sink: (info: UpdateInfo) => void): Promise<void> {
+    return this.transport.followUpdates(sink)
+  }
+
+  /** Checks for an update now; desktop only. */
+  checkForUpdate(): Promise<UpdateInfo> {
+    return this.transport.call(BackendOperations.checkForUpdate, undefined)
+  }
+
+  /** Installs `version`, the one offered, once the user agrees in the native dialog; desktop only. */
+  installUpdate(version: string): Promise<InstallUpdateAnswer> {
+    return this.transport.call(BackendOperations.installUpdate, { version })
   }
 
   /** Awaited so it resolves `undefined`: an empty response arrives as `null` on both transports. */

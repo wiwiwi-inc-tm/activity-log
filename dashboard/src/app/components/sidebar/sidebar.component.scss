@@ -108,7 +108,7 @@
   white-space: nowrap;
 }
 
-// ── The help and Settings ────────────────────────────────────────────────────
+// ── The help, the update and Settings ────────────────────────────────────────
 
 .sidebar-bottom {
   flex: none;
@@ -120,6 +120,12 @@
   border-top: 1px solid var(--hairline);
 }
 
+.help-row {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
 .help-button,
 .settings-button {
   @include nav.row;
@@ -128,6 +134,10 @@
   mat-icon {
     color: var(--text-tertiary);
   }
+}
+
+.help-row .help-button {
+  min-width: 0;
 }
 
 .help-label {
@@ -190,6 +200,10 @@
     align-self: stretch;
     align-items: center;
     margin: 16px 0 4px 6px;
+  }
+
+  .help-row {
+    flex-direction: column;
   }
 }
 

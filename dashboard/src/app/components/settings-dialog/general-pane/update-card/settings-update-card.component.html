@@ -1,0 +1,41 @@
+@if (info(); as info) {
+  <div class="update-row">
+    <div class="update-text">
+      <span class="update-label">Activity Log {{ info.installed }}</span>
+      <p class="update-status" aria-live="polite">{{ status() }}</p>
+    </div>
+    <button
+      appButton
+      variant="secondary"
+      size="sm"
+      type="button"
+      [disabled]="busy() || off()"
+      (click)="check()"
+    >
+      Check for updates
+    </button>
+  </div>
+  @if (working()) {
+    <div class="update-row">
+      <mat-progress-bar
+        class="update-progress"
+        aria-label="Update progress"
+        [mode]="percent() === null ? 'indeterminate' : 'determinate'"
+        [value]="percent() ?? 0"
+      />
+    </div>
+  } @else if (offer(); as offer) {
+    <div class="update-row">
+      <button
+        appButton
+        variant="primary"
+        size="sm"
+        type="button"
+        [disabled]="busy()"
+        (click)="update()"
+      >
+        {{ offer.delivery === 'releasePage' ? 'Open release page' : updateAndRestart }}
+      </button>
+    </div>
+  }
+}

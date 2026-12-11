@@ -1,0 +1,27 @@
+@use '../../nav-row' as nav;
+
+:host {
+  display: contents;
+}
+
+// A square row of the sidebar's own look, beside the help on wide screens.
+.update-button {
+  @include nav.row;
+  flex: none;
+  justify-content: center;
+  width: 38px;
+  padding: 0;
+  color: var(--accent);
+
+  mat-icon {
+    color: inherit;
+  }
+
+  &[aria-disabled='true'] {
+    cursor: default;
+  }
+
+  &.is-rail {
+    @include nav.rail-row;
+  }
+}
