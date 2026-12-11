@@ -738,7 +738,7 @@ CI uses the repository's `GITHUB_TOKEN` to add GitHub usernames, pull request li
 - Turn on `draft` to edit the notes before publishing from Releases.
 - Turn on `dry_run` to build and validate the bundles, update files and notes as workflow artifacts without pushing or creating a release. `dry_run` is the only way to run Release on a branch other than `main`; see [Update signing](#update-signing).
 - If an upload fails after the tag was pushed, re-run the failed job in the same workflow run to finish the draft. If `main` advanced before the push, start a new run once the new head passes Linux CI.
-- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** to run the Windows check on a branch. Desktop Build run by hand makes no update files.
+- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** to run the Windows check on a branch. Run by hand, Desktop Build builds the same installers, the macOS `.app` included, but no update files, and skips the Windows data check and the update checker.
 
 The publish job uses GitHub's workflow token by default. Rules that require a pull request, checks, or special permissions for a tag can block the push. In that case, set the `RELEASE_PAT` repository secret to a contents-write token whose identity can bypass those rules, or configure a GitHub App with the corresponding bypass.
 
@@ -751,7 +751,7 @@ The app installs an update only if a key it trusts signed it. Its public key is 
 - **The `release` environment:** a GitHub environment named `release` whose deployment branches are limited to `main`. It holds the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and during a rotation `TAURI_SIGNING_PRIVATE_KEY_PREVIOUS` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD_PREVIOUS`. Only the `assemble` job uses it, and that job runs only on `main`, so the production key signs nothing else.
 - **`latest.json`:** Release's update manifest, attached to every release. It has one entry per update file and trusted key, named `<os>-<arch>-<bundle>-<key ID>` (`windows-x86_64-nsis-5034724B30B096B7`). An app reads only the entry for its own bundle and the key it embeds, from the latest release. The manifest itself is not signed.
 - **Trusted keys:** the key in `desktop/tauri.conf.json`, plus the key embedded at the tag of every published release, except tags listed in `UNSUPPORTED_RELEASES` in `scripts/release_assets.py`. Drafts don't count. `assemble` signs with the current key (and the previous one during a rotation), writes `latest.json`, and runs `check-update-files`, which verifies every entry against the staged files. A trusted key without a signature fails the release, so no supported release is left without updates by accident.
-- **Branch dry runs:** Release with `dry_run` on a branch skips the `main` checks, builds everything, and runs `assemble-disposable` instead of `assemble`. That job has no environment: it generates a throwaway key without a password, signs and checks with that key alone, and ends with the `release-assets` artifact (installers, update files, `latest.json` and the checker's output). Nothing is pushed or published. A dry run on `main` signs with the production key and stops before pushing.
+- **Branch dry runs:** Release with `dry_run` on a branch skips the `main` checks, builds everything, and runs `assemble-disposable` instead of `assemble`. That job has no environment: it generates a throwaway key without a password, signs and checks with that key alone, and ends with the `release-assets` artifact (installers, update files, `latest.json` and the checker's output). The `publish` job doesn't run, so nothing is pushed or published. A dry run on `main` signs with the production key and stops before pushing.
 
 To make a signing key, run this in a folder outside the checkout, and give it a password when asked:
 
@@ -765,10 +765,10 @@ pnpm --dir <checkout>/desktop exec tauri signer generate -w updater.key
 
 To rotate the key, keep the old one signing until no supported release needs it:
 
-1. Make a new key as above. Commit its public key and ID.
+1. Make a new key as above. Commit its public key in `desktop/tauri.conf.json` and its key ID in `check_updater_config` in `scripts/release.py`, which refuses the old ID.
 2. Move the old key and password into the `_PREVIOUS` secrets, and put the new ones into the current secrets.
 3. Release. Its `latest.json` has entries for both keys. Apps on the old key install it and trust the new key from then on.
-4. Keep both secrets while any supported published release embeds the old key; every release signs with both. Only one previous key can sign, so finish one rotation before starting the next.
+4. Keep both secrets while any supported published release embeds the old key; every release signs with both. Only one `_PREVIOUS` key can sign, so before a second rotation, finish step 5 for the oldest key: `assemble` fails while a supported release embeds a key it has no signature from.
 5. To stop signing with the old key, add every published tag that embeds it to `UNSUPPORTED_RELEASES` and delete the `_PREVIOUS` secrets in the same change; `assemble` fails if a previous key is set that no supported release embeds. Apps still on those releases no longer see updates and need a manual install of the latest release.
 
 If the private key or its password is lost, no release can reach the apps that embed it. If the key leaks, stop signing with it. Either way, make a new key, commit it, add every published tag that embeds the old key to `UNSUPPORTED_RELEASES`, and leave the `_PREVIOUS` secrets unset. People on those releases install the latest release by hand once. A leaked key alone delivers nothing: apps read updates only from this repository's GitHub Releases. Report a leak as [SECURITY.md](SECURITY.md) describes.
