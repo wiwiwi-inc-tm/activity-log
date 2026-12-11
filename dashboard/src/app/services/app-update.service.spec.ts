@@ -134,6 +134,23 @@ describe('AppUpdateService', () => {
     expect(notices.current()).toBeNull()
   })
 
+  it('keeps a refused check command out of the notices, for General to show, until the next check', async () => {
+    const backend = new MockBackendTransport()
+    backend.updateInfo = updateInfoOf({ state: 'upToDate', checkedAt: AT }, 1)
+    backend.updateError = new BackendFailure('internal', 'The updater is not running')
+    const { updates, notices } = setup(backend)
+
+    await updates.check()
+
+    expect(notices.current()).toBeNull()
+    const refusal = updates.checkRefusal()
+    expect(refusal !== null && refusedAs(refusal, 'internal')).toBe(true)
+
+    backend.updateError = null
+    await updates.check()
+    expect(updates.checkRefusal()).toBeNull()
+  })
+
   it('logs a refused follow and runs on', async () => {
     const backend = new MockBackendTransport()
     vi.spyOn(backend, 'followUpdates').mockRejectedValue(

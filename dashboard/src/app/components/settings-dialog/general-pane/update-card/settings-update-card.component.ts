@@ -20,6 +20,7 @@ export class SettingsUpdateCardComponent {
   protected readonly info = this.updates.info
   protected readonly offer = this.updates.offer
   protected readonly busy = this.updates.busy
+  protected readonly refusal = this.updates.checkRefusal
   protected readonly updateAndRestart = `${UPDATE_AND_RESTART}…`
   protected readonly status = computed(() => {
     const info = this.info()

@@ -1,3 +1,4 @@
+import { TestBed } from '@angular/core/testing'
 import { render, screen } from '@testing-library/angular'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
@@ -8,6 +9,8 @@ import {
   updateInfoOf,
   updateOffer,
 } from '../../../../testing/activity-fixtures'
+import { BackendFailure } from '../../../../services/backend/backend-failure'
+import { NoticeService } from '../../../../services/notice.service'
 import { UPDATE_FAILURE_TEXT, UPDATES_OFF_TEXT } from '../../../update/update-text'
 import { SettingsUpdateCardComponent } from './settings-update-card.component'
 
@@ -36,6 +39,16 @@ describe('SettingsUpdateCardComponent', () => {
     backend.updateInfo = updateInfoOf({ state: 'upToDate', checkedAt: AT }, 2)
     await userEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
     expect(await screen.findByText("You're on the latest version.")).toBeTruthy()
+  })
+
+  it('says here why the desktop app refused a check, and raises no notice', async () => {
+    const backend = await renderCard({ state: 'upToDate', checkedAt: AT })
+    backend.updateError = new BackendFailure('internal', 'The updater is not running')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Checking for updates failed')
+    expect(TestBed.inject(NoticeService).current()).toBeNull()
   })
 
   it('offers the update through the native dialog, naming its version', async () => {

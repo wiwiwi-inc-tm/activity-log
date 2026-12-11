@@ -1,23 +1,27 @@
 import { computed, inject, Service, signal, type Signal } from '@angular/core'
 import type { UpdateInfo, UpdateOffer, UpdateState } from '../generated/activity'
 import { ActivityBackendClient } from './backend/backend-client'
-import { failureWhile } from './failure'
+import { failureWhile, type Failure } from './failure'
 import { NoticeService } from './notice.service'
 
 /**
  * The desktop app's updates, the one owner of what the dashboard knows about them: the state the
  * desktop pushes, and the check and the install the user asks for. The browser has none, so
- * `info` stays `null` there. A check that fails is only state, shown where updates are; a command
- * the user started that is refused is a notice.
+ * `info` stays `null` there. A check that fails, also a check command the desktop app refuses, is
+ * only state, shown in Settings › General and never over the views; an install or a release page
+ * the user asked for that is refused is a notice.
  */
 @Service()
 export class AppUpdateService {
   private readonly backend = inject(ActivityBackendClient)
   private readonly notices = inject(NoticeService)
   private readonly shown = signal<UpdateInfo | null>(null)
+  private readonly refusedCheck = signal<Failure | null>(null)
 
   /** What the desktop app says now; `null` until it said anything, and in the browser. */
   readonly info: Signal<UpdateInfo | null> = this.shown.asReadonly()
+  /** Why the last check the user asked for was refused, until the next one; `null` for none. */
+  readonly checkRefusal: Signal<Failure | null> = this.refusedCheck.asReadonly()
   /** The update on offer, while the state carries one. */
   readonly offer: Signal<UpdateOffer | null> = computed(() => offerOf(this.shown()?.state))
   /** Whether a check or an install runs, so neither can start again. */
@@ -40,13 +44,16 @@ export class AppUpdateService {
     void this.follow()
   }
 
-  /** Checks for an update now; the state that comes of it shows where updates are. */
+  /**
+   * Checks for an update now; the state that comes of it, or why the desktop app refused the
+   * check, shows where updates are.
+   */
   async check(): Promise<void> {
-    this.notices.clear('update')
+    this.refusedCheck.set(null)
     try {
       this.apply(await this.backend.checkForUpdate())
     } catch (error) {
-      this.notices.show({ origin: 'update', failure: failureWhile('Checking for updates', error) })
+      this.refusedCheck.set(failureWhile('Checking for updates', error))
     }
   }
 

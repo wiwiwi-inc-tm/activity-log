@@ -13,7 +13,10 @@ import { waitForLayout } from '../../testing/layout'
 const DESKTOP = { width: 1280, height: 800 }
 const RAIL = { width: 860, height: 700 }
 
-async function openWithUpdate(size: { width: number; height: number }): Promise<void> {
+async function openWithUpdate(
+  size: { width: number; height: number },
+  os: 'mac' | 'other' = 'mac'
+): Promise<void> {
   await page.viewport(size.width, size.height)
   const backend = new MockBackendTransport()
   backend.updateInfo = updateInfoOf({
@@ -21,7 +24,7 @@ async function openWithUpdate(size: { width: number; height: number }): Promise<
     offer: updateOffer,
     checkedAt: '2026-12-11T09:00:00Z',
   })
-  await openApp('/timeline', { backend })
+  await openApp('/timeline', { backend, platform: { os, build: 'browser' } })
   await expect.poll(() => document.querySelector('.update-button')).not.toBeNull()
   await waitForLayout()
 }
@@ -70,6 +73,26 @@ describe('the sidebar’s update in a browser', () => {
     expect(settings.top).toBeGreaterThanOrEqual(help.bottom)
   })
 
+  it.each(['mac', 'other'] as const)(
+    'leaves the help’s label clear of its resting Shift tag beside the update (%s)',
+    async os => {
+      await openWithUpdate(DESKTOP, os)
+      const label = document.querySelector('.help-label')
+      const tag = document.querySelector('.help-button app-key-tag')
+      if (!label?.firstChild || !tag) throw new Error('the help has its label and its tag')
+      expect(getComputedStyle(tag).visibility).toBe('visible')
+      // Where the label's text ends on screen: its own end, or where its ellipsis cuts it.
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      const textEnd = Math.min(
+        range.getBoundingClientRect().right,
+        label.getBoundingClientRect().right
+      )
+
+      expect(textEnd).toBeLessThanOrEqual(tag.getBoundingClientRect().left)
+    }
+  )
+
   it('is an icon row between the help and Settings in the rail, inside the rail', async () => {
     await openWithUpdate(RAIL)
     expect(document.querySelector('.sidebar')?.classList.contains('is-rail')).toBe(true)
@@ -80,8 +103,8 @@ describe('the sidebar’s update in a browser', () => {
 
     expect(update.top).toBeGreaterThanOrEqual(help.bottom)
     expect(settings.top).toBeGreaterThanOrEqual(update.bottom)
-    expect(Math.abs(update.width - help.width)).toBeLessThanOrEqual(1)
-    expect(Math.abs(update.left - help.left)).toBeLessThanOrEqual(1)
+    const centre = (rect: DOMRect): number => rect.left + rect.width / 2
+    expect(Math.abs(centre(update) - centre(help))).toBeLessThanOrEqual(1)
     expect(update.height).toBeGreaterThanOrEqual(44)
     for (const other of [help, settings]) expect(overlaps(update, other)).toBe(false)
     expect(within(update, rail)).toBe(true)

@@ -1,10 +1,13 @@
 @if (offer() && text(); as text) {
+  <!-- Disabled but interactive: the tooltip still says how far the update is. -->
   <button
+    mat-icon-button
     type="button"
     class="update-button"
     [class.is-rail]="rail()"
     [attr.aria-label]="text"
-    [attr.aria-disabled]="busy() || null"
+    [disabled]="busy()"
+    disabledInteractive
     [matTooltip]="text"
     matTooltipPosition="right"
     (click)="run()"

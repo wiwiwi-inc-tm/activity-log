@@ -1,4 +1,5 @@
 import { Component, computed, inject, input } from '@angular/core'
+import { MatIconButton } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { MatTooltipModule } from '@angular/material/tooltip'
@@ -9,11 +10,11 @@ import { updateButtonText } from '../update-text'
  * The sidebar's update button, shown while an update is on offer. A click asks the desktop app to
  * install it, which asks the user in its native dialog first, or opens the release page where
  * this copy cannot update itself. While the update downloads it shows how far, and while it runs
- * it takes no click; its tooltip stays, which a disabled button would not show.
+ * it is disabled but interactive (`disabledInteractive`), so its tooltip still shows.
  */
 @Component({
   selector: 'app-update-button',
-  imports: [MatIconModule, MatProgressSpinnerModule, MatTooltipModule],
+  imports: [MatIconButton, MatIconModule, MatProgressSpinnerModule, MatTooltipModule],
   templateUrl: './update-button.component.html',
   styleUrl: './update-button.component.scss',
 })

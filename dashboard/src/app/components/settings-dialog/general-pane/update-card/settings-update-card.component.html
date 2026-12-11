@@ -3,6 +3,9 @@
     <div class="update-text">
       <span class="update-label">Activity Log {{ info.installed }}</span>
       <p class="update-status" aria-live="polite">{{ status() }}</p>
+      @if (refusal(); as refusal) {
+        <p class="update-refusal" role="alert">{{ refusal.message }}</p>
+      }
     </div>
     <button
       appButton

@@ -140,6 +140,13 @@
   min-width: 0;
 }
 
+// The help's Shift tag shows at rest, over the row's end: its label ends before the widest tag
+// it shows (`Shift`, written out off macOS), and is cut with an ellipsis where the update beside
+// it leaves too little room. `sidebar.layout.spec.ts` checks both platforms.
+.sidebar:not(.is-rail) .help-label {
+  margin-right: 34px;
+}
+
 .help-label {
   flex: 1;
   min-width: 0;
