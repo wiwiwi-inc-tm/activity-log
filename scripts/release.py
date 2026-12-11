@@ -64,6 +64,25 @@ def check_versions():
     return version
 
 
+def check_updater_config():
+    from release_assets import TAURI_CONFIG, key_id, updater_public_key
+
+    config = json.loads(TAURI_CONFIG.read_text(encoding="utf-8"))
+    expected_id = "5034724B30B096B7"
+    if key_id(updater_public_key(config)) != expected_id:
+        raise SystemExit(f"{TAURI_CONFIG} must embed updater key {expected_id}")
+    if config["plugins"]["updater"].get("requireSignedVersion") is not True:
+        raise SystemExit(f"{TAURI_CONFIG} must require a signed updater version")
+    overlay = TAURI_CONFIG.with_name("tauri.release.conf.json")
+    for path in TAURI_CONFIG.parent.glob("tauri*.conf.json"):
+        bundle = json.loads(path.read_text(encoding="utf-8")).get("bundle", {})
+        if path != overlay and "createUpdaterArtifacts" in bundle:
+            raise SystemExit(f"Only {overlay} can set createUpdaterArtifacts")
+    release_config = json.loads(overlay.read_text(encoding="utf-8")) if overlay.is_file() else {}
+    if release_config.get("bundle", {}).get("createUpdaterArtifacts") is not True:
+        raise SystemExit(f"{overlay} must enable createUpdaterArtifacts")
+
+
 def output(*command):
     return subprocess.check_output(command, encoding="utf-8").strip()
 
@@ -183,6 +202,9 @@ def main():
 
     current = check_versions()
     if args.command == "check":
+        # A release check should leave the checkout clean.
+        sys.dont_write_bytecode = True
+        check_updater_config()
         env = os.environ.copy()
         if args.require_git_cliff:
             env["ACTIVITY_LOG_REQUIRE_GIT_CLIFF"] = "1"

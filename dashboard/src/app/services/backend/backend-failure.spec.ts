@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BACKEND_ERROR_KINDS, type BackendError } from '../../generated/activity'
 import { BackendOperations } from './backend-contract'
 import { BackendFailure } from './backend-failure'
+import type { BackendTransport } from './backend-transport'
 import { HttpBackendTransport } from './http-backend-transport'
 import { TauriBackendTransport } from './tauri-backend-transport'
 
@@ -85,6 +86,23 @@ describe('BackendFailure', () => {
 
     expect(http.kind).toBe('unsupported')
     expect(tauri.kind).toBe('unsupported')
+  })
+
+  it('is unsupported in the browser for every update operation, which follows none', async () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] })
+    const http: BackendTransport = TestBed.inject(HttpBackendTransport)
+
+    const kinds = [
+      (await rejection(http.call(BackendOperations.getUpdateState, undefined))).kind,
+      (await rejection(http.call(BackendOperations.checkForUpdate, undefined))).kind,
+      (await rejection(http.call(BackendOperations.installUpdate, { version: '1.4.0' }))).kind,
+    ]
+    const seen: unknown[] = []
+    await http.followUpdates(info => seen.push(info))
+
+    expect(kinds).toEqual(['unsupported', 'unsupported', 'unsupported'])
+    expect(seen).toEqual([])
+    TestBed.inject(HttpTestingController).verify()
   })
 
   it('rejects with the abort reason over both transports, also for an operation the runtime does not have', async () => {

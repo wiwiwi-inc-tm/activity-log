@@ -12,6 +12,10 @@ Say what an attacker needs to start with, what they get, and how to reproduce it
 will get an answer in the advisory thread; a fix is prepared there and released before the details
 are made public.
 
+Report a leaked update signing key, or its password, the same way. The key is rotated, and the
+releases that trust it stop getting updates; people on them install the latest release by hand once
+([README › Update signing](README.md#update-signing)).
+
 Security fixes go to the latest release and to `main`. Older releases are not patched; update to
 the latest one.
 
@@ -32,6 +36,14 @@ reaches anyone you did not configure:
   that changes the document's structure, is a vulnerability.
 - **Links.** `activity-log:` deep links and links in entries only navigate. One that does more is a
   vulnerability.
+- **Updates.** The desktop app installs only a file signed with a key it embeds (minisign, through
+  Tauri's updater, with the version in the signed comment), only for a stable version newer than
+  its own, and only after you confirm in a system dialog that the page cannot answer; the web view
+  has no updater or process permission. It reads `latest.json` and the update files only from this
+  repository's GitHub Releases over HTTPS, follows redirects only to GitHub's release hosts, and
+  caps the manifest at 64 KiB and a file at 256 MiB. The private key is password-protected, and
+  Release reads it only in its signing job on `main`, from the `release` environment. An update installed
+  without your confirmation, without a valid signature, or for an older version is a vulnerability.
 
 ## Intended behaviour
 
@@ -42,3 +54,12 @@ reaches anyone you did not configure:
   secure store. An attacker who already runs code as you is out of scope.
 - The servers you configure (GitLab, GitHub, Jira, Figma, a calendar feed) are trusted with the token you gave
   them. What their answers can make Activity Log do beyond showing data stays in scope.
+- `latest.json` is not signed. Whoever can publish releases in this repository can withhold an
+  update or offer one that fails its checks, but can't install a file without the signing key.
+- A DEB or RPM install updates as root. The app checks the package's signature in memory, writes it
+  to a private temporary folder, and has `pkexec` or `sudo` install it from there. Between the check
+  and the install, another process running as your user could replace the file and so gain root
+  once you enter your password. This is how Tauri's updater installs packages, and it is accepted:
+  the attacker already runs code as you (out of scope above), though this window lets them reach
+  root. If that matters to you, use the AppImage, or install DEB and RPM updates yourself from the
+  release page.

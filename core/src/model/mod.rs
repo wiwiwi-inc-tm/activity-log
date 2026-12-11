@@ -12,6 +12,7 @@ pub mod menu;
 pub mod outlook;
 pub mod runtime;
 pub mod system;
+pub mod update;
 pub mod window;
 
 pub use activity::{
@@ -94,4 +95,8 @@ pub use runtime::{
     runtime_ping::RuntimePing, runtime_state::RuntimeState, shown_activity::ShownActivity,
 };
 pub use system::{system_entry::SystemEntry, system_entry_type::SystemEntryType};
+pub use update::{
+    InstallUpdateAnswer, InstallUpdateOutcome, InstallUpdateRequest, UpdateDelivery, UpdateFailure,
+    UpdateInfo, UpdateOffer, UpdateState, UpdatesOff,
+};
 pub use window::maximize_button_state::MaximizeButtonState;

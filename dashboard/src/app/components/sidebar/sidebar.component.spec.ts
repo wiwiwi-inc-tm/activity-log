@@ -9,6 +9,12 @@ import { render, screen, within } from '@testing-library/angular'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { provideAppRouter } from '../../app.routes'
+import {
+  MockBackendTransport,
+  provideMockBackend,
+  updateInfoOf,
+  updateOffer,
+} from '../../testing/activity-fixtures'
 import { ActivityViewStateService } from '../../services/activity-view-state.service'
 import { BreakpointState } from '../../services/breakpoint-state.service'
 import {
@@ -132,9 +138,9 @@ describe('SidebarComponent', () => {
       })
       expect(entry.getAttribute('aria-keyshortcuts')).toBe('?')
       expect(document.querySelector('.sidebar-scroll')?.contains(entry)).toBe(false)
-      expect(entry.parentElement?.contains(screen.getByRole('button', { name: 'Settings' }))).toBe(
-        true
-      )
+      expect(
+        entry.closest('.sidebar-bottom')?.contains(screen.getByRole('button', { name: 'Settings' }))
+      ).toBe(true)
 
       await userEvent.click(entry)
       const dialogs = TestBed.inject(MatDialog)
@@ -232,6 +238,106 @@ describe('SidebarComponent', () => {
     it('is not in the phone’s bottom bar, where Settings › General has it', async () => {
       await renderSidebar({ phone: true, rail: false })
       expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
+    })
+  })
+
+  describe('the update', () => {
+    const TOOLTIP = 'Update available: Activity Log 1.4.0'
+
+    async function renderWith(
+      backend: MockBackendTransport,
+      layout: { phone: boolean; rail: boolean }
+    ): Promise<{ tooltip: () => Promise<MatTooltipHarness> }> {
+      const { fixture } = await render(SidebarComponent, {
+        providers: [
+          provideAppRouter(),
+          provideLocationMocks(),
+          provideMockBackend(backend),
+          { provide: ActivityViewStateService, useValue: { selectedDay: signal('2026-11-10') } },
+          { provide: SettingsDialogLauncher, useValue: { open: vi.fn(), pageOpen: signal(false) } },
+          {
+            provide: BreakpointState,
+            useValue: { phone: signal(layout.phone), rail: signal(layout.rail) },
+          },
+        ],
+      })
+      const loader = TestbedHarnessEnvironment.loader(fixture)
+      return {
+        tooltip: () => loader.getHarness(MatTooltipHarness.with({ selector: '.update-button' })),
+      }
+    }
+
+    function offering(): MockBackendTransport {
+      const backend = new MockBackendTransport()
+      backend.updateInfo = updateInfoOf({
+        state: 'available',
+        offer: updateOffer,
+        checkedAt: '2026-12-11T09:00:00Z',
+      })
+      return backend
+    }
+
+    it('shows the icon at the end of the help’s row, its tooltip naming the version', async () => {
+      const backend = offering()
+      const { tooltip } = await renderWith(backend, { phone: false, rail: false })
+
+      const button = screen.getByRole('button', { name: TOOLTIP })
+      const row = screen.getByRole('button', { name: 'Keyboard shortcuts' }).parentElement
+      expect(row?.lastElementChild?.contains(button)).toBe(true)
+      const hint = await tooltip()
+      await hint.show()
+      expect(await hint.getTooltipText()).toBe(TOOLTIP)
+
+      // The click goes straight to the desktop app, which asks in its native dialog.
+      await userEvent.click(button)
+      expect(backend.requests).toContainEqual({ version: '1.4.0' })
+    })
+
+    it('is an icon row in the rail, between the help and Settings, with the same tooltip', async () => {
+      const { tooltip } = await renderWith(offering(), { phone: false, rail: true })
+
+      const bottom = [
+        ...(document.querySelector('.sidebar-bottom')?.querySelectorAll('button') ?? []),
+      ]
+      expect(
+        bottom.map(button => button.getAttribute('aria-label') ?? button.textContent?.trim())
+      ).toEqual([
+        expect.stringContaining('Keyboard shortcuts'),
+        TOOLTIP,
+        expect.stringContaining('Settings'),
+      ])
+      const hint = await tooltip()
+      await hint.show()
+      expect(await hint.getTooltipText()).toBe(TOOLTIP)
+    })
+
+    it('shows nothing without an offer, and nothing on a phone', async () => {
+      const upToDate = new MockBackendTransport()
+      upToDate.updateInfo = updateInfoOf({ state: 'upToDate', checkedAt: '2026-12-11T09:00:00Z' })
+      await renderWith(upToDate, { phone: false, rail: false })
+      expect(document.querySelector('.update-button')).toBeNull()
+      TestBed.resetTestingModule()
+      document.body.replaceChildren()
+
+      await renderWith(offering(), { phone: true, rail: false })
+      expect(document.querySelector('.update-button')).toBeNull()
+    })
+
+    it('shows the download’s progress and takes no click while it runs', async () => {
+      const backend = offering()
+      backend.updateInfo = updateInfoOf({
+        state: 'downloading',
+        offer: updateOffer,
+        receivedBytes: 512,
+        totalBytes: 1024,
+      })
+      await renderWith(backend, { phone: false, rail: false })
+
+      const button = screen.getByRole('button', { name: 'Downloading Activity Log 1.4.0' })
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      expect(button.querySelector('mat-progress-spinner')?.getAttribute('aria-valuenow')).toBe('50')
+      await userEvent.click(button)
+      expect(backend.requests).toEqual([])
     })
   })
 })

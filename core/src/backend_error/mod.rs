@@ -7,6 +7,7 @@ use crate::{
     model::{BackendError, BackendErrorKind, ConnectionId, RangeError},
     runtime::RecheckRefused,
     settings::{ConfigEditError, ConfigError, EditError, LoadError, NO_LOCATION},
+    update::UpdateCommandError,
 };
 
 #[cfg(test)]
@@ -107,6 +108,17 @@ impl From<EditError> for BackendError {
                     BackendErrorKind::SecretStoreRefused
                 }
             },
+        };
+        Self::new(kind, err.to_string())
+    }
+}
+
+impl From<UpdateCommandError> for BackendError {
+    fn from(err: UpdateCommandError) -> Self {
+        let kind = match err {
+            UpdateCommandError::NotOffered => BackendErrorKind::Conflict,
+            UpdateCommandError::Busy => BackendErrorKind::Busy,
+            UpdateCommandError::NotInstallable => BackendErrorKind::InvalidRequest,
         };
         Self::new(kind, err.to_string())
     }

@@ -47,12 +47,17 @@ pub(crate) struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
-    /// A `Content-Length` larger than the body, so the body ends early.
-    declared_length: Option<usize>,
+    body_length: BodyLength,
     /// How long to keep the connection open after the body before closing it.
     linger: Duration,
     /// How long to wait before sending anything.
     delay: Duration,
+}
+
+enum BodyLength {
+    Exact,
+    Declared(usize),
+    UntilClose,
 }
 
 impl Reply {
@@ -61,7 +66,7 @@ impl Reply {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: body.into(),
-            declared_length: None,
+            body_length: BodyLength::Exact,
             linger: Duration::ZERO,
             delay: Duration::ZERO,
         }
@@ -72,7 +77,7 @@ impl Reply {
             status,
             headers: vec![("Content-Type".into(), "text/html".into())],
             body: body.into(),
-            declared_length: None,
+            body_length: BodyLength::Exact,
             linger: Duration::ZERO,
             delay: Duration::ZERO,
         }
@@ -87,7 +92,7 @@ impl Reply {
             status,
             headers: vec![("Location".into(), location.into())],
             body: String::new(),
-            declared_length: None,
+            body_length: BodyLength::Exact,
             linger: Duration::ZERO,
             delay: Duration::ZERO,
         }
@@ -96,8 +101,14 @@ impl Reply {
     /// Announces `length` bytes but sends only the body, then closes after `linger`: a body
     /// that is cut off, or with a long `linger` one that stalls.
     pub(crate) fn cut_off(mut self, length: usize, linger: Duration) -> Self {
-        self.declared_length = Some(length);
+        self.body_length = BodyLength::Declared(length);
         self.linger = linger;
+        self
+    }
+
+    /// Closes the connection to delimit the body without a `Content-Length`.
+    pub(crate) fn without_content_length(mut self) -> Self {
+        self.body_length = BodyLength::UntilClose;
         self
     }
 
@@ -219,11 +230,15 @@ fn serve(
     recorded.lock().unwrap().push(request.clone());
     let reply = handler(&request);
     thread::sleep(reply.delay);
-    let mut head = format!(
-        "HTTP/1.1 {} Test\r\nContent-Length: {}\r\nConnection: close\r\n",
-        reply.status,
-        reply.declared_length.unwrap_or(reply.body.len())
-    );
+    let mut head = format!("HTTP/1.1 {} Test\r\nConnection: close\r\n", reply.status);
+    let length = match reply.body_length {
+        BodyLength::Exact => Some(reply.body.len()),
+        BodyLength::Declared(length) => Some(length),
+        BodyLength::UntilClose => None,
+    };
+    if let Some(length) = length {
+        head.push_str(&format!("Content-Length: {length}\r\n"));
+    }
     for (name, value) in &reply.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }

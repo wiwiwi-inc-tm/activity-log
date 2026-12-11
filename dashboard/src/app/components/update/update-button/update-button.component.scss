@@ -1,0 +1,43 @@
+@use '../../dashboard-shared' as ui;
+
+:host {
+  display: contents;
+}
+
+// Material's icon button at the size of the sidebar's rows beside it, square as they are.
+.update-button {
+  --mat-icon-button-state-layer-size: 38px;
+  --mat-icon-button-touch-target-size: 38px;
+  --mat-icon-button-container-shape: var(--radius-sm);
+  --mat-icon-button-icon-color: var(--accent);
+  --mat-icon-button-state-layer-color: var(--accent);
+  --mat-icon-button-ripple-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  flex: none;
+
+  // The rail's rows are 44 px high, as a finger needs.
+  &.is-rail {
+    --mat-icon-button-state-layer-size: 44px;
+    --mat-icon-button-touch-target-size: 44px;
+  }
+
+  // A finger gets 44 px around the row-high button, which keeps its place (Material's touch
+  // target), and a tap leaves no hover look, as `ui.hover` keeps for the app's own controls.
+  @include ui.no-hover {
+    --mat-icon-button-touch-target-size: 44px;
+    --mat-icon-button-hover-state-layer-opacity: 0;
+  }
+
+  // A disabled button keeps the accent: it is busy with the update, which its spinner shows.
+  &[aria-disabled='true'] {
+    --mat-icon-button-disabled-icon-color: var(--accent);
+  }
+
+  mat-progress-spinner {
+    margin: auto;
+  }
+}
+
+// A device with a mouse too, whose last input was a touch (`utils/touch-input.ts`).
+:host-context(.touch-input) .update-button {
+  --mat-icon-button-hover-state-layer-opacity: 0;
+}

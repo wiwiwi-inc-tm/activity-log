@@ -571,6 +571,22 @@ secretStore: SecretStoreInfo, };
 
 export type MaximizeButtonState = { hovered: boolean, pressed: boolean, };
 
+export type UpdateInfo = { installed: string, revision: number, state: UpdateState, };
+
+export type UpdateState = { "state": "off", reason: UpdatesOff, } | { "state": "checking", offer: UpdateOffer | null, } | { "state": "upToDate", checkedAt: string, } | { "state": "available", offer: UpdateOffer, checkedAt: string, } | { "state": "checkFailed", failure: UpdateFailure, offer: UpdateOffer | null, at: string, } | { "state": "confirming", offer: UpdateOffer, } | { "state": "downloading", offer: UpdateOffer, receivedBytes: number, totalBytes: number | null, } | { "state": "installing", offer: UpdateOffer, } | { "state": "installFailed", failure: UpdateFailure, offer: UpdateOffer, };
+
+export type UpdateOffer = { version: string, releasePage: string, delivery: UpdateDelivery, };
+
+export type UpdateDelivery = "inPlace" | "systemPackage" | "releasePage";
+
+export type UpdatesOff = "devProfile" | "notBundled";
+
+export type UpdateFailure = "offline" | "timedOut" | "busy" | "noRelease" | "badManifest" | "missingAsset" | "tooLarge" | "unexpectedLocation" | "badSignature" | "notWritable" | "packageManagerRefused" | "installFailed" | "failed";
+
+export type InstallUpdateRequest = { version: string, };
+
+export type InstallUpdateAnswer = { outcome: "started" | "cancelled", info: UpdateInfo, };
+
 export type MenuSubmenu = "app" | "file" | "edit" | "view" | "window" | "help";
 
 export type MenuKey = "r" | "f" | "bracketLeft" | "comma" | "digit1" | "digit2" | "digit3" | "digit4";
@@ -613,10 +629,10 @@ export const MENU_SUBMENUS = ["app", "file", "edit", "view", "window", "help"] a
 export const MENU_COMMANDS = { install: "install_menu", update: "update_menu" } as const
 
 /** The desktop app's commands, by the names it registers them under (`core::ipc`). */
-export const DESKTOP_COMMANDS = { getRuntimeState: "get_runtime_state", collect: "collect", getProviderConfig: "get_provider_config", checkProviderConfig: "check_provider_config", saveProviderConfig: "save_provider_config", addConnection: "add_connection", removeConnection: "remove_connection", recheckConnection: "recheck_connection", saveExport: "save_export", openUrl: "open_url", openLocalFix: "open_local_fix", getLogs: "get_logs", clearLogs: "clear_logs", takeLaunchDeepLink: "take_launch_deep_link", takeLegacyImportReport: "take_legacy_import_report", importLegacySettings: "import_legacy_settings", attachMaximizeButton: "attach_maximize_button" } as const
+export const DESKTOP_COMMANDS = { getRuntimeState: "get_runtime_state", collect: "collect", getProviderConfig: "get_provider_config", checkProviderConfig: "check_provider_config", saveProviderConfig: "save_provider_config", addConnection: "add_connection", removeConnection: "remove_connection", recheckConnection: "recheck_connection", saveExport: "save_export", openUrl: "open_url", openLocalFix: "open_local_fix", getLogs: "get_logs", clearLogs: "clear_logs", takeLaunchDeepLink: "take_launch_deep_link", takeLegacyImportReport: "take_legacy_import_report", importLegacySettings: "import_legacy_settings", attachMaximizeButton: "attach_maximize_button", getUpdateState: "get_update_state", checkForUpdate: "check_for_update", installUpdate: "install_update" } as const
 
 /** The desktop app's own events (`core::ipc`); the host's state comes as `RUNTIME_EVENTS`. */
-export const DESKTOP_EVENTS = { deepLink: "deep-link", maximizeButton: "maximize-button" } as const
+export const DESKTOP_EVENTS = { deepLink: "deep-link", maximizeButton: "maximize-button", update: "update" } as const
 
 /** The events the host's state comes as, on `GET /api/events` and from the desktop app. */
 export const RUNTIME_EVENTS = ["state", "activity", "providers", "ping"] as const

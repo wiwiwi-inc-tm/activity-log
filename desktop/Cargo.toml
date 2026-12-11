@@ -15,8 +15,10 @@ tauri-build = { version = "2.8.0", features = [] }
 [dependencies]
 activity-log-core = { package = "core", path = "../core" }
 anyhow.workspace = true
+chrono.workspace = true
 futures.workspace = true
 rfd.workspace = true
+semver = "1.0.28"
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.0", features = [] }
@@ -24,6 +26,8 @@ tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+# The shared reqwest enables rustls with AWS-LC. The plugin's rustls-tls also enables ring.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["zip", "system-proxy"] }
 tauri-plugin-window-state = "2.5.1"
 tokio.workspace = true
 
@@ -45,10 +49,14 @@ windows = { version = "0.62.2", features = [
 # `test-support`: a `Secrets` over stores in memory, and no OS store in any `Secrets` the
 # tests or the binaries they run build (feature unification), so no test reaches a keychain.
 activity-log-core = { package = "core", path = "../core", features = ["test-support"] }
+base64 = "0.23.1"
+minisign = "0.9.1"
 # The accelerator parser Tauri's menu uses (the version in its tree), to check ours parse.
 muda = { version = "0.22.2", default-features = false }
+reqwest.workspace = true
+rustls = { version = "0.23.48", default-features = false }
 strum.workspace = true
 tempfile = "3.27.0"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # The mock runtime, to call commands as the dashboard does and see what they answer.
 tauri = { version = "2.13.0", features = ["test"] }

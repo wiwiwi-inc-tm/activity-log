@@ -49,22 +49,27 @@
 
   @if (!isPhone()) {
     <div class="sidebar-bottom">
-      <!-- The help, as `?` opens it; on a phone it is in Settings › General instead. -->
-      <button
-        class="help-button"
-        type="button"
-        (click)="openHelp()"
-        [attr.aria-keyshortcuts]="shortcuts.ariaKeys('app.help')"
-        [matTooltip]="shortcuts.revealable() ? revealHint : 'Keyboard shortcuts'"
-        [matTooltipDisabled]="!shortcuts.revealable() && !isRail()"
-        [matTooltipTouchGestures]="shortcuts.revealable() ? 'off' : 'auto'"
-        matTooltipPosition="right"
-      >
-        <mat-icon>keyboard</mat-icon>
-        <span class="help-label">Keyboard shortcuts</span>
-        <!-- Shift at rest: holding it shows every key tag, this one's own key included. -->
-        <app-key-tag class="row-key" shortcut="app.help" resting="shift" />
-      </button>
+      <!-- The help, and at its row's end the update on offer; in the rail one above the other. -->
+      <div class="help-row">
+        <!-- The help, as `?` opens it; on a phone it is in Settings › General instead. -->
+        <button
+          class="help-button"
+          [class.has-resting-tag]="shortcuts.revealable()"
+          type="button"
+          (click)="openHelp()"
+          [attr.aria-keyshortcuts]="shortcuts.ariaKeys('app.help')"
+          [matTooltip]="shortcuts.revealable() ? revealHint : 'Keyboard shortcuts'"
+          [matTooltipDisabled]="!shortcuts.revealable() && !isRail()"
+          [matTooltipTouchGestures]="shortcuts.revealable() ? 'off' : 'auto'"
+          matTooltipPosition="right"
+        >
+          <mat-icon>keyboard</mat-icon>
+          <span class="help-label">Keyboard shortcuts</span>
+          <!-- Shift at rest: holding it shows every key tag, this one's own key included. -->
+          <app-key-tag class="row-key" shortcut="app.help" resting="shift" />
+        </button>
+        <app-update-button [rail]="isRail()" />
+      </div>
       <button
         class="settings-button"
         type="button"

@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "generate-ts"
 path = "src/generate_ts.rs"
 
+[[bin]]
+name = "check-update-files"
+path = "src/bin/check-update-files/main.rs"
+
 [dependencies]
 activity-log-core = { package = "core", path = "../core" }
 anyhow.workspace = true
