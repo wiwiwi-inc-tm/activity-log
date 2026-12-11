@@ -54,6 +54,7 @@
         <!-- The help, as `?` opens it; on a phone it is in Settings › General instead. -->
         <button
           class="help-button"
+          [class.has-resting-tag]="shortcuts.revealable()"
           type="button"
           (click)="openHelp()"
           [attr.aria-keyshortcuts]="shortcuts.ariaKeys('app.help')"

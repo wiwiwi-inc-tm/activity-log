@@ -4,10 +4,22 @@
 // in the rail, nothing over anything else and nothing cut by the sidebar. Only a layout engine
 // can tell.
 import { afterEach, describe, expect, it } from 'vitest'
-import { page } from 'vitest/browser'
+import { cdp, page, userEvent } from 'vitest/browser'
 import { MockBackendTransport, updateInfoOf, updateOffer } from '../../testing/activity-fixtures'
 import { openApp } from '../../testing/app'
 import { waitForLayout } from '../../testing/layout'
+
+/** A touch screen: the pointer cannot hover (`ui.no-hover`). */
+async function touch(enabled: boolean): Promise<void> {
+  await cdp().send('Emulation.setTouchEmulationEnabled', { enabled, maxTouchPoints: 5 })
+}
+
+/** The opacity Material's state layer shows the update button with now, its hover look. */
+function stateLayer(): string {
+  const layer = document.querySelector('.update-button .mat-mdc-button-persistent-ripple')
+  if (!layer) throw new Error('the update button has its state layer')
+  return getComputedStyle(layer, '::before').opacity
+}
 
 /** A desktop window, and one narrow enough for the rail (at or below a tablet's 900 px). */
 const DESKTOP = { width: 1280, height: 800 }
@@ -50,7 +62,11 @@ function within(inner: DOMRect, outer: DOMRect): boolean {
 }
 
 describe('the sidebar’s update in a browser', () => {
-  afterEach(() => localStorage.clear())
+  afterEach(async () => {
+    await touch(false)
+    document.documentElement.classList.remove('touch-input')
+    localStorage.clear()
+  })
 
   it('sits at the end of the help’s row on a desktop, beside it and inside the sidebar', async () => {
     await openWithUpdate(DESKTOP)
@@ -92,6 +108,49 @@ describe('the sidebar’s update in a browser', () => {
       expect(textEnd).toBeLessThanOrEqual(tag.getBoundingClientRect().left)
     }
   )
+
+  it('gives a finger 44 px on a touch screen, the row laid out as with a mouse', async () => {
+    await openWithUpdate(DESKTOP)
+    const withMouse = box('.update-button')
+    await touch(true)
+    await waitForLayout()
+
+    const target = box('.update-button .mat-mdc-button-touch-target')
+    const button = box('.update-button')
+    expect(target.width).toBeGreaterThanOrEqual(44)
+    expect(target.height).toBeGreaterThanOrEqual(44)
+    expect(button.toJSON()).toEqual(withMouse.toJSON())
+    // Where the target reaches, a tap lands on the update.
+    const hit = document.elementFromPoint(target.left + 1, target.top + target.height / 2)
+    expect(document.querySelector('.update-button')?.contains(hit)).toBe(true)
+  })
+
+  it('keeps no hover look after a touch, on a touch screen or a device with both', async () => {
+    await openWithUpdate(DESKTOP)
+    const button = document.querySelector<HTMLElement>('.update-button')
+    if (!button) throw new Error('the update shows')
+    // With a mouse, the state layer shows under the pointer.
+    await userEvent.hover(button)
+    await expect.poll(stateLayer).not.toBe('0')
+
+    // A device with a mouse whose last input was a touch (`utils/touch-input.ts`).
+    document.documentElement.classList.add('touch-input')
+    await expect.poll(stateLayer).toBe('0')
+    document.documentElement.classList.remove('touch-input')
+
+    await touch(true)
+    await expect.poll(stateLayer).toBe('0')
+  })
+
+  it('shows the help’s whole label on a touch screen, where no Shift tag shows', async () => {
+    await openWithUpdate(DESKTOP)
+    await touch(true)
+    await waitForLayout()
+
+    const label = document.querySelector<HTMLElement>('.help-label')
+    if (!label) throw new Error('the help has its label')
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth)
+  })
 
   it('is an icon row between the help and Settings in the rail, inside the rail', async () => {
     await openWithUpdate(RAIL)

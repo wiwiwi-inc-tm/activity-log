@@ -1,3 +1,5 @@
+@use '../../dashboard-shared' as ui;
+
 :host {
   display: contents;
 }
@@ -18,6 +20,13 @@
     --mat-icon-button-touch-target-size: 44px;
   }
 
+  // A finger gets 44 px around the row-high button, which keeps its place (Material's touch
+  // target), and a tap leaves no hover look, as `ui.hover` keeps for the app's own controls.
+  @include ui.no-hover {
+    --mat-icon-button-touch-target-size: 44px;
+    --mat-icon-button-hover-state-layer-opacity: 0;
+  }
+
   // A disabled button keeps the accent: it is busy with the update, which its spinner shows.
   &[aria-disabled='true'] {
     --mat-icon-button-disabled-icon-color: var(--accent);
@@ -26,4 +35,9 @@
   mat-progress-spinner {
     margin: auto;
   }
+}
+
+// A device with a mouse too, whose last input was a touch (`utils/touch-input.ts`).
+:host-context(.touch-input) .update-button {
+  --mat-icon-button-hover-state-layer-opacity: 0;
 }
