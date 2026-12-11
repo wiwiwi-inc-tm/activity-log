@@ -1,15 +1,20 @@
+import base64
 import contextlib
 import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
+import struct
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import release
+import release_assets
 
 
 GITHUB_ENV = {"GITHUB_TOKEN": "test-token", "GITHUB_REPO": "example/project"}
@@ -124,6 +129,155 @@ class CommandTest(unittest.TestCase):
                     self.command("changelog")
                 cliff.assert_not_called()
                 self.assertEqual(release.CHANGELOG.read_text(encoding="utf-8"), data)
+
+
+class AssetsTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bundles = root / "desktop-builds"
+        self.bundles.mkdir()
+        self.staged = root / "stage"
+        for name in (
+            "Activity Log_1.2.3_x64-setup.exe", "Activity Log_1.2.3_aarch64.dmg",
+            "Activity Log_1.2.3_amd64.AppImage", "Activity Log_1.2.3_amd64.deb",
+            "Activity Log-1.2.3-1.x86_64.rpm",
+        ):
+            (self.bundles / name).touch()
+
+    def app_archive(self, *, version="1.2.3", identifier="com.activitylog.desktop", cpu=0x0100000C):
+        plist = plistlib.dumps({
+            "CFBundleShortVersionString": version,
+            "CFBundleIdentifier": identifier,
+            "CFBundleExecutable": "activity-log",
+        })
+        with tarfile.open(self.bundles / "Activity Log.app.tar.gz", "w:gz") as archive:
+            for path, data in (("Info.plist", plist), ("MacOS/activity-log", struct.pack("<II", 0xFEEDFACF, cpu))):
+                member = tarfile.TarInfo(f"Activity Log.app/Contents/{path}")
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+
+    def test_bad_app_bundle_is_refused_before_any_assets_move(self):
+        for field, reason in (
+            ({"version": "1.2.2"}, "CFBundleShortVersionString"),
+            ({"identifier": "org.example.app"}, "CFBundleIdentifier"),
+            ({"cpu": 0x01000007}, "thin arm64 Mach-O"),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(SystemExit, reason):
+                self.app_archive(**field)
+                release_assets.stage(self.bundles, self.staged, "1.2.3")
+            self.assertFalse(self.staged.exists())
+            self.assertEqual(len(list(self.bundles.iterdir())), 6)
+
+    def test_other_bundles_still_require_the_tag_version_in_the_filename(self):
+        self.app_archive()
+        bundle = self.bundles / "Activity Log-1.2.3-1.x86_64.rpm"
+        bundle.rename(bundle.with_name("Activity Log-1.2.2-1.x86_64.rpm"))
+        with self.assertRaisesRegex(SystemExit, "expected filename version 1.2.3"):
+            release_assets.stage(self.bundles, self.staged, "1.2.3")
+        self.assertFalse(self.staged.exists())
+
+    def test_manifest_has_only_keyed_platforms_with_staged_names(self):
+        self.app_archive()
+        release_assets.stage(self.bundles, self.staged, "1.2.3")
+        files = {
+            "windows-x86_64-nsis": "Activity-Log_1.2.3_x64-setup.exe",
+            "darwin-aarch64-app": "Activity-Log_1.2.3_aarch64.app.tar.gz",
+            "linux-x86_64-appimage": "Activity-Log_1.2.3_amd64.AppImage",
+            "linux-x86_64-deb": "Activity-Log_1.2.3_amd64.deb",
+            "linux-x86_64-rpm": "Activity-Log-1.2.3-1.x86_64.rpm",
+        }
+        self.assertEqual(
+            {path.name for path in self.staged.iterdir()},
+            {*files.values(), "Activity-Log_1.2.3_aarch64.dmg"},
+        )
+        ids = ("5034724B30B096B7", "0123456789ABCDEF")
+        repository = "example/project"
+        prefix = f"https://github.com/{repository}/releases/download/v1.2.3/"
+        for name in files.values():
+            (self.staged / f"{name}.sig").write_text("unkeyed", encoding="utf-8")
+        with self.assertRaises(FileNotFoundError):
+            release_assets.manifest(self.staged, "1.2.3", repository, ids)
+        for name in files.values():
+            for kid in ids:
+                (self.staged / f"{name}.{kid}.sig").write_text(f"signature-{kid}\n", encoding="utf-8")
+        release_assets.manifest(self.staged, "1.2.3", repository, ids)
+        self.assertEqual(json.loads((self.staged / "latest.json").read_text(encoding="utf-8")), {
+            "version": "1.2.3",
+            "platforms": {
+                f"{target}-{kid}": {"url": prefix + name, "signature": f"signature-{kid}"}
+                for target, name in files.items() for kid in ids
+            },
+        })
+
+
+class UpdaterConfigTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(contextlib.chdir(directory))
+        self.config = release_assets.TAURI_CONFIG
+        self.config.parent.mkdir()
+        self.overlay = self.config.with_name("tauri.release.conf.json")
+        self.write(self.overlay, {"bundle": {"createUpdaterArtifacts": True}})
+
+    def write(self, path, config):
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+    def pubkey(self, kid):
+        record = base64.b64encode(b"Ed" + int(kid, 16).to_bytes(8, "little") + bytes(32))
+        # The comment is untrusted. Only the ID in the key bytes is pinned.
+        return base64.b64encode(b"untrusted comment: key 5034724B30B096B7\n" + record + b"\n").decode()
+
+    def test_check_pins_the_key_bytes_and_requires_signed_versions(self):
+        updater = {"pubkey": self.pubkey("5034724B30B096B7"), "requireSignedVersion": True}
+        config = {"plugins": {"updater": updater}}
+        self.write(self.config, config)
+        release.check_updater_config()
+        updater["pubkey"] = self.pubkey("0123456789ABCDEF")
+        self.write(self.config, config)
+        with self.assertRaisesRegex(SystemExit, "must embed updater key 5034724B30B096B7"):
+            release.check_updater_config()
+        updater["pubkey"] = "malformed"
+        self.write(self.config, config)
+        with self.assertRaisesRegex(SystemExit, "Invalid Tauri updater public key"):
+            release.check_updater_config()
+        updater.update(pubkey=self.pubkey("5034724B30B096B7"), requireSignedVersion=False)
+        self.write(self.config, config)
+        with self.assertRaisesRegex(SystemExit, "must require a signed updater version"):
+            release.check_updater_config()
+
+    def test_only_the_release_overlay_can_create_updater_artifacts(self):
+        self.write(self.config, {"plugins": {"updater": {
+            "pubkey": self.pubkey("5034724B30B096B7"), "requireSignedVersion": True,
+        }}})
+        self.write(self.config.with_name("tauri.windows.conf.json"), {
+            "bundle": {"createUpdaterArtifacts": False},
+        })
+        with self.assertRaisesRegex(SystemExit, "Only .*tauri.release.conf.json can set createUpdaterArtifacts"):
+            release.check_updater_config()
+
+
+    def test_trusts_current_and_supported_published_keys(self):
+        current = self.pubkey("5034724B30B096B7")
+        previous = self.pubkey("0123456789ABCDEF")
+        releases = [[
+            {"tag_name": "v1.0.0", "draft": False, "published_at": "2026-01-01"},
+            {"tag_name": "v1.1.0", "draft": False, "published_at": "2026-02-01"},
+        ], [
+            {"tag_name": "v1.2.0", "draft": False, "published_at": "2026-03-01"},
+            {"tag_name": "v1.3.0", "draft": True, "published_at": None},
+        ]]
+        results = [
+            json.dumps(releases), "before-updater\n", b"tauri.conf.json", "{}",
+            "previous-key\n", b"tauri.conf.json", json.dumps({"plugins": {"updater": {"pubkey": previous}}}),
+        ]
+        with (
+            patch("release_assets.UNSUPPORTED_RELEASES", {"v1.2.0"}),
+            patch("release_assets.subprocess.check_output", side_effect=results) as run,
+        ):
+            keys = release_assets.published_keys("example/project", current)
+        self.assertEqual(keys, {"5034724B30B096B7": current, "0123456789ABCDEF": previous})
+        tag_lookups = [call.args[0][-1] for call in run.call_args_list if call.args[0][:2] == ["git", "rev-parse"]]
+        self.assertEqual(tag_lookups, ["refs/tags/v1.0.0^{commit}", "refs/tags/v1.1.0^{commit}"])
 
 
 class TemplateTest(unittest.TestCase):

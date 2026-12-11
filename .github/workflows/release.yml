@@ -16,7 +16,7 @@ on:
         default: false
 
 concurrency:
-  group: release-main
+  group: ${{ github.ref == 'refs/heads/main' && 'release-main' || format('release-dry-run-{0}', github.ref) }}
   cancel-in-progress: false
 
 permissions:
@@ -38,10 +38,10 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
       sha: ${{ steps.release.outputs.sha }}
     steps:
-      - name: Reject dispatches outside main
-        if: github.ref != 'refs/heads/main'
+      - name: Reject publishing outside main
+        if: github.ref != 'refs/heads/main' && !inputs.dry_run
         run: |
-          echo "::error::Release runs only on main"
+          echo "::error::Enable dry_run to build Release outside main."
           exit 1
 
       - uses: actions/checkout@v7
@@ -50,6 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Check the source commit
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,8 +117,109 @@ jobs:
     with:
       release_sha: ${{ needs.prepare.outputs.sha }}
 
-  publish:
+  assemble:
     needs: [prepare, build, windows]
+    if: github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - &setup-pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - &setup-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - &install-signer
+        name: Install the pinned Tauri signer
+        run: pnpm install --frozen-lockfile --filter activity-log-desktop-shell
+
+      - &download-bundles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: ${{ runner.temp }}/release-bundles
+
+      - &download-checker
+        uses: actions/download-artifact@v8
+        with:
+          name: update-check
+          path: ${{ runner.temp }}/update-check
+
+      - &stage-assets
+        name: Stage and validate release assets
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          chmod +x "$RUNNER_TEMP/update-check/check-update-files"
+          python3 scripts/release_assets.py stage --version "${TAG#v}" \
+            --bundles "$RUNNER_TEMP/release-bundles" --staged "$RUNNER_TEMP/staged"
+
+      - name: Sign and verify updater assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY_PREVIOUS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PREVIOUS }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD_PREVIOUS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD_PREVIOUS }}
+        run: |
+          python3 scripts/release_assets.py assemble --version "${TAG#v}" \
+            --repository "$GITHUB_REPOSITORY" --staged "$RUNNER_TEMP/staged" \
+            --checker "$RUNNER_TEMP/update-check/check-update-files"
+
+      - &upload-assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: |
+            ${{ runner.temp }}/staged/
+            !${{ runner.temp }}/staged/*.sig
+          if-no-files-found: error
+          overwrite: true
+
+  assemble-disposable:
+    needs: [prepare, build, windows]
+    if: github.ref != 'refs/heads/main' && inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - *setup-pnpm
+      - *setup-node
+      - *install-signer
+      - *download-bundles
+      - *download-checker
+      - *stage-assets
+
+      - name: Sign and verify updater assets with a disposable key
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          (umask 077; pnpm --dir desktop exec tauri signer generate --ci -p "" -w "$RUNNER_TEMP/k")
+          trap 'rm -f -- "$RUNNER_TEMP/k" "$RUNNER_TEMP/k.pub"' EXIT
+          python3 scripts/release_assets.py assemble --version "${TAG#v}" \
+            --repository "$GITHUB_REPOSITORY" --staged "$RUNNER_TEMP/staged" \
+            --checker "$RUNNER_TEMP/update-check/check-update-files" --disposable-key "$RUNNER_TEMP/k"
+
+      - *upload-assets
+
+  publish:
+    needs: [prepare, assemble]
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -135,11 +237,10 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: desktop-*
-          merge-multiple: true
+          name: release-assets
           path: ${{ runner.temp }}/release-assets
 
-      - name: Verify the release commit and bundles
+      - name: Verify the release commit
         env:
           RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -149,38 +250,6 @@ jobs:
           test "$(git show -s --format=%P "$RELEASE_SHA")" = "$GITHUB_SHA"
           git diff --exit-code "$GITHUB_SHA" "$RELEASE_SHA" -- . \
             ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' ':(exclude)CHANGELOG.md'
-
-          shopt -s globstar nullglob
-          manifest="$RUNNER_TEMP/release-assets.txt"
-          staging="$RUNNER_TEMP/release-upload"
-          mkdir -p "$staging"
-          for pattern in '*-setup.exe' '*.dmg' '*.deb' '*.rpm' '*.AppImage'; do
-            # Expand each pattern against the downloaded bundles.
-            # shellcheck disable=SC2206
-            matches=("$RUNNER_TEMP"/release-assets/**/$pattern)
-            if [[ ${#matches[@]} != 1 ]]; then
-              echo "::error::Expected one $pattern asset, got ${#matches[@]}." >&2
-              exit 1
-            fi
-            name=${matches[0]##*/}
-            # Tauri uses name-version-release.arch.rpm or name_version_arch.ext.
-            if [[ $name == *.rpm ]]; then
-              prefix=${name%-*}
-              asset_version=${prefix##*-}
-            else
-              prefix=${name%_*}
-              asset_version=${prefix##*_}
-            fi
-            if [[ $asset_version != "${TAG#v}" ]]; then
-              echo "::error::Asset $name has version $asset_version, expected ${TAG#v}." >&2
-              exit 1
-            fi
-            # Use a stable filename on GitHub, which rewrites spaces in asset names.
-            asset="$staging/${name// /-}"
-            mv -- "${matches[0]}" "$asset"
-            printf '%s\n' "$asset"
-          done > "$manifest"
-          cat "$manifest"
 
       - name: Check remote refs and push the release
         env:
@@ -230,7 +299,11 @@ jobs:
         run: |
           state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp \
             | jq -r --arg tag "$TAG" '.[][] | select(.tag_name == $tag) | .draft')
-          mapfile -t assets < "$RUNNER_TEMP/release-assets.txt"
+          staging="$RUNNER_TEMP/release-assets"
+          assets=("$staging/"{*-setup.exe,*.dmg,*.app.tar.gz,*.AppImage,*.deb,*.rpm,latest.json})
+          for asset in "${assets[@]}"; do
+            test -f "$asset"
+          done
           case "$state" in
             '')
               gh release create "$TAG" --verify-tag --draft --title "$TAG" \
