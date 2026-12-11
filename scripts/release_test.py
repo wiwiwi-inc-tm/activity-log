@@ -20,6 +20,12 @@ import release_assets
 GITHUB_ENV = {"GITHUB_TOKEN": "test-token", "GITHUB_REPO": "example/project"}
 
 
+def tauri_record(algorithm, kid, body_size, comment):
+    record = algorithm + int(kid, 16).to_bytes(8, "little") + bytes(body_size)
+    lines = b"untrusted comment: " + comment + b"\n" + base64.b64encode(record) + b"\n"
+    return base64.b64encode(lines).decode("ascii")
+
+
 class CliffTest(unittest.TestCase):
     def test_version_bump_stays_offline_with_github_configured(self):
         with (
@@ -132,6 +138,10 @@ class CommandTest(unittest.TestCase):
 
 
 class AssetsTest(unittest.TestCase):
+    CURRENT = "0123456789ABCDEF"
+    HISTORICAL = "FEDCBA9876543210"
+    UNPUBLISHED = "1234567890ABCDEF"
+
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.bundles = root / "desktop-builds"
@@ -210,6 +220,56 @@ class AssetsTest(unittest.TestCase):
         })
 
 
+    def assemble_with_keys(self, current, *, previous=None, published=()):
+        self.app_archive()
+        release_assets.stage(self.bundles, self.staged, "1.2.3")
+        keys = {
+            kid: tauri_record(b"Ed", kid, 32, b"test public key")
+            for kid in (self.CURRENT, *published)
+        }
+        config = self.staged.parent / "tauri.conf.json"
+        updater = {"pubkey": keys[self.CURRENT]}
+        config.write_text(json.dumps({"plugins": {"updater": updater}}), encoding="utf-8")
+        # The fake private keys stand in for opaque signer inputs. Only the test
+        # signer understands them and writes a Tauri-wrapped signature record.
+        env = {release_assets.PRIVATE_KEY: current}
+        if previous is not None:
+            env[release_assets.PRIVATE_KEY + "_PREVIOUS"] = previous
+
+        def run(command, *, env=None, **_):
+            if command[0] == "check-update-files":
+                return
+            kid = env[release_assets.PRIVATE_KEY]
+            sidecar = Path(command[-1] + ".sig")
+            sidecar.write_text(tauri_record(b"ED", kid, 64, b"test signature"), encoding="utf-8")
+
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(release_assets, "TAURI_CONFIG", config),
+            patch.object(release_assets, "published_keys", return_value=keys),
+            patch("release_assets.subprocess.run", side_effect=run),
+        ):
+            release_assets.assemble(self.staged, "1.2.3", "example/project", Path("check-update-files"), None)
+
+    def test_refuses_a_current_signing_key_that_differs_from_the_config(self):
+        with self.assertRaisesRegex(SystemExit, f"unexpected key ID {self.HISTORICAL}"):
+            self.assemble_with_keys(self.HISTORICAL, published=(self.HISTORICAL,))
+        self.assertFalse((self.staged / "latest.json").exists())
+
+    def test_refuses_a_previous_signing_key_without_a_published_release(self):
+        with self.assertRaisesRegex(SystemExit, f"unexpected key ID {self.UNPUBLISHED}"):
+            self.assemble_with_keys(self.CURRENT, previous=self.UNPUBLISHED, published=(self.HISTORICAL,))
+        self.assertFalse((self.staged / "latest.json").exists())
+
+    def test_refuses_to_assemble_without_the_published_keys_signature(self):
+        with self.assertRaises(FileNotFoundError) as error:
+            self.assemble_with_keys(self.CURRENT, published=(self.HISTORICAL,))
+        missing = Path(error.exception.filename)
+        self.assertEqual(missing.parent, self.staged)
+        self.assertTrue(missing.name.endswith(f".{self.HISTORICAL}.sig"), missing.name)
+        self.assertFalse((self.staged / "latest.json").exists())
+
+
 class UpdaterConfigTest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -223,9 +283,8 @@ class UpdaterConfigTest(unittest.TestCase):
         path.write_text(json.dumps(config), encoding="utf-8")
 
     def pubkey(self, kid):
-        record = base64.b64encode(b"Ed" + int(kid, 16).to_bytes(8, "little") + bytes(32))
         # The comment is untrusted. Only the ID in the key bytes is pinned.
-        return base64.b64encode(b"untrusted comment: key 5034724B30B096B7\n" + record + b"\n").decode()
+        return tauri_record(b"Ed", kid, 32, b"key 5034724B30B096B7")
 
     def test_check_pins_the_key_bytes_and_requires_signed_versions(self):
         updater = {"pubkey": self.pubkey("5034724B30B096B7"), "requireSignedVersion": True}
