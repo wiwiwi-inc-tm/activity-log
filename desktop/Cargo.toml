@@ -26,7 +26,8 @@ tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
-tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "zip", "system-proxy"] }
+# The shared reqwest enables rustls with AWS-LC. The plugin's rustls-tls also enables ring.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["zip", "system-proxy"] }
 tauri-plugin-window-state = "2.5.1"
 tokio.workspace = true
 
@@ -53,6 +54,7 @@ minisign = "0.9.1"
 # The accelerator parser Tauri's menu uses (the version in its tree), to check ours parse.
 muda = { version = "0.22.2", default-features = false }
 reqwest.workspace = true
+rustls = { version = "0.23.48", default-features = false }
 strum.workspace = true
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
