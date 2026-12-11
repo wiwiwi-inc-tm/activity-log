@@ -13,6 +13,7 @@ pub mod provider;
 pub mod runtime;
 pub mod settings;
 pub mod ts;
+pub mod update;
 pub mod utils;
 pub mod vault;
 

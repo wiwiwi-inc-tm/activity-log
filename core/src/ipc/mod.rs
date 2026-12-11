@@ -22,6 +22,9 @@ pub const DESKTOP_COMMANDS: &[(&str, &str)] = &[
     ("takeLegacyImportReport", "take_legacy_import_report"),
     ("importLegacySettings", "import_legacy_settings"),
     ("attachMaximizeButton", "attach_maximize_button"),
+    ("getUpdateState", "get_update_state"),
+    ("checkForUpdate", "check_for_update"),
+    ("installUpdate", "install_update"),
 ];
 
 /// A link from the OS once the dashboard listens; the payload is the URL.
@@ -29,9 +32,13 @@ pub const DEEP_LINK_EVENT: &str = "deep-link";
 /// The pointer over the maximize button's snap-layout window (`MaximizeButtonState`).
 pub const MAXIMIZE_BUTTON_EVENT: &str = "maximize-button";
 
+/// The desktop updater's current `UpdateInfo`.
+pub const UPDATE_EVENT: &str = "update";
+
 /// Every desktop event but the host's state (`RuntimeMessage::EVENTS`) and the menu's, by the
 /// key the dashboard listens with and its name.
 pub const DESKTOP_EVENTS: &[(&str, &str)] = &[
     ("deepLink", DEEP_LINK_EVENT),
     ("maximizeButton", MAXIMIZE_BUTTON_EVENT),
+    ("update", UPDATE_EVENT),
 ];
