@@ -30,6 +30,8 @@ function element(selector: string): HTMLElement {
 
 async function open(url: string, view: View, width = 1280, height = 800): Promise<HTMLElement> {
   await page.viewport(width, height)
+  // A late weekday font changes the header height and Chromium anchors the grid after the initial scroll.
+  if (view === 'app-week-view') await document.fonts.load('700 12px Inter')
   await openApp(url)
   await expect.poll(() => document.querySelector(`${view} app-calendar-hint`)).not.toBeNull()
   const scroller = element(`${view} .cal-scroll`)

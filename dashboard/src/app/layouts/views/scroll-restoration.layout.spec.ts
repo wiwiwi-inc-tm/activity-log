@@ -29,6 +29,7 @@ async function frames(): Promise<void> {
 
 async function openWeek(): Promise<void> {
   await page.viewport(1280, 800)
+  await document.fonts.load('700 12px Inter')
   await openApp(`/week/${WEEK}`)
   await expect.poll(() => grid('app-week-view').scrollTop).toBe(startOf())
 }
