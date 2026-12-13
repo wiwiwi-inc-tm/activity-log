@@ -7,7 +7,6 @@ import type {
   ConnectionId,
   ExportOutcome,
   ExportRequest,
-  InstallUpdateAnswer,
   LegacyImportReportDto,
   OpenLocalFixRequest,
   ProviderConfigCheckResponseDto,
@@ -91,13 +90,18 @@ export class ActivityBackendClient {
     return this.transport.followUpdates(sink)
   }
 
-  /** Checks for an update now; desktop only. */
+  /** Starts a check for an update; desktop only, as are the two below. */
   checkForUpdate(): Promise<UpdateInfo> {
     return this.transport.call(BackendOperations.checkForUpdate, undefined)
   }
 
-  /** Installs `version`, the one offered, once the user agrees in the native dialog; desktop only. */
-  installUpdate(version: string): Promise<InstallUpdateAnswer> {
+  /** Starts downloading `version`, the one on offer. */
+  downloadUpdate(version: string): Promise<UpdateInfo> {
+    return this.transport.call(BackendOperations.downloadUpdate, { version })
+  }
+
+  /** Installs `version`, the one downloaded, which the user confirmed; the app then restarts. */
+  installUpdate(version: string): Promise<UpdateInfo> {
     return this.transport.call(BackendOperations.installUpdate, { version })
   }
 

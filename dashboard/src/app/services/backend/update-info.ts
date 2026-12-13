@@ -1,5 +1,4 @@
 import type {
-  InstallUpdateAnswer,
   UpdateDelivery,
   UpdateFailure,
   UpdateInfo,
@@ -11,33 +10,22 @@ import { isWebLink } from '../../utils/text-links'
 import { isOneOf, isRecord } from './runtime-message'
 
 // Every value of each union, typed by it, so a new one is a compile error until it is read.
-const DELIVERIES: Readonly<Record<UpdateDelivery, true>> = {
-  inPlace: true,
-  systemPackage: true,
-  releasePage: true,
-}
+const DELIVERIES: Readonly<Record<UpdateDelivery, true>> = { inPlace: true, systemPackage: true }
 const OFF_REASONS: Readonly<Record<UpdatesOff, true>> = { devProfile: true, notBundled: true }
 const FAILURES: Readonly<Record<UpdateFailure, true>> = {
   offline: true,
-  timedOut: true,
-  busy: true,
-  noRelease: true,
-  badManifest: true,
-  missingAsset: true,
-  tooLarge: true,
-  unexpectedLocation: true,
+  unavailable: true,
   badSignature: true,
   notWritable: true,
   packageManagerRefused: true,
-  installFailed: true,
   failed: true,
 }
-const OUTCOMES: Readonly<Record<InstallUpdateAnswer['outcome'], true>> = {
-  started: true,
-  cancelled: true,
-}
 
-/** What the desktop app says about updates (`get_update_state`, the `update` event, an answer). */
+/**
+ * What the desktop app says about updates: `get_update_state`, every command's answer and the
+ * `update` event. Every field the dashboard reads is checked, the notes included, which come
+ * unsigned from the release.
+ */
 export function isUpdateInfo(value: unknown): value is UpdateInfo {
   return (
     isRecord(value) &&
@@ -47,29 +35,19 @@ export function isUpdateInfo(value: unknown): value is UpdateInfo {
   )
 }
 
-/** What `install_update` answers: whether the download started, and the state it left. */
-export function isInstallUpdateAnswer(value: unknown): value is InstallUpdateAnswer {
-  return isRecord(value) && isOneOf(value['outcome'], OUTCOMES) && isUpdateInfo(value['info'])
-}
-
 function isUpdateState(value: unknown): value is UpdateState {
   if (!isRecord(value)) return false
   switch (value['state']) {
     case 'off':
       return isOneOf(value['reason'], OFF_REASONS)
+    case 'idle': {
+      const checked = value['checkedAt']
+      return checked === null || typeof checked === 'string'
+    }
     case 'checking':
       return isKnownOffer(value['offer'])
-    case 'upToDate':
-      return typeof value['checkedAt'] === 'string'
     case 'available':
-      return isOffer(value['offer']) && typeof value['checkedAt'] === 'string'
-    case 'checkFailed':
-      return (
-        isOneOf(value['failure'], FAILURES) &&
-        isKnownOffer(value['offer']) &&
-        typeof value['at'] === 'string'
-      )
-    case 'confirming':
+    case 'ready':
     case 'installing':
       return isOffer(value['offer'])
     case 'downloading': {
@@ -80,8 +58,8 @@ function isUpdateState(value: unknown): value is UpdateState {
         (total === null || isCount(total))
       )
     }
-    case 'installFailed':
-      return isOneOf(value['failure'], FAILURES) && isOffer(value['offer'])
+    case 'failed':
+      return isOneOf(value['failure'], FAILURES) && isKnownOffer(value['offer'])
     default:
       return false
   }
@@ -92,16 +70,24 @@ function isKnownOffer(value: unknown): value is UpdateOffer | null {
   return value === null || isOffer(value)
 }
 
-/** The release page is opened outside the app, so it must be a web link. */
+/**
+ * The release page is opened outside the app, so it must be a web link. The notes are shown as
+ * text, absent where the release has none and never blank.
+ */
 function isOffer(value: unknown): value is UpdateOffer {
   if (!isRecord(value)) return false
-  const page = value['releasePage']
+  const { version, releasePage, notes } = value
   return (
-    typeof value['version'] === 'string' &&
-    typeof page === 'string' &&
-    isWebLink(page) &&
-    isOneOf(value['delivery'], DELIVERIES)
+    isText(version) &&
+    typeof releasePage === 'string' &&
+    isWebLink(releasePage) &&
+    isOneOf(value['delivery'], DELIVERIES) &&
+    (notes === undefined || isText(notes))
   )
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
 }
 
 function isCount(value: unknown): value is number {

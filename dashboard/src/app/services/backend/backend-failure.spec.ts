@@ -95,12 +95,13 @@ describe('BackendFailure', () => {
     const kinds = [
       (await rejection(http.call(BackendOperations.getUpdateState, undefined))).kind,
       (await rejection(http.call(BackendOperations.checkForUpdate, undefined))).kind,
+      (await rejection(http.call(BackendOperations.downloadUpdate, { version: '1.4.0' }))).kind,
       (await rejection(http.call(BackendOperations.installUpdate, { version: '1.4.0' }))).kind,
     ]
     const seen: unknown[] = []
     await http.followUpdates(info => seen.push(info))
 
-    expect(kinds).toEqual(['unsupported', 'unsupported', 'unsupported'])
+    expect(kinds).toEqual(['unsupported', 'unsupported', 'unsupported', 'unsupported'])
     expect(seen).toEqual([])
     TestBed.inject(HttpTestingController).verify()
   })

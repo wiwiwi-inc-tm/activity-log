@@ -8,8 +8,6 @@ import {
   type ExportFile,
   type ExportOutcome,
   type ExportRequest,
-  type InstallUpdateAnswer,
-  type InstallUpdateRequest,
   type LegacyImportReportDto,
   type LogsResponse,
   type OpenLocalFixRequest,
@@ -21,9 +19,10 @@ import {
   type RecheckAnswer,
   type RuntimeState,
   type UpdateInfo,
+  type UpdateRequest,
 } from '../../generated/activity'
 import { hasSavedSettings, isSettingsCheck, isSettingsSnapshot } from './provider-config-response'
-import { isInstallUpdateAnswer, isUpdateInfo } from './update-info'
+import { isUpdateInfo } from './update-info'
 
 /** A command the desktop app registers (`core::ipc`). */
 export type DesktopCommand = (typeof DESKTOP_COMMANDS)[keyof typeof DESKTOP_COMMANDS]
@@ -167,20 +166,23 @@ export const BackendOperations = {
     tauri: DESKTOP_COMMANDS.getUpdateState,
     validate: isUpdateInfo,
   }),
-  /** Checks for an update now, answered once the check settled. */
+  /** Starts a check for an update; answers the state it installed, and events follow. */
   checkForUpdate: command<void, UpdateInfo>({
     label: 'Check for updates',
     tauri: DESKTOP_COMMANDS.checkForUpdate,
     validate: isUpdateInfo,
   }),
-  /**
-   * Installs the offered version once the user agrees in the app's native dialog: `started` once
-   * the download begins, `cancelled` when they chose not now.
-   */
-  installUpdate: command<InstallUpdateRequest, InstallUpdateAnswer>({
-    label: 'Update',
+  /** Starts downloading the offered version; progress and the result follow as events. */
+  downloadUpdate: command<UpdateRequest, UpdateInfo>({
+    label: 'Download the update',
+    tauri: DESKTOP_COMMANDS.downloadUpdate,
+    validate: isUpdateInfo,
+  }),
+  /** Installs the downloaded version the user confirmed in the app, then restarts it. */
+  installUpdate: command<UpdateRequest, UpdateInfo>({
+    label: 'Install the update',
     tauri: DESKTOP_COMMANDS.installUpdate,
-    validate: isInstallUpdateAnswer,
+    validate: isUpdateInfo,
   }),
   clearLogs: command<void, void>({
     label: 'Clear logs',

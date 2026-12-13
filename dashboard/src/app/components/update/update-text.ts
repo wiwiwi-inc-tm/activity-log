@@ -1,23 +1,15 @@
-import type { UpdateFailure, UpdateState, UpdatesOff } from '../../generated/activity'
+import type { ConfirmDialogData } from '../confirm-dialog/confirm-dialog.component'
+import type { UpdateFailure, UpdateOffer, UpdateState, UpdatesOff } from '../../generated/activity'
+import type { UpdateStep } from '../../services/app-update.service'
 
-/** The native dialog's confirm button, which the card's offer names too (agreed text). */
-export const UPDATE_AND_RESTART = 'Update and restart'
-
-/** Why an update check or install failed, by its kind: one sentence each, for people. */
+/** Why a check, a download or an install failed, by its kind: one sentence each, for people. */
 export const UPDATE_FAILURE_TEXT: Readonly<Record<UpdateFailure, string>> = {
   offline: "Activity Log couldn't reach GitHub. Check your internet connection.",
-  timedOut: "GitHub didn't answer in time. Try again later.",
-  busy: 'GitHub is busy right now. Try again later.',
-  noRelease: 'No release with updates is published yet.',
-  badManifest: "The published update information couldn't be read.",
-  missingAsset: 'The latest release has no update for this system.',
-  tooLarge: 'The update is larger than Activity Log accepts, so it was refused.',
-  unexpectedLocation: 'The update came from an unexpected address, so it was refused.',
+  unavailable: "GitHub didn't hand over the update. Try again later.",
   badSignature: "The update's signature didn't match, so it was refused.",
   notWritable: "Activity Log can't replace itself where it's installed.",
   packageManagerRefused:
     "Your system didn't install the update. The password prompt was cancelled or refused, or the package manager failed.",
-  installFailed: "The update couldn't be installed. The Logs pane says why.",
   failed: 'Something went wrong. The Logs pane says what.',
 }
 
@@ -32,43 +24,68 @@ export function updateStatusText(state: UpdateState): string {
   switch (state.state) {
     case 'off':
       return UPDATES_OFF_TEXT[state.reason]
+    case 'idle':
+      return state.checkedAt === null
+        ? "Activity Log hasn't checked for updates yet."
+        : "You're on the latest version."
     case 'checking':
       return 'Checking for updates…'
-    case 'upToDate':
-      return "You're on the latest version."
     case 'available':
       return `Activity Log ${state.offer.version} is available.`
-    case 'checkFailed':
-      return `The check for updates failed. ${UPDATE_FAILURE_TEXT[state.failure]}`
-    case 'confirming':
-      return `Confirm the update to Activity Log ${state.offer.version} in the dialog.`
     case 'downloading':
       return `Downloading Activity Log ${state.offer.version}…`
+    case 'ready':
+      return `Activity Log ${state.offer.version} is downloaded and ready to install.`
     case 'installing':
       return `Installing Activity Log ${state.offer.version}…`
-    case 'installFailed':
-      return `Activity Log ${state.offer.version} wasn't installed. ${UPDATE_FAILURE_TEXT[state.failure]}`
+    case 'failed':
+      return state.offer === null
+        ? `The check for updates failed. ${UPDATE_FAILURE_TEXT[state.failure]}`
+        : `The update to Activity Log ${state.offer.version} didn't finish. ${UPDATE_FAILURE_TEXT[state.failure]}`
   }
 }
 
-/** The update button's name and tooltip, while the state carries an offer. */
+/** The update button's name and tooltip; `null` where the state carries no offer to show. */
 export function updateButtonText(state: UpdateState): string | null {
   switch (state.state) {
     case 'off':
-    case 'upToDate':
+    case 'idle':
       return null
     case 'checking':
-    case 'checkFailed':
       return state.offer === null ? null : updateAvailableText(state.offer.version)
     case 'available':
-    case 'confirming':
       return updateAvailableText(state.offer.version)
     case 'downloading':
       return `Downloading Activity Log ${state.offer.version}`
+    case 'ready':
+      return `Install Activity Log ${state.offer.version}`
     case 'installing':
       return `Installing Activity Log ${state.offer.version}`
-    case 'installFailed':
-      return `Activity Log ${state.offer.version} wasn't installed. ${UPDATE_FAILURE_TEXT[state.failure]}`
+    case 'failed':
+      return state.offer === null
+        ? null
+        : `The update to Activity Log ${state.offer.version} didn't finish. ${UPDATE_FAILURE_TEXT[state.failure]}`
+  }
+}
+
+/** Settings › General's button for what can be done now. */
+export function updateStepLabel(step: UpdateStep): string {
+  switch (step.kind) {
+    case 'download':
+      return step.retry ? 'Try again…' : 'Download…'
+    case 'install':
+      return 'Install and restart…'
+  }
+}
+
+/** The in-app question before installing; the confirm label is agreed text. */
+export function installConfirmation(offer: UpdateOffer): ConfirmDialogData {
+  const password =
+    offer.delivery === 'systemPackage' ? ' Your system will ask for your password.' : ''
+  return {
+    title: `Install Activity Log ${offer.version}?`,
+    message: `Activity Log restarts to finish. Your settings, sources and cached activity stay.${password}`,
+    confirmLabel: 'Update and restart',
   }
 }
 

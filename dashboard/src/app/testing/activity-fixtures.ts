@@ -238,10 +238,11 @@ export class MockBackendTransport implements BackendTransport {
   openedUrls: string[] = []
   /** What the desktop app says about updates as the dashboard follows them; none in a browser. */
   updateInfo: UpdateInfo | null = null
-  /** Refuses `check_for_update` and `install_update` while set; else they answer `updateInfo`. */
+  /** Refuses the update commands while set; else they answer the state each starts. */
   updateError: BackendFailure | null = null
-  /** What `install_update` answers it did. */
-  installOutcome: 'started' | 'cancelled' = 'started'
+  /** Every update command sent, in order, with the version it named. */
+  updateCalls: { readonly command: 'check' | 'download' | 'install'; readonly version?: string }[] =
+    []
   private updateSink: ((info: UpdateInfo) => void) | null = null
   /** Every request passed to `call`, in order. */
   requests: unknown[] = []
@@ -378,7 +379,7 @@ export class MockBackendTransport implements BackendTransport {
     // The response type is only a phantom on the operation, so an identity check in `respond`
     // cannot narrow `Res`; a typed handler map would need the same cast to store its entries.
     // Each case in `respond` returns the response its operation declares.
-    const answer = this.respond(operation) as Promise<Res>
+    const answer = this.respond(operation, request) as Promise<Res>
     return signal === undefined ? answer : Promise.race([answer, aborted(signal)])
   }
 
@@ -453,7 +454,34 @@ export class MockBackendTransport implements BackendTransport {
     return (gate ?? Promise.resolve()).then(() => answer)
   }
 
-  private respond(operation: BackendOperation<unknown, unknown>): Promise<unknown> {
+  /**
+   * A fake desktop app's answer to an update command: the state the command starts (a check
+   * keeps the offer, a download starts at nothing, an install runs), pushed as its event too.
+   */
+  private updateCommand(call: MockBackendTransport['updateCalls'][number]): Promise<UpdateInfo> {
+    this.updateCalls.push(call)
+    if (this.updateError) return Promise.reject(this.updateError)
+    const info = this.updateInfo
+    if (info === null) {
+      return Promise.reject(new BackendFailure('unsupported', 'Updates are desktop only'))
+    }
+    const offer = 'offer' in info.state ? info.state.offer : null
+    let state: UpdateState
+    if (call.command === 'check') state = { state: 'checking', offer }
+    else if (offer === null) {
+      return Promise.reject(new BackendFailure('conflict', 'Nothing is on offer'))
+    } else if (call.command === 'download') {
+      state = { state: 'downloading', offer, receivedBytes: 0, totalBytes: null }
+    } else state = { state: 'installing', offer }
+    const next = { ...info, revision: info.revision + 1, state }
+    this.pushUpdate(next)
+    return Promise.resolve(next)
+  }
+
+  private respond(
+    operation: BackendOperation<unknown, unknown>,
+    request: unknown
+  ): Promise<unknown> {
     switch (operation) {
       case BackendOperations.runtimeState: {
         if (this.stateError) return Promise.reject(this.stateError)
@@ -485,19 +513,15 @@ export class MockBackendTransport implements BackendTransport {
         return this.gated(this.collectGate, collectAnswerOf(state, { epoch, authority, revision }))
       }
       case BackendOperations.checkForUpdate:
+        return this.updateCommand({ command: 'check' })
+      case BackendOperations.downloadUpdate:
       case BackendOperations.installUpdate: {
-        if (this.updateError) return Promise.reject(this.updateError)
-        const info = this.updateInfo
-        if (info === null) {
-          return Promise.reject(
-            new BackendFailure('unsupported', `${operation.label} is desktop only`)
-          )
-        }
-        return Promise.resolve(
-          operation === BackendOperations.checkForUpdate
-            ? info
-            : { outcome: this.installOutcome, info }
-        )
+        const version =
+          typeof request === 'object' && request !== null && 'version' in request
+            ? String(request.version)
+            : undefined
+        const command = operation === BackendOperations.downloadUpdate ? 'download' : 'install'
+        return this.updateCommand({ command, version })
       }
       case BackendOperations.logs:
         return this.logsError
@@ -553,7 +577,7 @@ export function provideMockBackend(backend: MockBackendTransport): Provider {
   return { provide: BackendTransport, useValue: backend }
 }
 
-/** An update the desktop app offers, which it installs in place. */
+/** An update the desktop app offers, which it installs in place; its release has no notes. */
 export const updateOffer: UpdateOffer = {
   version: '1.4.0',
   releasePage: 'https://example.com/activity-log/releases/tag/v1.4.0',

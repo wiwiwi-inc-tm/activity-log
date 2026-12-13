@@ -12,7 +12,7 @@
       variant="secondary"
       size="sm"
       type="button"
-      [disabled]="busy() || off()"
+      [disabled]="!canCheck()"
       (click)="check()"
     >
       Check for updates
@@ -27,17 +27,10 @@
         [value]="percent() ?? 0"
       />
     </div>
-  } @else if (offer(); as offer) {
+  } @else if (step(); as step) {
     <div class="update-row">
-      <button
-        appButton
-        variant="primary"
-        size="sm"
-        type="button"
-        [disabled]="busy()"
-        (click)="update()"
-      >
-        {{ offer.delivery === 'releasePage' ? 'Open release page' : updateAndRestart }}
+      <button appButton variant="primary" size="sm" type="button" (click)="take()">
+        {{ stepLabel(step) }}
       </button>
     </div>
   }

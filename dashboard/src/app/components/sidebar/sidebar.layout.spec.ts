@@ -31,11 +31,7 @@ async function openWithUpdate(
 ): Promise<void> {
   await page.viewport(size.width, size.height)
   const backend = new MockBackendTransport()
-  backend.updateInfo = updateInfoOf({
-    state: 'available',
-    offer: updateOffer,
-    checkedAt: '2026-12-11T09:00:00Z',
-  })
+  backend.updateInfo = updateInfoOf({ state: 'available', offer: updateOffer })
   await openApp('/timeline', { backend, platform: { os, build: 'browser' } })
   await expect.poll(() => document.querySelector('.update-button')).not.toBeNull()
   await waitForLayout()

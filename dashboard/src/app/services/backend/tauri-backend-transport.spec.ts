@@ -542,10 +542,7 @@ describe('TauriBackendTransport', () => {
   describe('following updates', () => {
     /** The desktop app's update state at `revision`. */
     const at = (revision: number): UpdateInfo =>
-      updateInfoOf(
-        { state: 'available', offer: updateOffer, checkedAt: '2026-12-11T09:00:00Z' },
-        revision
-      )
+      updateInfoOf({ state: 'available', offer: updateOffer }, revision)
 
     /** Answers `get_update_state` through `read`, which may send events first. */
     function desktop(read: () => Promise<UpdateInfo> | UpdateInfo): string[] {
@@ -604,10 +601,15 @@ describe('TauriBackendTransport', () => {
 
       await setup().followUpdates(info => seen.push(info.revision))
       await emit('update', { ...at(2), state: { state: 'paused' } })
-      await emit('update', at(3))
+      // Notes come unsigned with the release: blank ones are refused on the event path too.
+      await emit('update', {
+        ...at(3),
+        state: { state: 'available', offer: { ...updateOffer, notes: ' ' } },
+      })
+      await emit('update', at(4))
 
-      expect(seen).toEqual([1, 3])
-      expect(warn).toHaveBeenCalledOnce()
+      expect(seen).toEqual([1, 4])
+      expect(warn).toHaveBeenCalledTimes(2)
       warn.mockRestore()
     })
 
@@ -624,6 +626,17 @@ describe('TauriBackendTransport', () => {
       await emit('update', at(5))
 
       expect(seen).toEqual([4, 5])
+    })
+
+    it('refuses a command’s answer whose notes are blank, as internal', async () => {
+      mockInvoke(() => ({
+        ...at(2),
+        state: { state: 'available', offer: { ...updateOffer, notes: '' } },
+      }))
+
+      await expect(
+        setup().call(BackendOperations.downloadUpdate, { version: '1.4.0' })
+      ).rejects.toMatchObject({ kind: 'internal' })
     })
 
     it('refuses a read it cannot read as internal', async () => {

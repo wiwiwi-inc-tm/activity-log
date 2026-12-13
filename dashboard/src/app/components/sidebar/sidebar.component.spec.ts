@@ -269,11 +269,7 @@ describe('SidebarComponent', () => {
 
     function offering(): MockBackendTransport {
       const backend = new MockBackendTransport()
-      backend.updateInfo = updateInfoOf({
-        state: 'available',
-        offer: updateOffer,
-        checkedAt: '2026-12-11T09:00:00Z',
-      })
+      backend.updateInfo = updateInfoOf({ state: 'available', offer: updateOffer })
       return backend
     }
 
@@ -288,9 +284,14 @@ describe('SidebarComponent', () => {
       await hint.show()
       expect(await hint.getTooltipText()).toBe(TOOLTIP)
 
-      // The click goes straight to the desktop app, which asks in its native dialog.
+      // The click shows the notes first; Download there starts the download.
       await userEvent.click(button)
-      expect(backend.requests).toContainEqual({ version: '1.4.0' })
+      expect(await screen.findByRole('dialog', { name: 'Activity Log 1.4.0' })).toBeTruthy()
+      expect(backend.updateCalls).toEqual([])
+      await userEvent.click(screen.getByRole('button', { name: 'Download' }))
+      await vi.waitFor(() =>
+        expect(backend.updateCalls).toEqual([{ command: 'download', version: '1.4.0' }])
+      )
     })
 
     it('is an icon row in the rail, between the help and Settings, with the same tooltip', async () => {
@@ -313,7 +314,7 @@ describe('SidebarComponent', () => {
 
     it('shows nothing without an offer, and nothing on a phone', async () => {
       const upToDate = new MockBackendTransport()
-      upToDate.updateInfo = updateInfoOf({ state: 'upToDate', checkedAt: '2026-12-11T09:00:00Z' })
+      upToDate.updateInfo = updateInfoOf({ state: 'idle', checkedAt: '2026-12-13T09:00:00Z' })
       await renderWith(upToDate, { phone: false, rail: false })
       expect(document.querySelector('.update-button')).toBeNull()
       TestBed.resetTestingModule()
@@ -323,21 +324,57 @@ describe('SidebarComponent', () => {
       expect(document.querySelector('.update-button')).toBeNull()
     })
 
-    it('shows the download’s progress and takes no click while it runs', async () => {
+    it.each([
+      ['with a known size, as how far it is', 1024, '50'],
+      ['without a size, as running', null, null],
+    ])('shows the download’s progress %s, and takes no click', async (_, totalBytes, valueNow) => {
       const backend = offering()
       backend.updateInfo = updateInfoOf({
         state: 'downloading',
         offer: updateOffer,
         receivedBytes: 512,
-        totalBytes: 1024,
+        totalBytes,
       })
       await renderWith(backend, { phone: false, rail: false })
 
       const button = screen.getByRole('button', { name: 'Downloading Activity Log 1.4.0' })
       expect(button.getAttribute('aria-disabled')).toBe('true')
-      expect(button.querySelector('mat-progress-spinner')?.getAttribute('aria-valuenow')).toBe('50')
+      const spinner = button.querySelector('mat-progress-spinner')
+      expect(spinner?.getAttribute('mode')).toBe(
+        totalBytes === null ? 'indeterminate' : 'determinate'
+      )
+      expect(spinner?.getAttribute('aria-valuenow')).toBe(valueNow)
       await userEvent.click(button)
-      expect(backend.requests).toEqual([])
+      expect(backend.updateCalls).toEqual([])
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('becomes Install once downloaded, which asks first: Cancel keeps it, Confirm installs', async () => {
+      const backend = offering()
+      backend.updateInfo = updateInfoOf({ state: 'ready', offer: updateOffer })
+      await renderWith(backend, { phone: false, rail: false })
+
+      const install = screen.getByRole('button', { name: 'Install Activity Log 1.4.0' })
+      expect(install.querySelector('mat-icon')?.textContent).toBe('install_desktop')
+
+      await userEvent.click(install)
+      await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+      await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(backend.updateCalls).toEqual([])
+      expect(screen.getByRole('button', { name: 'Install Activity Log 1.4.0' })).toBeTruthy()
+
+      await userEvent.click(install)
+      const confirm = await screen.findByRole('alertdialog', {
+        name: 'Install Activity Log 1.4.0?',
+      })
+      expect(confirm.textContent).not.toContain('What’s new')
+      await userEvent.click(within(confirm).getByRole('button', { name: 'Update and restart' }))
+      await vi.waitFor(() =>
+        expect(backend.updateCalls).toEqual([{ command: 'install', version: '1.4.0' }])
+      )
+      expect(
+        await screen.findByRole('button', { name: 'Installing Activity Log 1.4.0' })
+      ).toBeTruthy()
     })
   })
 })

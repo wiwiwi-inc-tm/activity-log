@@ -1,4 +1,4 @@
-@if (offer() && text(); as text) {
+@if (text(); as text) {
   <!-- Disabled but interactive: the tooltip still says how far the update is. -->
   <button
     mat-icon-button
@@ -6,7 +6,7 @@
     class="update-button"
     [class.is-rail]="rail()"
     [attr.aria-label]="text"
-    [disabled]="busy()"
+    [disabled]="step() === null"
     disabledInteractive
     [matTooltip]="text"
     matTooltipPosition="right"
@@ -21,7 +21,9 @@
         [value]="percent() ?? 0"
       />
     } @else {
-      <mat-icon aria-hidden="true">upgrade</mat-icon>
+      <mat-icon aria-hidden="true">{{
+        step()?.kind === 'install' ? 'install_desktop' : 'upgrade'
+      }}</mat-icon>
     }
   </button>
 }

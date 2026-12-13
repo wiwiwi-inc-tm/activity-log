@@ -124,14 +124,15 @@ describe('ActivityBackendClient', () => {
     expect(transport.calls[0].request).toBeUndefined()
   })
 
-  it('installUpdate names the version it installs', () => {
+  it.each([
+    ['downloadUpdate', BackendOperations.downloadUpdate],
+    ['installUpdate', BackendOperations.installUpdate],
+  ] as const)('%s names the version it acts on', (method, operation) => {
     const { client, transport } = setup()
 
-    void client.installUpdate('1.4.0')
+    void client[method]('1.4.0')
 
-    expect(transport.calls).toEqual([
-      { operation: BackendOperations.installUpdate, request: { version: '1.4.0' } },
-    ])
+    expect(transport.calls).toEqual([{ operation, request: { version: '1.4.0' } }])
   })
 
   it('clearLogs resolves undefined even though the wire answers with null', async () => {

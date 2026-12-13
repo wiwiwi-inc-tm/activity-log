@@ -198,34 +198,22 @@ describe('ShellLayoutComponent', APP_RENDER_TEST, () => {
 
   it('keeps a failed update check out of the views: no notice, the collection as it was', async () => {
     const backend = new MockBackendTransport()
-    backend.updateInfo = updateInfoOf({
-      state: 'available',
-      offer: updateOffer,
-      checkedAt: '2026-12-11T09:00:00Z',
-    })
+    backend.updateInfo = updateInfoOf({ state: 'available', offer: updateOffer })
     await open('/timeline', { backend })
     const data = TestBed.inject(ActivityDataService)
     await vi.waitFor(() => expect(data.collectionStatus().kind).not.toBe('collecting'))
     const before = data.collectionStatus()
 
-    backend.pushUpdate(
-      updateInfoOf(
-        {
-          state: 'checkFailed',
-          failure: 'offline',
-          offer: updateOffer,
-          at: '2026-12-11T10:00:00Z',
-        },
-        2
-      )
-    )
+    backend.pushUpdate(updateInfoOf({ state: 'failed', failure: 'offline', offer: updateOffer }, 2))
 
-    expect(TestBed.inject(AppUpdateService).info()?.state.state).toBe('checkFailed')
+    expect(TestBed.inject(AppUpdateService).info()?.state.state).toBe('failed')
     expect(TestBed.inject(NoticeService).current()).toBeNull()
     expect(data.collectionStatus()).toEqual(before)
-    // The offer found before stays in reach.
+    // The offer found before stays in reach, the failure in its tooltip.
     expect(
-      within(sidebar()).getByRole('button', { name: 'Update available: Activity Log 1.4.0' })
+      await within(sidebar()).findByRole('button', {
+        name: /^The update to Activity Log 1\.4\.0 didn't finish\./,
+      })
     ).toBeTruthy()
   })
 

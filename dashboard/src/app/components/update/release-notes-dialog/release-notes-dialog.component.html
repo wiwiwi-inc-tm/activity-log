@@ -1,0 +1,18 @@
+<div class="notes">
+  <h2 mat-dialog-title class="notes-title">Activity Log {{ offer.version }}</h2>
+  <!-- Scrolls when the notes are long, so the actions below always show. -->
+  <div mat-dialog-content class="notes-content">
+    @if (offer.notes; as notes) {
+      <p class="notes-text">{{ notes }}</p>
+    } @else {
+      <p class="notes-none">
+        This release came without notes.
+        <a class="notes-link" [appExternalLink]="offer.releasePage">What's new</a>
+      </p>
+    }
+  </div>
+  <div mat-dialog-actions class="notes-actions">
+    <button appButton variant="ghost" [mat-dialog-close]="false">Not now</button>
+    <button appButton variant="primary" [mat-dialog-close]="true">Download</button>
+  </div>
+</div>
