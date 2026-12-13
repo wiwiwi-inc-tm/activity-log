@@ -678,9 +678,24 @@ Run the repository verification gate before considering any change complete:
 pnpm verify
 ```
 
-`pnpm verify` checks workflow action pins, workspace version consistency, generated TypeScript contract drift (`pnpm types:check`), formatting (`cargo fmt` + Prettier), Rust compilation, Clippy, Rust tests, Angular ESLint + lint tests, dashboard unit tests, Playwright layout tests (`*.layout.spec.ts`), Angular type-checking, and the dashboard build. The version check needs Python 3.11 or later, included in `nix develop`.
+Run any group below on its own to narrow down a failure. Verification needs Python 3.11 or later and git-cliff. Both come with `nix develop`.
 
-Run `pnpm workflows:check` to check just the workflow pins. Linux CI runs it on every pull request. When updating an action, verify the upstream release tag and use its full commit hash with a same-line `# vX.Y.Z` comment. For annotated tags, use the peeled commit. Update all references to that repository together. The check validates the format and consistency offline. It cannot establish the provenance of a new commit.
+| Command                 | Checks                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm verify:preflight` | Workflow pins and verification rules, generated TypeScript drift, rustfmt, Prettier, workspace versions and release tests |
+| `pnpm verify:backend`   | Workspace Clippy with warnings denied, then Rust tests excluding the desktop                                              |
+| `pnpm verify:desktop`   | Desktop crate tests                                                                                                       |
+| `pnpm verify:dashboard` | ESLint and Node tests, TypeScript, unit tests, Chromium layout tests and a production build of the checked-in files       |
+
+After preflight, `pnpm verify` runs the dashboard alongside the backend followed by the desktop. The Rust checks share one Cargo target directory, so they run in sequence. Either chain can fail verification. Ctrl+C stops both chains and reports an interrupted run.
+
+All-target Clippy enables test features such as `core/test-support`. A second pass checks libraries and binaries with production dependencies so test-only APIs cannot slip into application code. Both passes use the development profile with debug assertions. Run `pnpm rust:check` for a standalone compiler check.
+
+Verification builds only the production dashboard and never regenerates the checked-in contract. Run `pnpm dashboard:build:checked` for that build alone or `pnpm dashboard:build` to regenerate the contract and build the development configuration.
+
+Linux CI runs on every pull request, push to `main` and manual dispatch. Preflight gates three parallel jobs in separate checkouts. The Linux `check` job requires all four groups to pass, including the backend job's isolated Secret Service tests. A new push to a PR cancels its previous run.
+
+Run `pnpm workflows:check` to check workflow pins, verification and release dependencies. When updating an action, verify the upstream release tag and use its full commit hash with a same-line `# vX.Y.Z` comment. For annotated tags, use the peeled commit. Update all references to that repository together. The check validates the format and consistency offline. It cannot establish the provenance of a new commit.
 
 When updating Rust, check that the locked rust-overlay provides the release for both Nix shells. Compare `rustc -Vv`, `cargo -V`, `rustfmt --version` and `cargo clippy -V` with the CI logs on Linux, macOS and Windows.
 
@@ -701,7 +716,7 @@ The Windows VM image provisions stable Rust. After syncing the repository, run `
 
 See [`docs/testing-windows-on-mac.md`](docs/testing-windows-on-mac.md) for the full Windows testing workflow.
 
-Run the macOS workflow on a branch with `gh workflow run macos.yml --ref <branch>` to check the real Keychain integration. It builds the tests first, then runs them against a temporary keychain without dialogs, with a two-minute test timeout.
+Windows and macOS run on the prepared commit inside Release and by hand on a branch. Use `gh workflow run windows.yml --ref <branch>` or `gh workflow run macos.yml --ref <branch>`. A newer manual run of the same workflow on that branch cancels its predecessor. Release runs are separate. Both systems check the whole workspace and exercise the real credential store. macOS compiles the Keychain tests before creating a temporary keychain and runs them without dialogs under a two-minute timeout.
 
 ### Common tasks
 
@@ -734,9 +749,9 @@ nix shell --inputs-from . nixpkgs#python3 nixpkgs#imagemagick -c python3 desktop
 
 From a checkout with tags, use `nix develop -c pnpm release:preview` to see the proposed version and unreleased changes. `nix develop -c pnpm release:changelog` regenerates `CHANGELOG.md` locally. Both use git-cliff and run offline by default. Set both `GITHUB_REPO` (`owner/repo`) and `GITHUB_TOKEN` to include GitHub data. Once `CHANGELOG.md` contains GitHub data, `release:changelog` requires both variables to preserve it.
 
-Run **Actions → Release → Run workflow** on `main` after Linux CI passes at its head. The release uses the Cargo workspace version if it is newer than the latest tag. Otherwise, git-cliff bumps the previous tag from Conventional Commits. This makes the first packaged release `v1.0.0`, matching the Windows test installer. An override takes plain `X.Y.Z`. It must be newer than every release tag and at least as high as the Cargo version. It can equal the Cargo version while that version has no tag.
+Run **Actions → Release → Run workflow** on `main` after Linux CI passes for its current head on a push or manual Linux run. The release uses the Cargo workspace version if it is newer than the latest tag. Otherwise, git-cliff bumps the previous tag from Conventional Commits. This makes the first packaged release `v1.0.0`, matching the Windows test installer. An override takes plain `X.Y.Z`. It must be newer than every release tag and at least as high as the Cargo version. It can equal the Cargo version while that version has no tag.
 
-Release prepares the version and changelog commit, then builds Windows x64 NSIS, macOS arm64 DMG and `.app.tar.gz`, and Linux x64 AppImage, DEB and RPM from that commit and runs the Windows check (clippy and the tests on Windows) on it. This is the only time the Windows check runs on its own; it runs on no push to `main` and no tag. The builds add `desktop/tauri.release.conf.json`, which turns on Tauri's update files. The Windows build also installs the newest published release's setup, writes marker files and a test credential, runs the new setup as an update (`/P /UPDATE`), and checks that the markers, the credential and the install folder are kept (`scripts/release_windows_data.ps1`; skipped while no published release has a setup). The `assemble` job then signs the update files and writes `latest.json` ([Update signing](#update-signing)). After all of that passes, Release pushes the commit and tag together, attaches the installers, `latest.json` and the git-cliff notes to a draft, and publishes it. Apps find the update only once the release is published.
+Release prepares the version and changelog commit, then builds Windows x64 NSIS, macOS arm64 DMG and `.app.tar.gz`, and Linux x64 AppImage, DEB and RPM from that commit. The builds and both native checks verify the prepared SHA before running. All three must pass before signing, including on dry runs. The builds add `desktop/tauri.release.conf.json`, which turns on Tauri's update files. The Windows build also installs the newest published release's setup, writes marker files and a test credential, runs the new setup as an update (`/P /UPDATE`), and checks that the markers, the credential and the install folder are kept (`scripts/release_windows_data.ps1`; skipped while no published release has a setup). The `assemble` job then signs the update files and writes `latest.json` ([Update signing](#update-signing)). After all of that passes, Release pushes the commit and tag together, attaches the installers, `latest.json` and the git-cliff notes to a draft, and publishes it. Apps find the update only once the release is published.
 
 Artifact downloads verify the uploaded digest and fail the workflow if it differs.
 
@@ -745,11 +760,11 @@ CI uses the repository's `GITHUB_TOKEN` to add GitHub usernames, pull request li
 - Turn on `draft` to edit the notes before publishing from Releases.
 - Turn on `dry_run` to build and validate the bundles, update files and notes as workflow artifacts without pushing or creating a release. `dry_run` is the only way to run Release on a branch other than `main`; see [Update signing](#update-signing).
 - If an upload fails after the tag was pushed, re-run the failed job in the same workflow run to finish the draft. If `main` advanced before the push, start a new run once the new head passes Linux CI.
-- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** to run the Windows check on a branch. Run by hand, Desktop Build builds the same installers, the macOS `.app` included, but no update files, and skips the Windows data check and the update checker.
+- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** or **Actions → macOS** to check a branch. Run by hand, Desktop Build builds the same installers, the macOS `.app` included, but no update files, and skips the Windows data check and the update checker.
 
 The publish job uses GitHub's workflow token by default. Rules that require a pull request, checks, or special permissions for a tag can block the push. In that case, set the `RELEASE_PAT` repository secret to a contents-write token whose identity can bypass those rules, or configure a GitHub App with the corresponding bypass.
 
-The default token's push skips CI for the release commit and its tag. A push with `RELEASE_PAT` triggers CI. Either way, the Windows check already passed on that commit inside Release.
+The default token's push skips CI for the release commit and its tag. A push with `RELEASE_PAT` triggers CI. Either way, the Windows and macOS checks already passed on that commit inside Release.
 
 #### Update signing
 

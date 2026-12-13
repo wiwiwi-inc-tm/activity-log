@@ -43,13 +43,14 @@ Run the verification gate and make it pass:
 pnpm verify
 ```
 
-It checks the generated TypeScript contract, formatting, clippy, the Rust tests, the dashboard's
-lint, unit, layout and type checks, and the dashboard build. If you changed a Rust type the
-dashboard reads, run `pnpm types:generate` and commit what it writes.
+[Verification](README.md#verification) checks workflow and release rules, the generated TypeScript
+contract and formatting before running Rust and dashboard checks in parallel. The production dashboard
+build reads the checked-in contract. If a Rust type changes, run `pnpm types:generate` and commit
+the updated files. Ctrl+C cancels both chains.
 
-`pnpm verify` covers the system you run it on. CI runs Linux on every pull request; Windows-gated
-code, file and path handling, the desktop crate and the secret store also need the Windows (and for
-the keychain, macOS) workflow, which the maintainer runs for your branch.
+Linux CI runs the same groups on every pull request. Windows-gated code, file and path handling,
+the desktop crate and the secret store also need a Windows run. For macOS code or Keychain changes,
+run macOS too. The maintainer dispatches these workflows on your branch. They also run inside Release.
 
 ## Pull requests
 
