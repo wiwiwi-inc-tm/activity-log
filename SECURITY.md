@@ -12,8 +12,8 @@ Say what an attacker needs to start with, what they get, and how to reproduce it
 will get an answer in the advisory thread; a fix is prepared there and released before the details
 are made public.
 
-Report a leaked update signing key, or its password, the same way. The key is rotated, and the
-releases that trust it stop getting updates; people on them install the latest release by hand once
+Report a leaked update signing key, or its password, the same way. There is one key: a new key
+means a new release that everyone installs by hand once
 ([README › Update signing](README.md#update-signing)).
 
 Security fixes go to the latest release and to `main`. Older releases are not patched; update to
@@ -36,14 +36,18 @@ reaches anyone you did not configure:
   that changes the document's structure, is a vulnerability.
 - **Links.** `activity-log:` deep links and links in entries only navigate. One that does more is a
   vulnerability.
-- **Updates.** The desktop app installs only a file signed with a key it embeds (minisign, through
-  Tauri's updater, with the version in the signed comment), only for a stable version newer than
-  its own, and only after you confirm in a system dialog that the page cannot answer; the web view
-  has no updater or process permission. It reads `latest.json` and the update files only from this
-  repository's GitHub Releases over HTTPS, follows redirects only to GitHub's release hosts, and
-  caps the manifest at 64 KiB and a file at 256 MiB. The private key is password-protected, and
-  Release reads it only in its signing job on `main`, from the `release` environment. An update installed
-  without your confirmation, without a valid signature, or for an older version is a vulnerability.
+- **Updates.** The desktop app installs only an installer signed with the one key it embeds
+  (minisign, with the version in the signed comment), and only for a stable version newer than its
+  own. Tauri's updater checks the signature and the signed version when it downloads the file and
+  again when it installs it; nothing unsigned is handed to the installer. You consent in the app:
+  the release notes come before the download, and a confirmation before the install. The web view
+  has no updater or process permission, but it can ask the desktop app to download and install the
+  update on offer, so a script in it could start that install; it can't pick another file or
+  version. Every request and redirect, the download included, must use HTTPS. The release notes in
+  `latest.json` are not signed; the app shows them as plain text, never as markup, a link or an
+  image. The private key is password-protected, and Release reads it only in its signing job on
+  `main`, from the `release` environment. An installed update without a valid signature, or for a
+  version that isn't a newer stable one, is a vulnerability.
 
 ## Intended behaviour
 
@@ -54,10 +58,12 @@ reaches anyone you did not configure:
   secure store. An attacker who already runs code as you is out of scope.
 - The servers you configure (GitLab, GitHub, Jira, Figma, a calendar feed) are trusted with the token you gave
   them. What their answers can make Activity Log do beyond showing data stays in scope.
-- `latest.json` is not signed. Whoever can publish releases in this repository can withhold an
-  update or offer one that fails its checks, but can't install a file without the signing key.
-- A DEB or RPM install updates as root. The app checks the package's signature in memory. Tauri's
-  updater then writes the package to a new folder in the first of `TMPDIR` (or `/tmp`), your cache
+- `latest.json` is not signed, and its entries name the download address. Whoever can publish
+  releases in this repository, or break its TLS, can withhold an update, offer one that fails its
+  checks, or have the app download a large file from any HTTPS host, which the updater reads whole
+  into memory before checking it. Without the signing key they can't install anything.
+- A DEB or RPM install updates as root. Tauri's updater checks the package's signature in memory,
+  then writes the package to a new folder in the first of `TMPDIR` (or `/tmp`), your cache
   folder and the app's folder that takes it, and has `pkexec` or `sudo` install it from there.
   Between the check and the install, another process running as your user could replace the file
   and so gain root once you enter your password; that attacker already runs code as you (out of

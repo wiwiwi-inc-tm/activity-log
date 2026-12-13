@@ -85,16 +85,17 @@ On startup, Activity Log collects the last 30 days automatically. Change the dat
 
 ### Updating the app
 
-The desktop app checks GitHub Releases for a newer version 5 seconds after it starts, then once a day while it runs. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, the last check's result and **Check for updates**.
+The desktop app checks GitHub Releases for a newer version 5 seconds after it starts, then once a day while it runs. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, where updates stand and **Check for updates**.
 
-When an update is out, an update icon appears at the bottom of the sidebar, beside **Keyboard shortcuts** (in the narrow rail, above **Settings**), with the tooltip `Update available: Activity Log <version>`. On a phone-width window, which has no sidebar, the offer shows in **Settings › General** only.
+When an update is out, an update icon appears at the bottom of the sidebar, beside **Keyboard shortcuts** (in the narrow rail, above **Settings**), with the tooltip `Update available: Activity Log <version>`. On a phone-width window, which has no sidebar, the update shows in **Settings › General** only, with the same steps.
 
-Nothing is downloaded until you agree. Clicking the icon, or **Update and restart…** in Settings, opens a system dialog:
+Nothing is downloaded or installed until you choose it, in the app:
 
-- **Update and restart** downloads the update, checks its signature, installs it and restarts the app. The icon shows the download's progress. Your settings, sources, secret key and cached activity stay.
-- **Not now** closes the dialog. The offer stays, and you can take it later.
+1. Click the icon, or **Download…** in Settings. A dialog shows the version and its release notes. **Download** starts the download. **Not now** closes the dialog, and the offer stays.
+2. While the update downloads, the icon is a progress circle. The download counts as done only once its signature checks out.
+3. The icon turns into an install icon. Click it, or **Install and restart…** in Settings, and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit; the next start offers it again.
 
-A failed check (no network, GitHub busy) shows only in **Settings › General**, with its reason; the views show no error. A failed install keeps the offer, so you can try again, and the Logs pane has the detail.
+A failed check (no network, GitHub busy) shows only in **Settings › General**, with its reason; the views show no error. A failed download or install keeps the offer, so you can try again, and the Logs pane has the detail.
 
 How the update installs depends on what you installed:
 
@@ -746,32 +747,24 @@ The default token's push skips CI for the release commit and its tag. A push wit
 
 #### Update signing
 
-The app installs an update only if a key it trusts signed it. Its public key is `plugins.updater.pubkey` in `desktop/tauri.conf.json`; the private key signs each release's update files (the Windows setup, the macOS `.app.tar.gz`, the AppImage, the DEB and the RPM). The signature covers the version too, so a signed file can't be offered as another version.
+The app installs an update only if the one key it trusts signed it. Its public key is `plugins.updater.pubkey` in `desktop/tauri.conf.json`; the private key signs each release's update files (the Windows setup, the macOS `.app.tar.gz`, the AppImage, the DEB and the RPM). The signature covers the version too, so a signed file can't be offered as another version.
 
-- **The `release` environment:** a GitHub environment named `release` whose deployment branches are limited to `main`. It holds the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and during a rotation `TAURI_SIGNING_PRIVATE_KEY_PREVIOUS` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD_PREVIOUS`. Only the `assemble` job uses it, and that job runs only on `main`, so the production key signs nothing else.
-- **`latest.json`:** Release's update manifest, attached to every release. It has one entry per update file and trusted key, named `<os>-<arch>-<bundle>-<key ID>` (`windows-x86_64-nsis-5034724B30B096B7`). An app reads only the entry for its own bundle and the key it embeds, from the latest release. The manifest itself is not signed.
-- **Trusted keys:** the key in `desktop/tauri.conf.json`, plus the key embedded at the tag of every published release, except tags listed in `UNSUPPORTED_RELEASES` in `scripts/release_assets.py`. Drafts don't count. `assemble` signs with the current key (and the previous one during a rotation), writes `latest.json`, and runs `check-update-files`, which verifies every entry against the staged files. A trusted key without a signature fails the release, so no supported release is left without updates by accident.
+- **The `release` environment:** a GitHub environment named `release` whose deployment branches are limited to `main`. It holds the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the `assemble` job uses it, and that job runs only on `main`, so the key signs nothing else.
+- **`latest.json`:** Release's update manifest, attached to every release. It holds the `version`, the `notes` the app shows before the download (this release's git-cliff section; left out when blank), and one entry per update file under the updater's default keys: `windows-x86_64-nsis`, `darwin-aarch64-app`, `linux-x86_64-appimage`, `linux-x86_64-deb` and `linux-x86_64-rpm`. An app reads only its own bundle's entry, from the latest release. The manifest itself is not signed.
+- **The check:** `assemble` signs every update file, writes `latest.json` and runs `check-update-files --manifest --dir --pubkey` with the key in `desktop/tauri.conf.json`. The release fails unless every entry names its own target's installer and its signature verifies over the staged file and names the release's version.
 - **Branch dry runs:** Release with `dry_run` on a branch skips the `main` checks, builds everything, and runs `assemble-disposable` instead of `assemble`. That job has no environment: it generates a throwaway key without a password, signs and checks with that key alone, and ends with the `release-assets` artifact (installers, update files, `latest.json` and the checker's output). The `publish` job doesn't run, so nothing is pushed or published. A dry run on `main` signs with the production key and stops before pushing.
 
-To make a signing key, run this in a folder outside the checkout, and give it a password when asked:
+To make the signing key, run this in a folder outside the checkout, and give it a password when asked:
 
 ```bash
 pnpm --dir <checkout>/desktop exec tauri signer generate -w updater.key
 ```
 
-1. Put the contents of `updater.key.pub` into `plugins.updater.pubkey`, and its key ID into `check_updater_config` in `scripts/release.py`, which refuses any other key. The ID is the 16 hex digits at the end of the first line of `base64 -d < updater.key.pub`.
+1. Put the contents of `updater.key.pub` into `plugins.updater.pubkey`.
 2. Put the contents of `updater.key` and the password into the `release` environment's secrets.
 3. Keep `updater.key` and its password in a password manager. Then delete `updater.key` and `updater.key.pub`; the public key stays in `desktop/tauri.conf.json`.
 
-To rotate the key, keep the old one signing until no supported release needs it:
-
-1. Make a new key as above. Commit its public key in `desktop/tauri.conf.json` and its key ID in `check_updater_config` in `scripts/release.py`, which refuses the old ID.
-2. Move the old key and password into the `_PREVIOUS` secrets, and put the new ones into the current secrets.
-3. Release. Its `latest.json` has entries for both keys. Apps on the old key install it and trust the new key from then on.
-4. Keep both secrets while any supported published release embeds the old key; every release signs with both. Only one `_PREVIOUS` key can sign, so before a second rotation, finish step 5 for the oldest key: `assemble` fails while a supported release embeds a key it has no signature from.
-5. To stop signing with the old key, add every published tag that embeds it to `UNSUPPORTED_RELEASES` and delete the `_PREVIOUS` secrets in the same change; `assemble` fails if a previous key is set that no supported release embeds. Apps still on those releases no longer see updates and need a manual install of the latest release.
-
-If the private key or its password is lost, no release can reach the apps that embed it. If the key leaks, stop signing with it. Either way, make a new key, commit it, add every published tag that embeds the old key to `UNSUPPORTED_RELEASES`, and leave the `_PREVIOUS` secrets unset. People on those releases install the latest release by hand once. A leaked key alone delivers nothing: apps read updates only from this repository's GitHub Releases. Report a leak as [SECURITY.md](SECURITY.md) describes.
+There is one key, and an installed app trusts only the key it was built with. If the private key or its password is lost, or the key is changed, installed apps can't take any later update: everyone installs the next release by hand once, and it updates itself from then on. If the key leaks, make a new key, release with it, and tell people to install that release by hand. A leaked key alone delivers nothing: apps read `latest.json` only from this repository's GitHub Releases. Report a leak as [SECURITY.md](SECURITY.md) describes.
 
 ## Coming next
 
