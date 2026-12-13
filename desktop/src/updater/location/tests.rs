@@ -104,3 +104,17 @@ fn appimage_uses_tauris_outer_path_and_requires_it() {
         Err(UpdatesOff::NotBundled)
     );
 }
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn an_appimage_elsewhere_is_not_bundled() {
+    let bundle = Some(&BundleType::AppImage);
+    let env = tauri::Env::default();
+    let path = plugin_path(&env, bundle);
+    assert_eq!(path, None);
+    assert_eq!(
+        delivery(path.as_deref(), bundle, Profile::Installed),
+        Err(UpdatesOff::NotBundled)
+    );
+    assert!(plugin_path(&env, Some(&BundleType::Nsis)).is_some());
+}

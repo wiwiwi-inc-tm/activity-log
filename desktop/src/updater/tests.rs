@@ -44,6 +44,8 @@ struct Reply {
     body: Vec<u8>,
     /// The reply waits until notified.
     gate: Option<Arc<Notify>>,
+    /// Never replies; says the request arrived.
+    stall: Option<Arc<Notify>>,
 }
 
 impl Reply {
@@ -53,6 +55,7 @@ impl Reply {
             headers: Vec::new(),
             body: body.into(),
             gate: None,
+            stall: None,
         }
     }
 
@@ -67,6 +70,13 @@ impl Reply {
         Self {
             headers: vec![("Location".into(), location.into())],
             ..Self::status(302)
+        }
+    }
+
+    fn stall(arrived: &Arc<Notify>) -> Self {
+        Self {
+            stall: Some(arrived.clone()),
+            ..Self::status(200)
         }
     }
 
@@ -113,6 +123,10 @@ impl TestServer {
                         requests.lock().unwrap().push(path.clone());
                         let reply = routes.lock().unwrap().get(&path).cloned();
                         let reply = reply.unwrap_or_else(|| Reply::status(404));
+                        if let Some(arrived) = &reply.stall {
+                            arrived.notify_one();
+                            std::future::pending::<()>().await;
+                        }
                         if let Some(gate) = &reply.gate {
                             gate.notified().await;
                         }
@@ -339,7 +353,15 @@ impl Fixture {
 
     /// The next event whose state matches, and every event before it.
     async fn events_until(&mut self, matches: impl Fn(&UpdateState) -> bool) -> Vec<UpdateInfo> {
-        timeout(TEST_WAIT, async {
+        self.events_within(TEST_WAIT, matches).await
+    }
+
+    async fn events_within(
+        &mut self,
+        wait: Duration,
+        matches: impl Fn(&UpdateState) -> bool,
+    ) -> Vec<UpdateInfo> {
+        timeout(wait, async {
             let mut seen = Vec::new();
             loop {
                 let info = self.events.recv().await.unwrap();
@@ -360,15 +382,21 @@ impl Fixture {
 
     /// The state the running check, download or install ends in.
     async fn settled(&mut self) -> UpdateState {
-        self.event(|state| {
-            !matches!(
-                state,
-                UpdateState::Checking { .. }
-                    | UpdateState::Downloading { .. }
-                    | UpdateState::Installing { .. }
-            )
-        })
-        .await
+        self.settled_within(TEST_WAIT).await
+    }
+
+    async fn settled_within(&mut self, wait: Duration) -> UpdateState {
+        let seen = self
+            .events_within(wait, |state| {
+                !matches!(
+                    state,
+                    UpdateState::Checking { .. }
+                        | UpdateState::Downloading { .. }
+                        | UpdateState::Installing { .. }
+                )
+            })
+            .await;
+        seen.last().unwrap().state.clone()
     }
 
     async fn available(&mut self) -> UpdateOffer {
@@ -385,9 +413,14 @@ impl Fixture {
         assert!(matches!(state, UpdateState::Ready { .. }), "{state:?}");
     }
 
-    fn backdate_last_check(&self) {
+    /// The poll reads `Utc::now()`, which paused Tokio time does not move.
+    fn last_checked_ago(&self, age: Duration) {
         self.updates.snapshot.lock().unwrap().last_check =
-            Some((Utc::now() - chrono::Duration::hours(25)).into());
+            Some((Utc::now() - chrono::Duration::from_std(age).unwrap()).into());
+    }
+
+    fn backdate_last_check(&self) {
+        self.last_checked_ago(CHECK_INTERVAL + Duration::from_secs(60 * 60));
     }
 }
 
@@ -507,9 +540,15 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
         .event(|state| matches!(state, UpdateState::Available { offer } if offer.version == NEXT))
         .await;
 
-    // Not now: nothing is sent. Within 24 hours the poll does not check again.
+    // Not now: nothing is sent. Until 24 hours have passed the poll does not check again,
+    // and the offer stays.
     fixture.serve("1.4.0", Signed::For("1.4.0"), None);
     let shown = fixture.updates.info();
+    advance(CHECK_POLL).await;
+    run_woken_tasks().await;
+    assert_eq!(fixture.updates.info(), shown);
+    // The rule is a day, written out here rather than read from the constant it checks.
+    fixture.last_checked_ago(Duration::from_secs(24 * 60 * 60 - 60));
     advance(CHECK_POLL).await;
     run_woken_tasks().await;
     assert_eq!(fixture.updates.info(), shown);
@@ -811,6 +850,55 @@ async fn a_nested_reqwest_error_is_described_without_its_address() {
     let detail = plugin::describe(&Refused(nested));
     assert!(detail.starts_with("error following redirect: "), "{detail}");
     assert!(!detail.contains("NESTED-SECRET"), "{detail}");
+}
+
+/// A download redirected to a server that stalls ends at the client's read timeout, and the
+/// Logs entry carries neither address's query.
+#[tokio::test(start_paused = true)]
+async fn a_download_stalled_after_a_redirect_times_out_without_logging_a_query() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::installed_here().await;
+    let clock = HeldClock::hold();
+    let app = fixture.app.handle().clone();
+    let origin = format!("{}/update?sig=ORIGIN-SECRET", fixture.server.url);
+    let signature = fixture.signature(PAYLOAD, Signed::For(NEXT));
+    let release = manifest(NEXT, &origin, &signature, None);
+    fixture
+        .server
+        .route("/latest.json", Reply::ok(release.to_string()));
+    fixture.server.route(
+        "/update?sig=ORIGIN-SECRET",
+        Reply::redirect(&format!("{}/asset?sig=REDIRECT-SECRET", fixture.server.url)),
+    );
+    let arrived = Arc::new(Notify::new());
+    fixture
+        .server
+        .route("/asset?sig=REDIRECT-SECRET", Reply::stall(&arrived));
+    fixture.updates.check(&app).unwrap();
+    assert!(matches!(
+        fixture.settled().await,
+        UpdateState::Available { .. }
+    ));
+    fixture.updates.download(&app, NEXT).unwrap();
+    arrived.notified().await;
+    // Only the client's read timeout is left to end the download: let paused time reach it.
+    clock.release().await;
+    let state = fixture.settled_within(Duration::from_secs(60 * 60)).await;
+    assert_eq!(failed(&state), Some((UpdateFailure::Offline, Some(NEXT))));
+    let messages = diagnostics::entries()
+        .into_iter()
+        .map(|entry| entry.message)
+        .collect::<Vec<_>>();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.starts_with("Update download failed")),
+        "{messages:?}"
+    );
+    assert!(
+        messages.iter().all(|message| !message.contains("SECRET")),
+        "{messages:?}"
+    );
 }
 
 #[tokio::test]

@@ -11,6 +11,15 @@ use activity_log_core::{
 };
 use tauri::utils::config::BundleType;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use self::linux as imp;
+#[cfg(not(target_os = "linux"))]
+mod fallback;
+#[cfg(not(target_os = "linux"))]
+use self::fallback as imp;
+
 #[cfg(test)]
 mod tests;
 
@@ -43,14 +52,11 @@ fn is_app_executable(path: &Path) -> bool {
         && matches!(tail.next(), Some(Component::Normal(app)) if Path::new(app).extension() == Some(OsStr::new("app")))
 }
 
-/// The path the plugin installs to: Tauri's outer AppImage path on Linux, which the plugin
-/// takes from the same `Env`, and the executable elsewhere.
+/// The path the plugin installs to: Tauri's outer path for an AppImage, which the plugin takes
+/// from the same `Env`, and the executable for the other bundles.
 pub(crate) fn plugin_path(env: &tauri::Env, bundle: Option<&BundleType>) -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
     if bundle == Some(&BundleType::AppImage) {
-        return env.appimage.as_ref().map(PathBuf::from);
+        return imp::appimage(env);
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (env, bundle);
     tauri::utils::platform::current_exe().ok()
 }
