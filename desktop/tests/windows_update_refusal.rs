@@ -23,10 +23,9 @@ use tauri::{
 };
 use tauri_plugin_updater::Error;
 
-#[path = "../src/updater/install.rs"]
-mod install;
-
-use install::{Install, NativeInstall};
+#[allow(dead_code)]
+#[path = "../src/updater/plugin.rs"]
+mod plugin;
 
 const SCRATCH: &str = "ACTIVITY_LOG_WINDOWS_REFUSAL_SCRATCH";
 
@@ -86,33 +85,27 @@ fn exercise_real_refusal(scratch: PathBuf) {
     let bytes = fs::read(system.join("where.exe")).unwrap();
     let key = KeyPair::generate_unencrypted_keypair().unwrap();
     let pubkey = STANDARD.encode(key.pk.to_box().unwrap().to_string());
-    let version = "1.1.0".parse().unwrap();
     let signature = minisign::sign(
         Some(&key.pk),
         &key.sk,
         bytes.as_slice(),
-        Some("timestamp:0\tversion:1.1.0\tfile:update.exe"),
+        Some("timestamp:0\tversion:1.2.0\tfile:update.exe"),
         None,
     )
     .unwrap();
-    let base = tauri_plugin_updater::target().unwrap();
-    let (os, arch) = base.split_once('-').unwrap();
-    let target = update::target(
-        os,
-        arch,
-        update::Bundle::Nsis,
-        update::key_id(&pubkey).unwrap(),
-    );
+    // The app installs 1.1.0. The test binary is no NSIS bundle, so the plugin looks the
+    // installer up by `{os}-{arch}` rather than the release's `{os}-{arch}-nsis`.
+    let asset = json!({
+        "url": format!("{}update.exe", update::asset_prefix("1.2.0")),
+        "signature": STANDARD.encode(signature.to_string())
+    });
+    let target = tauri_plugin_updater::target().unwrap();
     let manifest = json!({
-        "version": version,
-        "platforms": {
-            (&target): {
-                "url": format!("{}update.exe", update::asset_prefix(&version)),
-                "signature": STANDARD.encode(signature.to_string())
-            }
-        }
+        "version": "1.2.0",
+        "platforms": { (format!("{target}-nsis")): asset, (target): asset }
     });
     let mut context = mock_context(noop_assets());
+    context.package_info_mut().version = "1.1.0".parse().unwrap();
     context.config_mut().identifier = "com.activitylog.updater-test".into();
     context.config_mut().app.windows.push(WindowConfig {
         label: "main".into(),
@@ -145,18 +138,20 @@ fn exercise_real_refusal(scratch: PathBuf) {
                     });
                 }),
             );
-            let restored = install::builder(app, target.clone())
+            // Our builder (with its no-op exit hook) over the manifest `check` would read.
+            let update = plugin::updater(app, update::manifest_url(), plugin::Transport::HttpsOnly)
                 .unwrap()
                 .restore_update(manifest.clone())
                 .unwrap()
                 .unwrap();
-            restored.verify(&bytes).unwrap();
-            let error = NativeInstall.install(&restored, &bytes).unwrap_err();
+            update.verify(&bytes).unwrap();
+            let error = update.install(&bytes).unwrap_err();
             assert!(
-                matches!(&error.cause, Error::Io(error) if error.raw_os_error() == Some(5)),
+                matches!(&error, Error::Io(error) if error.raw_os_error() == Some(5)),
                 "{error:?}"
             );
-            assert_eq!(error.log(), UpdateFailure::InstallFailed);
+            assert_eq!(plugin::failure_of(&error), UpdateFailure::Failed);
+            plugin::log("Update install", error);
             assert!(main.is_visible().unwrap());
             assert!(main.resources_table().has(witness));
             host.start_initial_collection();

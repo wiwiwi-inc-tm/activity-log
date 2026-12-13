@@ -116,9 +116,9 @@ impl From<EditError> for BackendError {
 impl From<UpdateCommandError> for BackendError {
     fn from(err: UpdateCommandError) -> Self {
         let kind = match err {
-            UpdateCommandError::NotOffered => BackendErrorKind::Conflict,
+            UpdateCommandError::Stale => BackendErrorKind::Conflict,
             UpdateCommandError::Busy => BackendErrorKind::Busy,
-            UpdateCommandError::NotInstallable => BackendErrorKind::InvalidRequest,
+            UpdateCommandError::Off => BackendErrorKind::InvalidRequest,
         };
         Self::new(kind, err.to_string())
     }

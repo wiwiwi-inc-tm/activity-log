@@ -1,21 +1,17 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Why a check, a download or an install failed, as the dashboard tells it apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub enum UpdateFailure {
+    /// No connection, or no answer in time.
     Offline,
-    TimedOut,
-    Busy,
-    NoRelease,
-    BadManifest,
-    MissingAsset,
-    TooLarge,
-    UnexpectedLocation,
+    /// The release or its installer could not be read.
+    Unavailable,
     BadSignature,
     NotWritable,
     PackageManagerRefused,
-    InstallFailed,
     Failed,
 }

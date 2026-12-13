@@ -7,5 +7,4 @@ use ts_rs::TS;
 pub enum UpdateDelivery {
     InPlace,
     SystemPackage,
-    ReleasePage,
 }

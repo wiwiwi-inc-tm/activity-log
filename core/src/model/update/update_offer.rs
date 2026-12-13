@@ -10,4 +10,8 @@ pub struct UpdateOffer {
     pub version: String,
     pub release_page: String,
     pub delivery: UpdateDelivery,
+    // The release's changelog as plain text (unsigned); absent when it has none, never blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes: Option<String>,
 }

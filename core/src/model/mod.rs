@@ -96,7 +96,6 @@ pub use runtime::{
 };
 pub use system::{system_entry::SystemEntry, system_entry_type::SystemEntryType};
 pub use update::{
-    InstallUpdateAnswer, InstallUpdateOutcome, InstallUpdateRequest, UpdateDelivery, UpdateFailure,
-    UpdateInfo, UpdateOffer, UpdateState, UpdatesOff,
+    UpdateDelivery, UpdateFailure, UpdateInfo, UpdateOffer, UpdateRequest, UpdateState, UpdatesOff,
 };
 pub use window::maximize_button_state::MaximizeButtonState;

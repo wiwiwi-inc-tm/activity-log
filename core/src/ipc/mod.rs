@@ -24,6 +24,7 @@ pub const DESKTOP_COMMANDS: &[(&str, &str)] = &[
     ("attachMaximizeButton", "attach_maximize_button"),
     ("getUpdateState", "get_update_state"),
     ("checkForUpdate", "check_for_update"),
+    ("downloadUpdate", "download_update"),
     ("installUpdate", "install_update"),
 ];
 

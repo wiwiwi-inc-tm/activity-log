@@ -1,5 +1,8 @@
+//! The app's own updates: a daily check, then download and install when the user asks, all
+//! through the updater plugin. The webview has these commands and the `update` event only.
+
 use std::{
-    path::PathBuf,
+    mem,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -8,292 +11,186 @@ use activity_log_core::{
     diagnostics,
     ipc::UPDATE_EVENT,
     model::{
-        BackendError, InstallUpdateAnswer, InstallUpdateOutcome, InstallUpdateRequest, Timestamp,
-        UpdateDelivery, UpdateFailure, UpdateInfo, UpdateOffer, UpdateState, UpdatesOff,
+        BackendError, Timestamp, UpdateDelivery, UpdateFailure, UpdateInfo, UpdateOffer,
+        UpdateRequest, UpdateState, UpdatesOff,
     },
-    profile::{self, Profile},
-    update::{self, Bundle, Manifest, UpdateCommandError},
+    profile,
+    update::{self, UpdateCommandError},
 };
 use chrono::Utc;
-use futures::future::BoxFuture;
-use semver::Version;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State, utils::config::BundleType};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Url};
 use tauri_plugin_updater::Update;
-use tokio::{
-    sync::{oneshot, watch},
-    time::Instant,
-};
+use tokio::time::Instant;
 
 use crate::deep_link::MAIN_WINDOW;
 
-mod confirm;
-mod install;
+mod location;
+mod plugin;
 
 #[cfg(test)]
 mod tests;
 
-use confirm::{Confirm, NativeConfirm};
-use install::{Install, InstallError, NativeInstall};
+use plugin::Transport;
 
 const FIRST_CHECK: Duration = Duration::from_secs(5);
 const CHECK_POLL: Duration = Duration::from_secs(60 * 60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
-enum Offer {
-    InPlace {
-        version: Version,
-        update: Box<Update>,
-    },
-    SystemPackage {
-        version: Version,
-        update: Box<Update>,
-    },
-    ReleasePage {
-        version: Version,
-    },
+/// Hands verified bytes to the installer; production calls `Update::install`, which verifies
+/// them again.
+type InstallFn = Box<dyn Fn(&Update, &[u8]) -> tauri_plugin_updater::Result<()> + Send + Sync>;
+
+struct Offer {
+    update: Update,
+    info: UpdateOffer,
 }
-
-impl Offer {
-    fn version(&self) -> &Version {
-        match self {
-            Self::InPlace { version, .. }
-            | Self::SystemPackage { version, .. }
-            | Self::ReleasePage { version } => version,
-        }
-    }
-
-    fn info(&self) -> UpdateOffer {
-        let version = self.version();
-        UpdateOffer {
-            version: version.to_string(),
-            release_page: update::release_page(version),
-            delivery: match self {
-                Self::InPlace { .. } => UpdateDelivery::InPlace,
-                Self::SystemPackage { .. } => UpdateDelivery::SystemPackage,
-                Self::ReleasePage { .. } => UpdateDelivery::ReleasePage,
-            },
-        }
-    }
-
-    fn update(&self) -> Result<&Update, UpdateCommandError> {
-        match self {
-            Self::InPlace { update, .. } | Self::SystemPackage { update, .. } => Ok(update),
-            Self::ReleasePage { .. } => Err(UpdateCommandError::NotInstallable),
-        }
-    }
-}
-
-type CheckResult = watch::Sender<Option<UpdateInfo>>;
 
 enum Phase {
     Off(UpdatesOff),
-    // The enabled app waits a few seconds before sending its first request.
-    Ready,
-    Checking {
-        offer: Option<Arc<Offer>>,
-        result: CheckResult,
-    },
-    UpToDate,
+    Idle,
+    Checking(Option<Arc<Offer>>),
     Available(Arc<Offer>),
-    CheckFailed {
-        failure: UpdateFailure,
-        offer: Option<Arc<Offer>>,
-    },
-    Confirming(Arc<Offer>),
     Downloading {
         offer: Arc<Offer>,
         received: u64,
         total: Option<u64>,
     },
-    Installing(Arc<Offer>),
-    InstallFailed {
-        failure: UpdateFailure,
+    /// Downloaded and verified; the bytes stay in memory until installed or the app quits.
+    Ready {
         offer: Arc<Offer>,
+        bytes: Vec<u8>,
+    },
+    Installing(Arc<Offer>),
+    Failed {
+        failure: UpdateFailure,
+        offer: Option<Arc<Offer>>,
     },
 }
 
 impl Phase {
-    fn offer_for_check(&self) -> Option<Arc<Offer>> {
+    /// The offer a check or a download starts from, or why neither may start now.
+    fn offer(&self) -> Result<Option<&Arc<Offer>>, UpdateCommandError> {
         match self {
-            Self::Available(offer) | Self::InstallFailed { offer, .. } => Some(offer.clone()),
-            Self::CheckFailed { offer, .. } => offer.clone(),
-            _ => None,
+            Self::Off(_) => Err(UpdateCommandError::Off),
+            Self::Checking(_) | Self::Downloading { .. } | Self::Installing(_) => {
+                Err(UpdateCommandError::Busy)
+            }
+            Self::Ready { .. } => Err(UpdateCommandError::Stale),
+            Self::Idle => Ok(None),
+            Self::Available(offer) => Ok(Some(offer)),
+            Self::Failed { offer, .. } => Ok(offer.as_ref()),
         }
-    }
-
-    fn offer_for_install(&self, version: &str) -> Result<Arc<Offer>, UpdateCommandError> {
-        let offer = match self {
-            Self::Off(_) => return Err(UpdateCommandError::NotInstallable),
-            Self::Checking { .. }
-            | Self::Confirming(_)
-            | Self::Downloading { .. }
-            | Self::Installing(_) => return Err(UpdateCommandError::Busy),
-            phase => phase
-                .offer_for_check()
-                .ok_or(UpdateCommandError::NotOffered)?,
-        };
-        offer.update()?;
-        if offer.version().to_string() != version {
-            return Err(UpdateCommandError::NotOffered);
-        }
-        Ok(offer)
     }
 }
 
 struct Snapshot {
     revision: u64,
-    phase: Phase,
     last_check: Option<Timestamp>,
+    phase: Phase,
 }
 
 impl Snapshot {
-    fn info(&self, installed: &Version) -> UpdateInfo {
-        let checked_at = || self.last_check.clone().expect("a check has finished");
-        let state = match &self.phase {
+    fn state(&self) -> UpdateState {
+        let info = |offer: &Arc<Offer>| offer.info.clone();
+        match &self.phase {
             Phase::Off(reason) => UpdateState::Off { reason: *reason },
-            Phase::Ready => UpdateState::Checking { offer: None },
-            Phase::Checking { offer, .. } => UpdateState::Checking {
-                offer: offer.as_deref().map(Offer::info),
+            Phase::Idle => UpdateState::Idle {
+                checked_at: self.last_check.clone(),
             },
-            Phase::UpToDate => UpdateState::UpToDate {
-                checked_at: checked_at(),
+            Phase::Checking(offer) => UpdateState::Checking {
+                offer: offer.as_ref().map(info),
             },
-            Phase::Available(offer) => UpdateState::Available {
-                offer: offer.info(),
-                checked_at: checked_at(),
-            },
-            Phase::CheckFailed { failure, offer } => UpdateState::CheckFailed {
-                failure: *failure,
-                offer: offer.as_deref().map(Offer::info),
-                at: checked_at(),
-            },
-            Phase::Confirming(offer) => UpdateState::Confirming {
-                offer: offer.info(),
-            },
+            Phase::Available(offer) => UpdateState::Available { offer: info(offer) },
             Phase::Downloading {
                 offer,
                 received,
                 total,
             } => UpdateState::Downloading {
-                offer: offer.info(),
+                offer: info(offer),
                 received_bytes: *received,
                 total_bytes: *total,
             },
-            Phase::Installing(offer) => UpdateState::Installing {
-                offer: offer.info(),
-            },
-            Phase::InstallFailed { failure, offer } => UpdateState::InstallFailed {
+            Phase::Ready { offer, .. } => UpdateState::Ready { offer: info(offer) },
+            Phase::Installing(offer) => UpdateState::Installing { offer: info(offer) },
+            Phase::Failed { failure, offer } => UpdateState::Failed {
                 failure: *failure,
-                offer: offer.info(),
+                offer: offer.as_ref().map(info),
             },
-        };
-        UpdateInfo {
-            installed: installed.to_string(),
-            revision: self.revision,
-            state,
         }
     }
-
-    fn change(&mut self, phase: Phase, installed: &Version) -> UpdateInfo {
-        self.phase = phase;
-        self.revision += 1;
-        self.info(installed)
-    }
 }
 
-type Progress<'a> = dyn FnMut(u64, Option<u64>) + Send + 'a;
-
-trait ReleaseSource: Send + Sync {
-    fn manifest(&self) -> BoxFuture<'_, Result<Manifest, UpdateFailure>>;
-    fn download<'a>(
-        &'a self,
-        update: &'a Update,
-        version: &'a Version,
-        progress: &'a mut Progress<'_>,
-    ) -> BoxFuture<'a, Result<Vec<u8>, UpdateFailure>>;
-}
-
-struct GitHubReleases;
-
-impl ReleaseSource for GitHubReleases {
-    fn manifest(&self) -> BoxFuture<'_, Result<Manifest, UpdateFailure>> {
-        Box::pin(update::fetch_manifest())
-    }
-
-    fn download<'a>(
-        &'a self,
-        update: &'a Update,
-        version: &'a Version,
-        progress: &'a mut Progress<'_>,
-    ) -> BoxFuture<'a, Result<Vec<u8>, UpdateFailure>> {
-        Box::pin(update::download(&update.download_url, version, progress))
-    }
-}
-
-struct Services<R: Runtime> {
-    source: Box<dyn ReleaseSource>,
-    confirm: Box<dyn Confirm<R>>,
-    install: Box<dyn Install>,
-}
-
-struct Channel {
-    bundle: Bundle,
-    delivery: UpdateDelivery,
-}
-
-pub(crate) struct Updates<R: Runtime> {
-    installed: Version,
-    channel: Result<Channel, UpdatesOff>,
-    services: Services<R>,
+pub(crate) struct Updates {
+    installed: String,
+    delivery: Result<UpdateDelivery, UpdatesOff>,
+    endpoint: Url,
+    transport: Transport,
+    install: InstallFn,
     snapshot: Mutex<Snapshot>,
 }
 
-impl<R: Runtime> Updates<R> {
+impl Updates {
     fn new(
-        app: &AppHandle<R>,
-        profile: Profile,
-        bundle: Option<Bundle>,
-        path: Option<PathBuf>,
-        services: Services<R>,
+        installed: String,
+        delivery: Result<UpdateDelivery, UpdatesOff>,
+        endpoint: Url,
+        transport: Transport,
+        install: InstallFn,
     ) -> Arc<Self> {
-        let channel =
-            update::install_location(path.as_deref(), bundle, profile).map(|delivery| Channel {
-                bundle: bundle.expect("enabled for a supported bundle"),
-                delivery,
-            });
-        let phase = match channel {
-            Ok(_) => Phase::Ready,
+        let phase = match delivery {
+            Ok(_) => Phase::Idle,
             Err(reason) => Phase::Off(reason),
         };
         Arc::new(Self {
-            installed: app.package_info().version.clone(),
-            channel,
-            services,
+            installed,
+            delivery,
+            endpoint,
+            transport,
+            install,
             snapshot: Mutex::new(Snapshot {
                 revision: 0,
-                phase,
                 last_check: None,
+                phase,
             }),
         })
     }
 
-    fn info(&self) -> UpdateInfo {
-        self.snapshot.lock().unwrap().info(&self.installed)
+    fn info_of(&self, snapshot: &Snapshot) -> UpdateInfo {
+        UpdateInfo {
+            installed: self.installed.clone(),
+            revision: snapshot.revision,
+            state: snapshot.state(),
+        }
     }
 
-    fn publish(&self, app: &AppHandle<R>, phase: Phase) -> UpdateInfo {
-        let info = self.snapshot.lock().unwrap().change(phase, &self.installed);
+    fn info(&self) -> UpdateInfo {
+        self.info_of(&self.snapshot.lock().unwrap())
+    }
+
+    /// Changes the snapshot, counts the change and sends it to the window.
+    fn publish<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        change: impl FnOnce(&mut Snapshot),
+    ) -> UpdateInfo {
+        let info = {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            change(&mut snapshot);
+            snapshot.revision += 1;
+            self.info_of(&snapshot)
+        };
         emit(app, &info);
         info
     }
 
-    async fn schedule(self: Arc<Self>, app: AppHandle<R>, first: Instant) {
-        if self.channel.is_err() {
-            return;
-        }
+    fn set<R: Runtime>(&self, app: &AppHandle<R>, phase: Phase) -> UpdateInfo {
+        self.publish(app, |snapshot| snapshot.phase = phase)
+    }
+
+    async fn schedule<R: Runtime>(self: Arc<Self>, app: AppHandle<R>, first: Instant) {
         tokio::time::sleep_until(first).await;
-        self.check(&app).await;
+        let _ = self.check(&app);
         loop {
             tokio::time::sleep(CHECK_POLL).await;
             let due = self
@@ -307,218 +204,188 @@ impl<R: Runtime> Updates<R> {
                         .to_std()
                         .is_ok_and(|age| age >= CHECK_INTERVAL)
                 });
+            // A check refused here (one running, a download, verified bytes) waits for the
+            // next poll, or the next launch.
             if due {
-                self.check(&app).await;
+                let _ = self.check(&app);
             }
         }
     }
 
-    async fn check(self: &Arc<Self>, app: &AppHandle<R>) -> UpdateInfo {
-        let mut result = {
+    /// Starts a check; its result follows as an event.
+    fn check<R: Runtime>(
+        self: &Arc<Self>,
+        app: &AppHandle<R>,
+    ) -> Result<UpdateInfo, UpdateCommandError> {
+        let (known, info) = {
             let mut snapshot = self.snapshot.lock().unwrap();
-            match &snapshot.phase {
-                Phase::Off(_)
-                | Phase::Confirming(_)
-                | Phase::Downloading { .. }
-                | Phase::Installing(_) => {
-                    return snapshot.info(&self.installed);
-                }
-                Phase::Checking { result, .. } => result.subscribe(),
-                phase => {
-                    let offer = phase.offer_for_check();
-                    let (result, listener) = watch::channel(None);
-                    let checking = snapshot.change(
-                        Phase::Checking {
-                            offer: offer.clone(),
-                            result: result.clone(),
-                        },
-                        &self.installed,
-                    );
-                    drop(snapshot);
-                    emit(app, &checking);
-                    let (this, app) = (self.clone(), app.clone());
-                    tokio::spawn(async move {
-                        let outcome = this.find_offer(&app).await;
-                        let phase = match outcome {
-                            Ok(Some(found)) => {
-                                diagnostics::warn(
-                                    "updater",
-                                    format!("Update {} is available", found.version()),
-                                );
-                                Phase::Available(Arc::new(found))
-                            }
-                            Ok(None) => {
-                                diagnostics::warn(
-                                    "updater",
-                                    format!("Activity Log {} is up to date", this.installed),
-                                );
-                                Phase::UpToDate
-                            }
-                            Err(failure) => {
-                                diagnostics::warn(
-                                    "updater",
-                                    format!("Update check failed: {failure:?}"),
-                                );
-                                Phase::CheckFailed { failure, offer }
-                            }
-                        };
-                        let info = {
-                            let mut snapshot = this.snapshot.lock().unwrap();
-                            snapshot.last_check = Some(Utc::now().into());
-                            snapshot.change(phase, &this.installed)
-                        };
-                        emit(&app, &info);
-                        result.send_replace(Some(info));
-                    });
-                    listener
-                }
+            let known = snapshot.phase.offer()?.cloned();
+            snapshot.phase = Phase::Checking(known.clone());
+            snapshot.revision += 1;
+            (known, self.info_of(&snapshot))
+        };
+        emit(app, &info);
+        let (this, app) = (self.clone(), app.clone());
+        tokio::spawn(async move {
+            let found = async {
+                plugin::updater(&app, this.endpoint.clone(), this.transport)?
+                    .check()
+                    .await
             }
-        };
-        result
-            .wait_for(Option::is_some)
-            .await
-            .expect("the check sends an answer")
-            .clone()
-            .expect("the check has settled")
+            .await;
+            let phase = match found {
+                Ok(Some(update)) => {
+                    diagnostics::info("updater", format!("Update {} is available", update.version));
+                    Phase::Available(Arc::new(this.offer(update)))
+                }
+                Ok(None) => Phase::Idle,
+                Err(error) => {
+                    let failure = plugin::failure_of(&error);
+                    plugin::log("Update check", error);
+                    Phase::Failed {
+                        failure,
+                        offer: known,
+                    }
+                }
+            };
+            this.publish(&app, |snapshot| {
+                snapshot.last_check = Some(Utc::now().into());
+                snapshot.phase = phase;
+            });
+        });
+        Ok(info)
     }
 
-    async fn find_offer(&self, app: &AppHandle<R>) -> Result<Option<Offer>, UpdateFailure> {
-        let channel = self.channel.as_ref().expect("only enabled updaters check");
-        let manifest = self.services.source.manifest().await?;
-        let Some(version) = update::offer_for(&self.installed, &manifest) else {
-            return Ok(None);
+    fn offer(&self, update: Update) -> Offer {
+        let delivery = self.delivery.expect("only an enabled updater checks");
+        let notes = update.body.clone().filter(|notes| !notes.trim().is_empty());
+        let info = UpdateOffer {
+            release_page: update::release_page(&update.version),
+            version: update.version.clone(),
+            delivery,
+            notes,
         };
-        if channel.delivery == UpdateDelivery::ReleasePage {
-            return Ok(Some(Offer::ReleasePage { version }));
-        }
-        let pubkey = app
-            .config()
-            .plugins
-            .0
-            .get("updater")
-            .and_then(|config| config["pubkey"].as_str())
-            .ok_or(UpdateFailure::Failed)?;
-        let key = update::key_id(pubkey).map_err(|_| UpdateFailure::Failed)?;
-        let base = tauri_plugin_updater::target().ok_or(UpdateFailure::Failed)?;
-        let (os, arch) = base.split_once('-').ok_or(UpdateFailure::Failed)?;
-        let target = update::target(os, arch, channel.bundle, key);
-        manifest.require_target(&target)?;
-        let updater = install::builder(app, target).map_err(|_| UpdateFailure::Failed)?;
-        let update = updater
-            .restore_update(manifest.raw)
-            .map_err(|error| match error {
-                tauri_plugin_updater::Error::TargetNotFound(_) => UpdateFailure::MissingAsset,
-                _ => UpdateFailure::BadManifest,
-            })?;
-        Ok(update.map(|update| match channel.delivery {
-            UpdateDelivery::InPlace => Offer::InPlace {
-                version,
-                update: Box::new(update),
-            },
-            UpdateDelivery::SystemPackage => Offer::SystemPackage {
-                version,
-                update: Box::new(update),
-            },
-            UpdateDelivery::ReleasePage => unreachable!("release-page offers have no payload"),
-        }))
+        Offer { update, info }
     }
 
-    async fn install(
+    /// Starts downloading the offered `version`; progress and the result follow as events.
+    fn download<R: Runtime>(
         self: &Arc<Self>,
         app: &AppHandle<R>,
         version: &str,
-    ) -> Result<InstallUpdateAnswer, UpdateCommandError> {
+    ) -> Result<UpdateInfo, UpdateCommandError> {
         let (offer, info) = {
             let mut snapshot = self.snapshot.lock().unwrap();
-            let offer = snapshot.phase.offer_for_install(version)?;
-            let info = snapshot.change(Phase::Confirming(offer.clone()), &self.installed);
-            (offer, info)
+            let offer = snapshot
+                .phase
+                .offer()?
+                .filter(|offer| offer.info.version == version)
+                .ok_or(UpdateCommandError::Stale)?
+                .clone();
+            snapshot.phase = Phase::Downloading {
+                offer: offer.clone(),
+                received: 0,
+                total: None,
+            };
+            snapshot.revision += 1;
+            (offer, self.info_of(&snapshot))
         };
         emit(app, &info);
-
-        let (answer, listener) = oneshot::channel();
         let (this, app) = (self.clone(), app.clone());
         tokio::spawn(async move {
-            if !this.services.confirm.ask(&app, &offer.info()).await {
-                let info = this.publish(&app, Phase::Available(offer));
-                let _ = answer.send(InstallUpdateAnswer {
-                    outcome: InstallUpdateOutcome::Cancelled,
-                    info,
-                });
-                return;
-            }
-
-            let info = this.publish(
-                &app,
-                Phase::Downloading {
-                    offer: offer.clone(),
-                    received: 0,
-                    total: None,
-                },
-            );
-            let _ = answer.send(InstallUpdateAnswer {
-                outcome: InstallUpdateOutcome::Started,
-                info,
-            });
-            this.apply(&app, offer).await;
+            let mut received = 0u64;
+            let mut shown = Instant::now();
+            let bytes = offer
+                .update
+                .download(
+                    |chunk, total| {
+                        received += chunk as u64;
+                        if shown.elapsed() >= PROGRESS_INTERVAL {
+                            shown = Instant::now();
+                            this.set(
+                                &app,
+                                Phase::Downloading {
+                                    offer: offer.clone(),
+                                    received,
+                                    total,
+                                },
+                            );
+                        }
+                    },
+                    || {},
+                )
+                .await;
+            // `download` verified the bytes against our key and the offered version.
+            let phase = match bytes {
+                Ok(bytes) => Phase::Ready { offer, bytes },
+                Err(error) => {
+                    let failure = plugin::failure_of(&error);
+                    plugin::log("Update download", error);
+                    Phase::Failed {
+                        failure,
+                        offer: Some(offer),
+                    }
+                }
+            };
+            this.set(&app, phase);
         });
-        Ok(listener.await.expect("the confirmation sends an answer"))
+        Ok(info)
     }
 
-    async fn apply(self: &Arc<Self>, app: &AppHandle<R>, offer: Arc<Offer>) {
-        let update = offer.update().expect("install has an installable offer");
-        let mut last_progress = Instant::now();
-        let bytes = self
-            .services
-            .source
-            .download(update, offer.version(), &mut |received, total| {
-                let now = Instant::now();
-                if now.duration_since(last_progress) >= PROGRESS_INTERVAL {
-                    last_progress = now;
-                    self.publish(
-                        app,
-                        Phase::Downloading {
-                            offer: offer.clone(),
-                            received,
-                            total,
+    /// Installs the downloaded `version` and restarts; a failure follows as an event.
+    fn install<R: Runtime>(
+        self: &Arc<Self>,
+        app: &AppHandle<R>,
+        version: &str,
+    ) -> Result<UpdateInfo, UpdateCommandError> {
+        let (offer, bytes, info) = {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            let offer = match &snapshot.phase {
+                Phase::Ready { offer, .. } if offer.info.version == version => offer.clone(),
+                Phase::Off(_) => return Err(UpdateCommandError::Off),
+                Phase::Checking(_) | Phase::Downloading { .. } | Phase::Installing(_) => {
+                    return Err(UpdateCommandError::Busy);
+                }
+                _ => return Err(UpdateCommandError::Stale),
+            };
+            let Phase::Ready { bytes, .. } =
+                mem::replace(&mut snapshot.phase, Phase::Installing(offer.clone()))
+            else {
+                unreachable!("the phase was ready")
+            };
+            snapshot.revision += 1;
+            (offer, bytes, self.info_of(&snapshot))
+        };
+        emit(app, &info);
+        let (this, app) = (self.clone(), app.clone());
+        tokio::spawn(async move {
+            // pkexec, sudo and the macOS admin prompt block while they wait for a person.
+            let installing = this.clone();
+            let pending = offer.clone();
+            let result =
+                tokio::task::spawn_blocking(move || (installing.install)(&pending.update, &bytes))
+                    .await
+                    .expect("the install task does not panic");
+            match result {
+                Ok(()) => {
+                    // On Windows the plugin has already exited to run the installer.
+                    #[cfg(not(windows))]
+                    app.request_restart();
+                }
+                Err(error) => {
+                    let failure = plugin::failure_of(&error);
+                    plugin::log("Update install", error);
+                    this.set(
+                        &app,
+                        Phase::Failed {
+                            failure,
+                            offer: Some(offer),
                         },
                     );
                 }
-            })
-            .await;
-        let failure = match bytes {
-            Ok(bytes) => {
-                self.publish(app, Phase::Installing(offer.clone()));
-                let this = self.clone();
-                let pending = offer.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    let update = pending.update().expect("install has an installable offer");
-                    update.verify(&bytes).map_err(InstallError::from)?;
-                    this.services.install.install(update, &bytes)
-                })
-                .await;
-                match result {
-                    Ok(Ok(())) => {
-                        #[cfg(not(windows))]
-                        app.request_restart();
-                        return;
-                    }
-                    Ok(Err(error)) => error.log(),
-                    Err(error) => {
-                        diagnostics::warn(
-                            "updater",
-                            format!("Update install task failed: {error}"),
-                        );
-                        UpdateFailure::InstallFailed
-                    }
-                }
             }
-            Err(failure) => {
-                diagnostics::warn("updater", format!("Update download failed: {failure:?}"));
-                failure
-            }
-        };
-        self.publish(app, Phase::InstallFailed { failure, offer });
+        });
+        Ok(info)
     }
 }
 
@@ -529,68 +396,54 @@ fn emit<R: Runtime>(app: &AppHandle<R>, info: &UpdateInfo) {
     }
 }
 
-fn bundle_of(bundle: BundleType) -> Option<Bundle> {
-    match bundle {
-        BundleType::Nsis => Some(Bundle::Nsis),
-        BundleType::AppImage => Some(Bundle::AppImage),
-        BundleType::Deb => Some(Bundle::Deb),
-        BundleType::Rpm => Some(Bundle::Rpm),
-        BundleType::App => Some(Bundle::App),
-        _ => None,
-    }
-}
-
-fn plugin_path(env: &tauri::Env, bundle: Option<Bundle>) -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
-    if bundle == Some(Bundle::AppImage) {
-        return env.appimage.as_ref().map(PathBuf::from);
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (env, bundle);
-    tauri::utils::platform::current_exe().ok()
-}
-
 pub(crate) fn start<R: Runtime>(app: &AppHandle<R>) {
-    let bundle = tauri::utils::platform::bundle_type().and_then(bundle_of);
-    let updates = Updates::new(
-        app,
+    let bundle = tauri::utils::platform::bundle_type();
+    let delivery = location::delivery(
+        location::plugin_path(&app.env(), bundle.as_ref()).as_deref(),
+        bundle.as_ref(),
         profile::current(),
-        bundle,
-        plugin_path(&app.env(), bundle),
-        Services {
-            source: Box::new(GitHubReleases),
-            confirm: Box::new(NativeConfirm),
-            install: Box::new(NativeInstall),
-        },
+    );
+    let updates = Updates::new(
+        app.package_info().version.to_string(),
+        delivery,
+        update::manifest_url(),
+        Transport::HttpsOnly,
+        Box::new(|update, bytes| update.install(bytes)),
     );
     app.manage(updates.clone());
-    if updates.channel.is_ok() {
+    if updates.delivery.is_ok() {
         let first = Instant::now() + FIRST_CHECK;
         tauri::async_runtime::spawn(updates.schedule(app.clone(), first));
     }
 }
 
 #[tauri::command]
-pub(crate) fn get_update_state<R: Runtime>(
-    _app: AppHandle<R>,
-    updates: State<'_, Arc<Updates<R>>>,
-) -> UpdateInfo {
+pub(crate) fn get_update_state(updates: State<'_, Arc<Updates>>) -> UpdateInfo {
     updates.info()
 }
 
 #[tauri::command]
 pub(crate) async fn check_for_update<R: Runtime>(
     app: AppHandle<R>,
-    updates: State<'_, Arc<Updates<R>>>,
-) -> Result<UpdateInfo, ()> {
-    Ok(updates.inner().check(&app).await)
+    updates: State<'_, Arc<Updates>>,
+) -> Result<UpdateInfo, BackendError> {
+    Ok(updates.inner().check(&app)?)
+}
+
+#[tauri::command]
+pub(crate) async fn download_update<R: Runtime>(
+    app: AppHandle<R>,
+    updates: State<'_, Arc<Updates>>,
+    request: UpdateRequest,
+) -> Result<UpdateInfo, BackendError> {
+    Ok(updates.inner().download(&app, &request.version)?)
 }
 
 #[tauri::command]
 pub(crate) async fn install_update<R: Runtime>(
     app: AppHandle<R>,
-    updates: State<'_, Arc<Updates<R>>>,
-    request: InstallUpdateRequest,
-) -> Result<InstallUpdateAnswer, BackendError> {
-    Ok(updates.inner().install(&app, &request.version).await?)
+    updates: State<'_, Arc<Updates>>,
+    request: UpdateRequest,
+) -> Result<UpdateInfo, BackendError> {
+    Ok(updates.inner().install(&app, &request.version)?)
 }

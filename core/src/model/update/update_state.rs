@@ -21,25 +21,16 @@ pub enum UpdateState {
     Off {
         reason: UpdatesOff,
     },
+    /// `checked_at` is `None` until a check has finished.
+    Idle {
+        #[ts(as = "Option<String>")]
+        checked_at: Option<Timestamp>,
+    },
+    /// `offer` is the one found before, still shown during a re-check.
     Checking {
         offer: Option<UpdateOffer>,
     },
-    UpToDate {
-        #[ts(as = "String")]
-        checked_at: Timestamp,
-    },
     Available {
-        offer: UpdateOffer,
-        #[ts(as = "String")]
-        checked_at: Timestamp,
-    },
-    CheckFailed {
-        failure: UpdateFailure,
-        offer: Option<UpdateOffer>,
-        #[ts(as = "String")]
-        at: Timestamp,
-    },
-    Confirming {
         offer: UpdateOffer,
     },
     Downloading {
@@ -49,11 +40,15 @@ pub enum UpdateState {
         #[ts(type = "number | null")]
         total_bytes: Option<u64>,
     },
+    /// Downloaded and verified, waiting for the user to install it.
+    Ready {
+        offer: UpdateOffer,
+    },
     Installing {
         offer: UpdateOffer,
     },
-    InstallFailed {
+    Failed {
         failure: UpdateFailure,
-        offer: UpdateOffer,
+        offer: Option<UpdateOffer>,
     },
 }

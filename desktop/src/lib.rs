@@ -48,6 +48,7 @@ macro_rules! app_commands {
             legacy_import::import_legacy_settings,
             crate::updater::get_update_state,
             crate::updater::check_for_update,
+            crate::updater::download_update,
             crate::updater::install_update,
             window_chrome::attach_maximize_button
         ]

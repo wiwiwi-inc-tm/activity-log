@@ -186,12 +186,9 @@ fn a_menu_that_does_not_fit_is_invalid_a_replaced_one_a_conflict() {
 #[test]
 fn each_refused_update_command_has_its_kind() {
     for (error, expected) in [
-        (UpdateCommandError::NotOffered, BackendErrorKind::Conflict),
+        (UpdateCommandError::Stale, BackendErrorKind::Conflict),
         (UpdateCommandError::Busy, BackendErrorKind::Busy),
-        (
-            UpdateCommandError::NotInstallable,
-            BackendErrorKind::InvalidRequest,
-        ),
+        (UpdateCommandError::Off, BackendErrorKind::InvalidRequest),
     ] {
         assert_eq!(kind(error), expected);
     }
