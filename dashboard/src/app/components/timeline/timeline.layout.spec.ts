@@ -115,6 +115,7 @@ describe('the timeline in a browser', () => {
   it('is where it was left on Back from the week view, kept out of the document meanwhile', async () => {
     const { router } = await openTimeline()
     const timeline = document.querySelector('app-timeline')
+    await document.fonts.ready
     await scrollTo(1500)
     const scrolled = scroller().scrollTop
     const active = activeDay()
