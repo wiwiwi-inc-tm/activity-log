@@ -19,8 +19,7 @@ concurrency:
   group: ${{ github.ref == 'refs/heads/main' && 'release-main' || format('release-dry-run-{0}', github.ref) }}
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 defaults:
   run:
@@ -35,6 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      role: input
+      run: ${{ github.run_id }}
+      attempt: ${{ github.run_attempt }}
+      id: ${{ steps.input.outputs.artifact-id }}
+      digest: ${{ steps.input.outputs.artifact-digest }}
       tag: ${{ steps.release.outputs.tag }}
       sha: ${{ steps.release.outputs.sha }}
     steps:
@@ -44,8 +48,10 @@ jobs:
           echo "::error::Enable dry_run to build Release outside main."
           exit 1
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -76,7 +82,8 @@ jobs:
       - name: Install pinned Rust toolchain
         run: python3 scripts/setup_rust.py
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - &cliff
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: git-cliff@2.14.2
           fallback: none
@@ -108,250 +115,468 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           cat "$dir/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: input
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.release.outputs.tag != '' && steps.release.outputs.sha != ''
         with:
-          name: release-input
+          name: release-input-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-input/
           if-no-files-found: error
-          overwrite: true
 
-  build:
+  validate:
     needs: prepare
     if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
-    uses: ./.github/workflows/desktop-build.yml
-    with:
-      release_sha: ${{ needs.prepare.outputs.sha }}
-
-  windows:
-    needs: prepare
-    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
-    uses: ./.github/workflows/windows.yml
-    with:
-      release_sha: ${{ needs.prepare.outputs.sha }}
-
-  macos:
-    needs: prepare
-    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
-    uses: ./.github/workflows/macos.yml
-    with:
-      release_sha: ${{ needs.prepare.outputs.sha }}
-
-  assemble:
-    needs: [prepare, build, windows, macos]
-    if: github.ref == 'refs/heads/main'
-    environment: release
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    outputs:
+      approved: ${{ steps.check.outputs.approved }}
+      mode: ${{ steps.check.outputs.mode }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - &setup-pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10
-
-      - &setup-node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - &install-signer
-        name: Install the pinned Tauri signer
-        run: pnpm install --frozen-lockfile --filter activity-log-desktop-shell
-
-      - &download-bundles
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: desktop-*
-          path: ${{ runner.temp }}/release-bundles
-
-      - &download-checker
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: update-check
-          path: ${{ runner.temp }}/update-check
-
+      - *checkout-history
+      - *cliff
+      # Each download selects exactly one ID. Use the fixed path even for ID-based downloads.
       - &download-input
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-input
-          path: ${{ runner.temp }}/release-input
-
-      - &stage-assets
-        name: Stage and validate release assets
+          artifact-ids: ${{ needs.prepare.outputs.id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/input-zip
+      - id: check
+        name: Require this dispatch, the exact parent and only release metadata changes
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          chmod +x "$RUNNER_TEMP/update-check/check-update-files"
-          python3 scripts/release_assets.py stage --version "${TAG#v}" \
-            --bundles "$RUNNER_TEMP/release-bundles" --staged "$RUNNER_TEMP/staged"
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          PREPARED: ${{ toJSON(needs.prepare.outputs) }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ toJSON(inputs.dry_run) }}
+          DRAFT: ${{ toJSON(inputs.draft) }}
+        run: python3 scripts/release_artifacts.py validate
 
-      - name: Sign and verify updater assets
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          python3 scripts/release_assets.py assemble --version "${TAG#v}" \
-            --repository "$GITHUB_REPOSITORY" --staged "$RUNNER_TEMP/staged" \
-            --notes "$RUNNER_TEMP/release-input/changelog.md" \
-            --checker "$RUNNER_TEMP/update-check/check-update-files"
+  build:
+    needs: [prepare, validate]
+    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-build.yml
+    with: &release-input
+      release_sha: ${{ needs.prepare.outputs.sha }}
+      release_input: ${{ needs.validate.outputs.approved }}
 
-      - &upload-assets
+  windows:
+    needs: [prepare, validate]
+    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows.yml
+    with: *release-input
+
+  macos:
+    needs: [prepare, validate]
+    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/macos.yml
+    with: *release-input
+
+  stage:
+    needs: [prepare, validate, build, windows, macos]
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APPROVED: ${{ needs.validate.outputs.approved }}
+      BUILDS: ${{ toJSON(needs.build.outputs) }}
+    outputs:
+      staged: ${{ steps.record.outputs.staged }}
+    steps:
+      - &checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require complete platform receipts
+        run: python3 scripts/release_artifacts.py parents
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.build.outputs.linux).id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/linux-zip
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.build.outputs.macos).id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/macos-zip
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.build.outputs.windows).id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/windows-zip
+      - name: Install RPM metadata reader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+      - id: stage
+        run: python3 scripts/release_artifacts.py stage
+      - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-assets
-          path: |
-            ${{ runner.temp }}/staged/
-            !${{ runner.temp }}/staged/*.sig
+          name: release-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staged/
+          compression-level: 0
           if-no-files-found: error
-          overwrite: true
+      - id: record
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          PARENTS: ${{ steps.stage.outputs.parents }}
+        run: python3 scripts/release_artifacts.py record-stage
+      - &current-ref
+        name: Require the dispatched branch head and an unused release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_publish.py check-refs
 
-  assemble-disposable:
-    needs: [prepare, build, windows, macos]
-    if: github.ref != 'refs/heads/main' && inputs.dry_run
+  sign-main:
+    needs: [prepare, validate, build, windows, macos, stage]
+    if: github.ref == 'refs/heads/main' && needs.validate.outputs.mode == 'main'
+    environment: release
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env: &staged
+      APPROVED: ${{ needs.validate.outputs.approved }}
+      STAGED: ${{ needs.stage.outputs.staged }}
+    outputs: &signed
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - &bootstrap
+        name: Verify the pinned Tauri CLI and Linux binding
+        run: |
+          /usr/bin/python3 -I - <<'PY'
+          import base64, hashlib, http.client, io, os, subprocess, sys, tarfile
+          from pathlib import Path
+
+          if sys.version_info[:2] < (3, 11):
+              raise SystemExit("Python 3.11 or later required")
+          tools = Path(os.environ["RUNNER_TEMP"]) / "tauri-signer"
+          tools.mkdir(mode=0o700)
+          node, = Path("/opt/hostedtoolcache/node").glob("24.*/x64/bin/node")
+          if not subprocess.check_output([node, "--version"], env={}).startswith(b"v24."):
+              raise SystemExit("Expected image Node 24")
+          (tools / "node-path").write_text(str(node), encoding="utf-8")
+          # Both npm publish and Sigstore provenance subjects checked against tauri-apps/tauri
+          # publish-cli-js.yml, commit 9379ff12ec0d87b969bb3e845acc5e34f19f5b31.
+          def fetch(name, size, integrity, members):
+              connection = http.client.HTTPSConnection("registry.npmjs.org", timeout=30)
+              connection.request("GET", f"/@tauri-apps/{name}/-/{name}-2.13.0.tgz")
+              with connection.getresponse() as response:
+                  data = response.read(size + 1)
+                  if response.status != 200 or len(data) != size or hashlib.sha512(data).digest() != base64.b64decode(integrity):
+                      raise SystemExit("Unverified Tauri distribution")
+              with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+                  for filename, digest in members.items():
+                      entry, = [m for m in archive if m.name == "package/" + filename]
+                      if not entry.isfile() or not 0 < entry.size <= 64 * 1024**2:
+                          raise SystemExit("Invalid Tauri member")
+                      with archive.extractfile(entry) as stream:
+                          content = stream.read()
+                      if hashlib.sha256(content).hexdigest() != digest:
+                          raise SystemExit("Unverified Tauri member")
+                      with (tools / filename).open("xb") as target:
+                          target.write(content)
+
+          fetch("cli", 109343, "NhPUU24BnPfofhfPlPCJFPHVG9sVq7B4V9zGCRXFEhXFeNnLtjwnHSDoiR3IXoJUumsKd/q6sNLsMr/rr88GBQ==", {
+              "tauri.js": "d06dd9b4585c22d61af175b5a02fd7c8553ca1ac0bba2c76f25fa6e85054b8ac",
+              "main.js": "49df414a16784e3711d5582d55c5c9e537aceb1108c5ecfc6a17cdc2f5259b4d",
+              "index.js": "caf256905ed2ed5ee75210c13b317fba5237bb3b49acac90c3d755dc307d1979",
+          })
+          fetch("cli-linux-x64-gnu", 9774404, "Riq+64bPGAFoLjgnqcslFIb0Rijnm5oCjLCX6xZETWClNPMADmHflCyNwLO7XO3s97Uv6ZX2yTnpwULAyII08A==", {
+              "cli.linux-x64-gnu.node": "6ac5dd3dbded3a3569d48c79cde7d6c389766ab4f785391755222307e7491200",
+          })
+          PY
+      - &download-stage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.stage.outputs.staged).id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/stage-zip
+      - &inspect
+        name: Check release identity, archive and payload hashes
+        run: |
+          /usr/bin/python3 -I - <<'PY'
+          import hashlib, json, os, re, shutil, stat, zipfile
+          from pathlib import Path
+
+          env = os.environ
+          approved = json.loads(env["APPROVED"])
+          staged = json.loads(env["STAGED"])
+          version = approved["version"]
+          if not (
+              re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+              and env["GITHUB_REF"] == approved["ref"]
+              and env["GITHUB_SHA"] == approved["base"]
+              and env["GITHUB_RUN_ID"] == staged["run"] == approved["run"]
+              and staged["sha"] == approved["sha"]
+              and staged["role"] == "stage"
+              and staged["input"] == hashlib.sha256(env["APPROVED"].encode()).hexdigest()
+              and int(approved["attempt"]) <= int(staged["attempt"]) <= int(env["GITHUB_RUN_ATTEMPT"])
+              and re.fullmatch(r"[1-9][0-9]*", staged["id"])
+          ):
+              raise SystemExit("Invalid release identity")
+          expected = {
+              f"Activity-Log_{version}_x64-setup.exe",
+              f"Activity-Log_{version}_aarch64.dmg",
+              f"Activity-Log_{version}_aarch64.app.tar.gz",
+              f"Activity-Log_{version}_amd64.AppImage",
+              f"Activity-Log_{version}_amd64.deb",
+              f"Activity-Log-{version}-1.x86_64.rpm",
+          }
+          root = Path(env["RUNNER_TEMP"])
+          raw, = (root / "stage-zip").iterdir()
+          if not stat.S_ISREG(raw.lstat().st_mode) or staged["files"].keys() != expected:
+              raise SystemExit("Unexpected staging input")
+          output = root / "payloads"
+          output.mkdir(mode=0o700)
+          with raw.open("rb") as stream:
+              if hashlib.file_digest(stream, "sha256").hexdigest() != staged["digest"]:
+                  raise SystemExit("Stage digest mismatch")
+              with zipfile.ZipFile(stream) as archive:
+                  entries = archive.infolist()
+                  if sorted(m.orig_filename for m in entries) != sorted(expected):
+                      raise SystemExit("Expected only the six staged assets")
+                  for entry in entries:
+                      if (entry.orig_filename != entry.filename or entry.flag_bits & 1
+                              or entry.external_attr & 0x10
+                              or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                              or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                              or not 0 < entry.file_size <= 1024**3):
+                          raise SystemExit("Invalid staged member")
+                      path = output / entry.filename
+                      with archive.open(entry) as src, path.open("xb") as dst:
+                          shutil.copyfileobj(src, dst, length=1024**2)
+                          if dst.tell() != entry.file_size:
+                              raise SystemExit("Truncated staged payload")
+                      with path.open("rb") as payload:
+                          digest = hashlib.file_digest(payload, "sha256").hexdigest()
+                      if staged["files"][entry.filename] != {"sha256": digest, "size": path.stat().st_size}:
+                          raise SystemExit("Staged bytes changed")
+          PY
+      - id: sign
+        name: Sign five payloads for the approved version
+        env:
+          MODE: main
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: &sign |
+          /usr/bin/python3 -I - <<'PY'
+          import base64, hashlib, json, os, subprocess, tempfile
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          tools = root / "tauri-signer"
+          native = tools / "cli.linux-x64-gnu.node"
+          # The upstream loader accepts an absolute binding. Never fall back to WASI or ancestor packages.
+          expected = {"node-path", "tauri.js", "main.js", "index.js", native.name}
+          if ({p.name for p in tools.iterdir()} != expected or not native.is_file()
+                  or any((p / name).exists() for p in (tools, *tools.parents)
+                         for name in ("node_modules", "package.json"))):
+              raise SystemExit("Unexpected signer search path")
+          node = (tools / "node-path").read_text(encoding="utf-8")
+          signer = [node, "--no-global-search-paths", tools / "tauri.js", "signer"]
+          env = {"NAPI_RS_NATIVE_LIBRARY_PATH": str(native), "PATH": "/nonexistent"}
+          approved = json.loads(os.environ["APPROVED"])
+          staged = json.loads(os.environ["STAGED"])
+          result = {"stage": hashlib.sha256(os.environ["STAGED"].encode()).hexdigest(),
+                    "attempt": os.environ["GITHUB_RUN_ATTEMPT"], "signatures": {}}
+
+          def invoke(*args):
+              subprocess.run([*signer, *args], env=env, cwd=tools, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=90)
+
+          with tempfile.TemporaryDirectory(dir=root) as work:
+              private = "TAURI_SIGNING_PRIVATE_KEY"
+              password = private + "_PASSWORD"
+              if os.environ["MODE"] == "main":
+                  if approved["ref"] != "refs/heads/main" or not all(os.environ.get(k) for k in (private, password)):
+                      raise SystemExit("Protected signing requires main, a key and a password")
+                  env.update({private: os.environ[private], password: os.environ[password]})
+              else:
+                  if (os.environ["MODE"] != "disposable" or approved["ref"] == "refs/heads/main"
+                          or approved["dry_run"] != "true"):
+                      raise SystemExit("Expected a disposable branch dry run")
+                  key = Path(work) / "key"
+                  invoke("generate", "--ci", "-p", "", "-w", key)
+                  env.update({private + "_PATH": str(key), password: ""})
+                  result["public"] = key.with_suffix(".pub").read_text(encoding="utf-8").strip()
+              for name in sorted(staged["files"]):
+                  if name.endswith(".dmg"):
+                      continue
+                  path = root / "payloads" / name
+                  invoke("sign", "--app-version", approved["version"], path)
+                  signature = path.with_name(name + ".sig").read_text(encoding="utf-8").strip()
+                  if not 0 < len(signature) <= 8192 or not base64.b64decode(signature, validate=True):
+                      raise SystemExit("Invalid signature")
+                  result["signatures"][name] = signature
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("signed=" + json.dumps(result, separators=(",", ":")), file=out)
+          PY
+
+  sign-disposable:
+    needs: [prepare, validate, build, windows, macos, stage]
+    if: github.ref != 'refs/heads/main' && inputs.dry_run && needs.validate.outputs.mode == 'disposable'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env: *staged
+    outputs: *signed
+    steps:
+      - *bootstrap
+      - *download-stage
+      - *inspect
+      - id: sign
+        name: Sign with a disposable key
+        env:
+          MODE: disposable
+        run: *sign
+
+  assemble-main:
+    needs: [prepare, validate, stage, sign-main]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - *setup-pnpm
-      - *setup-node
-      - *install-signer
-      - *download-bundles
-      - *download-checker
+    env:
+      APPROVED: ${{ needs.validate.outputs.approved }}
+      STAGED: ${{ needs.stage.outputs.staged }}
+      SIGNED: ${{ needs.sign-main.outputs.signed }}
+    outputs:
+      candidate: ${{ steps.record.outputs.candidate }}
+    steps: &assemble
+      - *checkout-base
       - *download-input
-      - *stage-assets
-
-      - name: Sign and verify updater assets with a disposable key
+      - *download-stage
+      - run: python3 scripts/release_artifacts.py combine
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          compression-level: 0
+          if-no-files-found: error
+      - id: record
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          (umask 077; pnpm --dir desktop exec tauri signer generate --ci -p "" -w "$RUNNER_TEMP/k")
-          trap 'rm -f -- "$RUNNER_TEMP/k" "$RUNNER_TEMP/k.pub"' EXIT
-          python3 scripts/release_assets.py assemble --version "${TAG#v}" \
-            --repository "$GITHUB_REPOSITORY" --staged "$RUNNER_TEMP/staged" \
-            --notes "$RUNNER_TEMP/release-input/changelog.md" \
-            --checker "$RUNNER_TEMP/update-check/check-update-files" --disposable-key "$RUNNER_TEMP/k"
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: python3 scripts/release_artifacts.py record-candidate
 
-      - *upload-assets
+  verify-main:
+    needs: [validate, stage, assemble-main]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: &main-candidate
+      APPROVED: ${{ needs.validate.outputs.approved }}
+      STAGED: ${{ needs.stage.outputs.staged }}
+      CANDIDATE: ${{ needs.assemble-main.outputs.candidate }}
+    steps: &verify
+      - *checkout-base
+      - &download-candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(env.CANDIDATE).id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/candidate-zip
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.stage.outputs.staged).parents.checker.id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/checker-zip
+      - name: Verify the frozen candidate on a fresh runner
+        run: python3 scripts/release_artifacts.py verify
+
+  check-main-refs:
+    needs: [validate, verify-main]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      APPROVED: ${{ needs.validate.outputs.approved }}
+    steps:
+      - *checkout-base
+      - *current-ref
+
+  assemble-disposable:
+    needs: [prepare, validate, stage, sign-disposable]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APPROVED: ${{ needs.validate.outputs.approved }}
+      STAGED: ${{ needs.stage.outputs.staged }}
+      SIGNED: ${{ needs.sign-disposable.outputs.signed }}
+    outputs:
+      candidate: ${{ steps.record.outputs.candidate }}
+    steps: *assemble
+
+  verify-disposable:
+    needs: [validate, stage, assemble-disposable]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APPROVED: ${{ needs.validate.outputs.approved }}
+      STAGED: ${{ needs.stage.outputs.staged }}
+      CANDIDATE: ${{ needs.assemble-disposable.outputs.candidate }}
+    steps: *verify
+
+  check-disposable-refs:
+    needs: [validate, verify-disposable]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      APPROVED: ${{ needs.validate.outputs.approved }}
+    steps:
+      - *checkout-base
+      - *current-ref
 
   publish:
-    needs: [prepare, assemble]
-    if: github.ref == 'refs/heads/main'
+    needs: [prepare, validate, stage, assemble-main, verify-main, check-main-refs]
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run && needs.validate.outputs.mode == 'main'
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env: *main-candidate
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          token: ${{ (!inputs.dry_run && secrets.RELEASE_PAT) || github.token }}
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-input
-          path: ${{ runner.temp }}/release-input
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-assets
-          path: ${{ runner.temp }}/release-assets
-
-      - name: Verify the release commit
-        env:
-          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          git fetch --no-tags "$RUNNER_TEMP/release-input/release.bundle" HEAD
-          test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA"
-          test "$(git show -s --format=%P "$RELEASE_SHA")" = "$GITHUB_SHA"
-          git diff --exit-code "$GITHUB_SHA" "$RELEASE_SHA" -- . \
-            ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' ':(exclude)CHANGELOG.md'
-
-      - name: Check remote refs and push the release
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          git fetch --no-tags origin refs/heads/main
-          remote_main=$(git rev-parse FETCH_HEAD)
-          tag_refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
-          if [[ -n $tag_refs ]]; then
-            # ls-remote lists the peeled commit last for an annotated tag.
-            tag_commit=$(awk 'END {print $1}' <<< "$tag_refs")
-            if [[ $tag_commit != "$RELEASE_SHA" ]]; then
-              echo "::error::$TAG points to $tag_commit, expected $RELEASE_SHA."
-              exit 1
-            fi
-            if ! git merge-base --is-ancestor "$RELEASE_SHA" "$remote_main"; then
-              echo "::error::$TAG is already present but its release commit is missing from main."
-              exit 1
-            fi
-            echo "$TAG is already pushed."
-            exit 0
-          fi
-          if [[ $remote_main != "$GITHUB_SHA" ]]; then
-            echo "::error::main advanced. Dispatch Release from its new head."
-            exit 1
-          fi
-          if [[ $DRY_RUN == true ]]; then
-            echo "Dry run verified $TAG without pushing."
-            exit 0
-          fi
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            tag -a "$TAG" "$RELEASE_SHA" -m "Release $TAG"
-          git push --atomic --no-follow-tags \
-            --force-with-lease="refs/heads/main:$GITHUB_SHA" \
-            --force-with-lease="refs/tags/$TAG:" origin \
-            "$RELEASE_SHA:refs/heads/main" "refs/tags/$TAG:refs/tags/$TAG"
-
-      - name: Upload bundles to the draft
-        if: '!inputs.dry_run'
+      - *checkout-history
+      - *download-input
+      - *download-candidate
+      - name: Recheck the approved commit and all seven files
+        run: python3 scripts/release_publish.py validate
+      - name: Push leased refs and reconcile the verified release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          DRAFT: ${{ inputs.draft }}
-        run: |
-          state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp \
-            | jq -r --arg tag "$TAG" '.[][] | select(.tag_name == $tag) | .draft')
-          staging="$RUNNER_TEMP/release-assets"
-          assets=("$staging/"{*-setup.exe,*.dmg,*.app.tar.gz,*.AppImage,*.deb,*.rpm,latest.json})
-          for asset in "${assets[@]}"; do
-            test -f "$asset"
-          done
-          case "$state" in
-            '')
-              gh release create "$TAG" --verify-tag --draft --title "$TAG" \
-                --notes-file "$RUNNER_TEMP/release-input/notes.md"
-              ;;
-            true) ;;
-            false)
-              names=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-              for asset in "${assets[@]}"; do
-                if ! grep -Fxq "${asset##*/}" <<< "$names"; then
-                  echo "::error::Published release $TAG is missing ${asset##*/}."
-                  exit 1
-                fi
-              done
-              echo "$TAG is already published with all bundles."
-              exit 0
-              ;;
-            *)
-              echo "::error::Multiple releases found for $TAG."
-              exit 1
-              ;;
-          esac
-          gh release upload "$TAG" --clobber "${assets[@]}"
-          if [[ $DRAFT != true ]]; then
-            gh release edit "$TAG" --draft=false
-          fi
+        run: python3 scripts/release_publish.py publish

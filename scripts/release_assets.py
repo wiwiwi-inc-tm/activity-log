@@ -1,45 +1,87 @@
-"""Stage desktop bundles and assemble the updater manifest for GitHub Releases."""
+"""The fixed distribution set and the five Tauri updater targets."""
 
-import argparse
+import base64
+import hashlib
 import json
-import os
 from pathlib import Path
 import plistlib
 import re
-import shutil
 import struct
 import subprocess
 import tarfile
 
 
 TAURI_CONFIG = Path("desktop/tauri.conf.json")
-# The updater's default `{os}-{arch}-{installer}` keys. No `{os}-{arch}` fallback: the plugin
-# would hand it to any bundle of that platform, such as the AppImage to a deb install.
-# The DMG is a manual installer. The app archive is the macOS update payload.
-ASSETS = (
-    ("*-setup.exe", "windows-x86_64-nsis"),
-    ("*.dmg", None),
-    ("*.app.tar.gz", "darwin-aarch64-app"),
-    ("*.AppImage", "linux-x86_64-appimage"),
-    ("*.deb", "linux-x86_64-deb"),
-    ("*.rpm", "linux-x86_64-rpm"),
-)
+# The installed app trusts exactly one public key. Rotation requires manual reinstallation.
+PUBLIC_KEY_SHA256 = "1b43547e5def51eb6cc3fc8688f00b193b90ae04828119622fc239689a3bee38"
+# Source paths are relative to target/release/bundle (the common upload root).
+ASSETS = {
+    "windows": {"nsis/Activity Log_{v}_x64-setup.exe": "windows-x86_64-nsis"},
+    "macos": {
+        "dmg/Activity Log_{v}_aarch64.dmg": None,
+        "macos/Activity Log.app.tar.gz": "darwin-aarch64-app",
+    },
+    "linux": {
+        "appimage/Activity Log_{v}_amd64.AppImage": "linux-x86_64-appimage",
+        "deb/Activity Log_{v}_amd64.deb": "linux-x86_64-deb",
+        "rpm/Activity Log-{v}-1.x86_64.rpm": "linux-x86_64-rpm",
+    },
+}
 
 
-def one(directory, pattern):
-    matches = list(directory.rglob(pattern))
-    if len(matches) != 1 or not matches[0].is_file():
-        raise SystemExit(f"Expected exactly one {pattern} file in {directory}")
-    return matches[0]
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def public_key():
+    updater = json.loads(TAURI_CONFIG.read_bytes())["plugins"]["updater"]
+    public = updater["pubkey"]
+    require(updater["requireSignedVersion"] is True, "Unsigned versions are disabled")
+    require(hashlib.sha256(public.encode()).hexdigest() == PUBLIC_KEY_SHA256, "Updater key changed")
+    for path in TAURI_CONFIG.parent.glob("tauri.*.conf.json"):
+        overlay = json.loads(path.read_bytes()).get("plugins", {}).get("updater", {})
+        require(not {"pubkey", "requireSignedVersion"}.intersection(overlay), "Updater trust override")
+    return public
+
+
+def names(version):
+    return {
+        source.format(v=version): (
+            f"Activity-Log_{version}_aarch64.app.tar.gz" if target == "darwin-aarch64-app"
+            else Path(source).name.format(v=version).replace(" ", "-")
+        )
+        for group in ASSETS.values() for source, target in group.items()
+    }
+
+
+def targets(version):
+    files = names(version)
+    return {
+        files[source.format(v=version)]: target
+        for group in ASSETS.values() for source, target in group.items() if target
+    }
 
 
 def check_app_archive(path, version):
     bundle = path.name.removesuffix(".tar.gz")
     with tarfile.open(path, "r:gz") as archive:
+        members = {}
+        total = 0
+        for member in archive:
+            total += member.size
+            require(total <= 2**31 and len(members) < 20000, "Oversized app bundle")
+            require(
+                member.name not in members and (member.isfile() or member.isdir())
+                and (member.name == bundle or member.name.startswith(bundle + "/"))
+                and ".." not in member.name.split("/"),
+                "Unexpected app bundle member",
+            )
+            members[member.name] = member
+
         def read_member(name, size):
-            member = archive.getmember(f"{bundle}/Contents/{name}")
-            if not member.isfile():
-                raise SystemExit(f"{path.name}: expected a regular file for {name}")
+            member = members[f"{bundle}/Contents/{name}"]
+            require(member.isfile(), f"{path.name}: expected a regular file for {name}")
             with archive.extractfile(member) as stream:
                 return stream.read(size)
 
@@ -61,122 +103,60 @@ def check_app_archive(path, version):
             raise SystemExit(f"{path.name}: expected a thin arm64 Mach-O executable")
 
 
-def stage(bundles, staged, version):
-    assets = []
-    for pattern, _ in ASSETS:
-        source = one(bundles, pattern)
-        name = source.name.replace(" ", "-")
-        if pattern == "*.app.tar.gz":
-            check_app_archive(source, version)
-            name = f"Activity-Log_{version}_aarch64.app.tar.gz"
-        else:
-            # Tauri uses name-version-release.arch.rpm or name_version_arch.ext.
-            delimiter = "-" if pattern == "*.rpm" else "_"
-            parts = name.rsplit(delimiter, 2)
-            if len(parts) != 3 or parts[1] != version:
-                raise SystemExit(f"{source.name}: expected filename version {version}")
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or ".." in name:
-            raise SystemExit(f"{source.name}: unsafe release asset name")
-        assets.append((source, name))
-    staged.mkdir()
-    for source, name in assets:
-        shutil.move(source, staged / name)
-
-
-def update_files(staged):
-    for pattern, target in ASSETS:
-        if target is not None:
-            yield target, one(staged, pattern)
-
-
-def manifest(staged, version, repository, notes_path):
-    asset_prefix = f"https://github.com/{repository}/releases/download/v{version}/"
-    platforms = {}
-    for target, path in update_files(staged):
-        sidecar = path.with_name(path.name + ".sig")
-        signature = sidecar.read_text(encoding="utf-8").strip()
-        if not signature:
-            raise SystemExit(f"Missing signature in {sidecar.name}")
-        platforms[target] = {"url": asset_prefix + path.name, "signature": signature}
-    document = {"version": version}
-    # The app shows the notes before the download; it reads a blank or missing value as none.
-    notes = notes_path.read_text(encoding="utf-8").strip()
-    if notes:
-        document["notes"] = notes
-    document["platforms"] = platforms
-    (staged / "latest.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-
-
-def updater_public_key(config):
-    return config.get("plugins", {}).get("updater", {}).get("pubkey")
-
-
-SIGNER = ("pnpm", "--dir", "desktop", "exec", "tauri", "signer")
-PRIVATE_KEY = "TAURI_SIGNING_PRIVATE_KEY"
-PASSWORD = "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
-
-
-def sign(staged, version, env):
-    for _, path in update_files(staged):
-        subprocess.run(
-            [*SIGNER, "sign", "--app-version", version, str(path.resolve())],
-            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True,
-        )
-
-
-def assemble(staged, version, repository, notes_path, checker, disposable_key):
-    # Only the signer gets the secret pair; the checker cannot see it.
-    private_key = os.environ.pop(PRIVATE_KEY, "")
-    password = os.environ.pop(PASSWORD, "")
-    if disposable_key is not None:
-        public = disposable_key.with_suffix(".pub").read_text(encoding="utf-8").strip()
-        env = {**os.environ, PRIVATE_KEY + "_PATH": str(disposable_key), PASSWORD: ""}
-    else:
-        if not private_key:
-            raise SystemExit("The release environment is missing its updater signing key")
-        public = updater_public_key(json.loads(TAURI_CONFIG.read_text(encoding="utf-8")))
-        if not public:
-            raise SystemExit(f"{TAURI_CONFIG} has no updater public key")
-        env = {**os.environ, PRIVATE_KEY: private_key, PASSWORD: password}
-    sign(staged, version, env)
-    manifest(staged, version, repository, notes_path)
-    command = [
-        str(checker), "--manifest", str(staged / "latest.json"), "--dir", str(staged),
-        "--pubkey", public,
-    ]
-    with (staged / "update-check.txt").open("w", encoding="utf-8") as output:
-        subprocess.run(command, stdout=output, check=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    staging = commands.add_parser("stage")
-    staging.add_argument("--bundles", type=Path, required=True)
-    assembly = commands.add_parser("assemble")
-    assembly.add_argument("--repository", required=True)
-    assembly.add_argument("--notes", type=Path, required=True)
-    assembly.add_argument("--checker", type=Path, required=True)
-    assembly.add_argument("--disposable-key", type=Path)
-    for command in commands.choices.values():
-        command.add_argument("--staged", type=Path, required=True)
-        command.add_argument("--version", required=True)
-    args = parser.parse_args()
-
-    try:
-        if args.command == "stage":
-            stage(args.bundles, args.staged, args.version)
-        else:
-            assemble(
-                args.staged, args.version, args.repository, args.notes, args.checker,
-                args.disposable_key,
+def check_bundle(path, version):
+    with path.open("rb") as stream:
+        header = stream.read(20)
+        if path.suffix == ".dmg":
+            stream.seek(-512, 2)
+            valid = stream.read(4) == b"koly"
+        elif path.suffix == ".exe":
+            valid = header.startswith(b"MZ")
+        elif path.suffix == ".AppImage":
+            valid = (header[:6] == b"\x7fELF\x02\x01" and header[8:11] == b"AI\x02"
+                     and header[18:20] == b"\x3e\x00")
+        elif path.suffix == ".deb":
+            metadata = [
+                subprocess.check_output(["dpkg-deb", "--field", path, field], text=True).strip()
+                for field in ("Package", "Version", "Architecture")
+            ]
+            valid = metadata == ["activity-log", version, "amd64"]
+        elif path.suffix == ".rpm":
+            metadata = subprocess.check_output(
+                ["rpm", "-qp", "--queryformat", "%{NAME} %{VERSION} %{RELEASE} %{ARCH}", path],
+                text=True,
             )
-    except (
-        OSError, EOFError, KeyError, tarfile.TarError, plistlib.InvalidFileException,
-        subprocess.CalledProcessError,
-    ) as error:
-        raise SystemExit(str(error)) from None
+            valid = metadata == f"activity-log {version} 1 x86_64"
+        else:
+            check_app_archive(path, version)
+            return
+    require(valid, f"Unexpected installer format or metadata for {path.name}")
 
 
-if __name__ == "__main__":
-    main()
+def stage(bundles, staged, version):
+    assets = names(version)
+    actual = {p.relative_to(bundles).as_posix() for p in bundles.rglob("*") if not p.is_dir()}
+    require(actual == assets.keys(), "Expected the six versioned desktop bundles")
+    for source in assets:
+        path = bundles / source
+        require(not path.is_symlink() and path.is_file() and path.stat().st_size, "Invalid bundle")
+        check_bundle(path, version)
+    staged.mkdir()
+    for source, name in assets.items():
+        (bundles / source).rename(staged / name)
+
+
+def manifest(version, repository, notes, signatures):
+    prefix = f"https://github.com/{repository}/releases/download/v{version}/"
+    platforms = {}
+    files = targets(version)
+    require(signatures.keys() == files.keys(), "Expected exactly five signatures")
+    for name, target in files.items():
+        signature = signatures[name]
+        require(0 < len(signature) <= 8192 and base64.b64decode(signature, validate=True),
+                f"Missing signature for {name}")
+        platforms[target] = {"url": prefix + name, "signature": signature}
+    document = {"version": version}
+    if notes.strip():
+        document["notes"] = notes.strip()
+    document["platforms"] = platforms
+    return (json.dumps(document, indent=2) + "\n").encode()

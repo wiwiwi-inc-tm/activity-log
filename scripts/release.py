@@ -147,7 +147,7 @@ def next_version(current, override):
     return bumped
 
 
-def write_version(version):
+def versioned_manifest(version):
     before, section, after = MANIFEST.read_text(encoding="utf-8").partition(
         "[workspace.package]\n"
     )
@@ -160,10 +160,11 @@ def write_version(version):
     )
     if changed != 1:
         raise SystemExit("Expected one workspace version in Cargo.toml")
-    MANIFEST.write_text(
-        before + section + workspace_package + following_section + rest,
-        encoding="utf-8",
-    )
+    return before + section + workspace_package + following_section + rest
+
+
+def write_version(version):
+    MANIFEST.write_text(versioned_manifest(version), encoding="utf-8")
     subprocess.run(["cargo", "update", "--workspace"], check=True, stdout=sys.stderr)
     check_versions()
 

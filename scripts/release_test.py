@@ -1,4 +1,6 @@
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -14,6 +16,7 @@ from unittest.mock import patch
 
 import release
 import release_assets
+from release_pipeline_test import ArtifactTest, PublicationTest
 
 
 GITHUB_ENV = {"GITHUB_TOKEN": "test-token", "GITHUB_REPO": "example/project"}
@@ -157,12 +160,27 @@ class AssetsTest(unittest.TestCase):
         self.bundles = root / "desktop-builds"
         self.bundles.mkdir()
         self.staged = root / "stage"
-        for name in (
-            "Activity Log_1.2.3_x64-setup.exe", "Activity Log_1.2.3_aarch64.dmg",
-            "Activity Log_1.2.3_amd64.AppImage", "Activity Log_1.2.3_amd64.deb",
-            "Activity Log-1.2.3-1.x86_64.rpm",
-        ):
-            (self.bundles / name).touch()
+        files = {
+            "nsis/Activity Log_1.2.3_x64-setup.exe": b"MZ",
+            "dmg/Activity Log_1.2.3_aarch64.dmg": b"koly" + bytes(508),
+            "appimage/Activity Log_1.2.3_amd64.AppImage":
+                bytes.fromhex("7f454c4602010000414902") + bytes(7) + bytes.fromhex("3e00"),
+            "deb/Activity Log_1.2.3_amd64.deb": b"deb",
+            "rpm/Activity Log-1.2.3-1.x86_64.rpm": b"rpm",
+        }
+        for name, data in files.items():
+            path = self.bundles / name
+            path.parent.mkdir()
+            path.write_bytes(data)
+        (self.bundles / "macos").mkdir()
+
+        def metadata(command, **_):
+            if command[0] == "rpm":
+                return "activity-log 1.2.3 1 x86_64"
+            return {"Package": "activity-log", "Version": "1.2.3", "Architecture": "amd64"}[command[-1]]
+
+        self.enterContext(patch("release_assets.subprocess.check_output", side_effect=metadata))
+        self.signatures = {name: base64.b64encode(name.encode()).decode() for name in self.FILES.values()}
 
     def app_archive(self, *, version="1.2.3", identifier="com.activitylog.desktop", cpu=0x0100000C):
         plist = plistlib.dumps({
@@ -170,7 +188,7 @@ class AssetsTest(unittest.TestCase):
             "CFBundleIdentifier": identifier,
             "CFBundleExecutable": "activity-log",
         })
-        with tarfile.open(self.bundles / "Activity Log.app.tar.gz", "w:gz") as archive:
+        with tarfile.open(self.bundles / "macos/Activity Log.app.tar.gz", "w:gz") as archive:
             for path, data in (("Info.plist", plist), ("MacOS/activity-log", struct.pack("<II", 0xFEEDFACF, cpu))):
                 member = tarfile.TarInfo(f"Activity Log.app/Contents/{path}")
                 member.size = len(data)
@@ -186,121 +204,61 @@ class AssetsTest(unittest.TestCase):
                 self.app_archive(**field)
                 release_assets.stage(self.bundles, self.staged, "1.2.3")
             self.assertFalse(self.staged.exists())
-            self.assertEqual(len(list(self.bundles.iterdir())), 6)
+            self.assertEqual(sum(f.is_file() for f in self.bundles.rglob("*")), 6)
 
     def test_other_bundles_still_require_the_tag_version_in_the_filename(self):
         self.app_archive()
-        bundle = self.bundles / "Activity Log-1.2.3-1.x86_64.rpm"
+        bundle = self.bundles / "rpm/Activity Log-1.2.3-1.x86_64.rpm"
         bundle.rename(bundle.with_name("Activity Log-1.2.2-1.x86_64.rpm"))
-        with self.assertRaisesRegex(SystemExit, "expected filename version 1.2.3"):
+        with self.assertRaises(SystemExit):
             release_assets.stage(self.bundles, self.staged, "1.2.3")
         self.assertFalse(self.staged.exists())
 
-    def staged_and_signed(self):
+    def test_stages_exactly_six_platform_files(self):
         self.app_archive()
         release_assets.stage(self.bundles, self.staged, "1.2.3")
         self.assertEqual(
             {path.name for path in self.staged.iterdir()},
             {*self.FILES.values(), "Activity-Log_1.2.3_aarch64.dmg"},
         )
-        for name in self.FILES.values():
-            (self.staged / f"{name}.sig").write_text(f"signature of {name}\n", encoding="utf-8")
+
+    def test_refuses_wrong_magic_or_package_metadata(self):
+        self.app_archive()
+        nsis, = self.bundles.rglob("*.exe")
+        nsis.write_bytes(b"bad")
+        with self.assertRaises(SystemExit):
+            release_assets.stage(self.bundles, self.staged, "1.2.3")
+        nsis.write_bytes(b"MZ")
+        with patch("release_assets.subprocess.check_output", return_value="arm64"), self.assertRaises(SystemExit):
+            release_assets.stage(self.bundles, self.staged, "1.2.3")
 
     def manifest(self, notes):
-        path = self.staged.parent / "section.md"
-        path.write_text(notes, encoding="utf-8")
-        release_assets.manifest(self.staged, "1.2.3", "example/project", path)
-        return json.loads((self.staged / "latest.json").read_text(encoding="utf-8"))
+        return json.loads(release_assets.manifest("1.2.3", "example/project", notes, self.signatures))
 
     def test_manifest_has_the_default_platform_keys_and_the_notes(self):
-        self.staged_and_signed()
         self.assertEqual(self.manifest("### Features\n\n- Add an endpoint\n"), {
             "version": "1.2.3",
             "notes": "### Features\n\n- Add an endpoint",
             # Only `{os}-{arch}-{installer}`: an `{os}-{arch}` key would reach every bundle.
             "platforms": {
-                target: {"url": self.PREFIX + name, "signature": f"signature of {name}"}
+                target: {"url": self.PREFIX + name, "signature": self.signatures[name]}
                 for target, name in self.FILES.items()
             },
         })
 
     def test_manifest_leaves_out_blank_notes(self):
-        self.staged_and_signed()
         for notes in ("", "\n", "  \n\t\n"):
             with self.subTest(notes=notes):
                 self.assertNotIn("notes", self.manifest(notes))
 
     def test_manifest_refuses_a_missing_or_empty_signature(self):
-        self.staged_and_signed()
-        signature = self.staged / f"{self.FILES['linux-x86_64-deb']}.sig"
-        signature.write_text("\n", encoding="utf-8")
-        with self.assertRaisesRegex(SystemExit, "Missing signature"):
+        name = self.FILES["linux-x86_64-deb"]
+        self.signatures[name] = ""
+        with self.assertRaises(SystemExit):
             self.manifest("")
-        signature.unlink()
-        with self.assertRaises(FileNotFoundError):
+        del self.signatures[name]
+        with self.assertRaises(SystemExit):
             self.manifest("")
-        self.assertFalse((self.staged / "latest.json").exists())
-
-    def assemble(self, env, disposable_key=None):
-        """Assemble with a fake signer and checker; give the calls and the checker's view."""
-        self.app_archive()
-        release_assets.stage(self.bundles, self.staged, "1.2.3")
-        config = self.staged.parent / "tauri.conf.json"
-        config.write_text(json.dumps({"plugins": {"updater": {"pubkey": "config key"}}}), encoding="utf-8")
-        notes = self.staged.parent / "section.md"
-        notes.write_text("- Add an endpoint\n", encoding="utf-8")
-        signed, checked = [], []
-
-        def run(command, *, env=None, **_):
-            if command[0] == "check-update-files":
-                checked.append((command, dict(os.environ)))
-                return
-            signed.append((Path(command[-1]).name, env))
-            Path(command[-1] + ".sig").write_text("signature", encoding="utf-8")
-
-        with (
-            patch.dict(os.environ, env, clear=True),
-            patch.object(release_assets, "TAURI_CONFIG", config),
-            patch("release_assets.subprocess.run", side_effect=run),
-        ):
-            release_assets.assemble(
-                self.staged, "1.2.3", "example/project", notes, Path("check-update-files"),
-                disposable_key,
-            )
-        return signed, checked
-
-    def test_assemble_signs_each_update_file_once_and_checks_against_the_config_key(self):
-        signed, checked = self.assemble({
-            release_assets.PRIVATE_KEY: "private key", release_assets.PASSWORD: "password",
-        })
-        self.assertEqual(sorted(name for name, _ in signed), sorted(self.FILES.values()))
-        for _, env in signed:
-            self.assertEqual(env[release_assets.PRIVATE_KEY], "private key")
-            self.assertEqual(env[release_assets.PASSWORD], "password")
-        (command, checker_env), = checked
-        self.assertEqual(command[command.index("--pubkey") + 1], "config key")
-        self.assertEqual(command.count("--pubkey"), 1)
-        self.assertNotIn(release_assets.PRIVATE_KEY, checker_env)
-        self.assertNotIn(release_assets.PASSWORD, checker_env)
-        latest = json.loads((self.staged / "latest.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(latest["platforms"]), set(self.FILES))
-        self.assertEqual(latest["notes"], "- Add an endpoint")
-
-    def test_assemble_with_a_disposable_key_checks_against_its_public_key(self):
-        key = self.staged.parent / "k"
-        key.with_suffix(".pub").write_text("disposable key\n", encoding="utf-8")
-        signed, checked = self.assemble({}, disposable_key=key)
-        self.assertEqual(len(signed), len(self.FILES))
-        for _, env in signed:
-            self.assertEqual(env[release_assets.PRIVATE_KEY + "_PATH"], str(key))
-            self.assertNotIn(release_assets.PRIVATE_KEY, env)
-        (command, _), = checked
-        self.assertEqual(command[command.index("--pubkey") + 1], "disposable key")
-
-    def test_assemble_refuses_to_sign_without_the_release_key(self):
-        with self.assertRaisesRegex(SystemExit, "missing its updater signing key"):
-            self.assemble({})
-        self.assertFalse((self.staged / "latest.json").exists())
 
 
 class UpdaterConfigTest(unittest.TestCase):
@@ -326,6 +284,18 @@ class UpdaterConfigTest(unittest.TestCase):
                 self.write(self.config, config)
                 with self.assertRaisesRegex(SystemExit, "must require a signed updater version"):
                     release.check_updater_config()
+
+    def test_public_key_is_pinned_before_signing_and_overlays_cannot_replace_it(self):
+        updater = {"pubkey": "fixture", "requireSignedVersion": True}
+        self.write(self.config, {"plugins": {"updater": updater}})
+        with self.assertRaisesRegex(SystemExit, "key changed"):
+            release_assets.public_key()
+        with patch("release_assets.PUBLIC_KEY_SHA256", hashlib.sha256(b"fixture").hexdigest()):
+            self.assertEqual(release_assets.public_key(), "fixture")
+            for override in ({"pubkey": "other"}, {"requireSignedVersion": False}):
+                self.write(self.overlay, {"plugins": {"updater": override}})
+                with self.assertRaisesRegex(SystemExit, "override"):
+                    release_assets.public_key()
 
     def test_only_the_release_overlay_can_create_updater_artifacts(self):
         self.write(self.config, {"plugins": {"updater": {"pubkey": "key", "requireSignedVersion": True}}})

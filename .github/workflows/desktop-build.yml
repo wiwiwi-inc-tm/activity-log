@@ -10,6 +10,19 @@ on:
         description: 'Commit in the release-input artifact'
         type: string
         required: true
+      release_input:
+        description: 'Verified release input receipt'
+        type: string
+        required: true
+    outputs:
+      linux:
+        value: ${{ jobs.build.outputs.linux }}
+      macos:
+        value: ${{ jobs.build.outputs.macos }}
+      windows:
+        value: ${{ jobs.build.outputs.windows }}
+      checker:
+        value: ${{ jobs.build.outputs.checker }}
 
 permissions:
   contents: read
@@ -22,15 +35,23 @@ concurrency:
 jobs:
   build:
     timeout-minutes: 60
+    outputs:
+      linux: ${{ steps.receipts.outputs.linux }}
+      macos: ${{ steps.receipts.outputs.macos }}
+      windows: ${{ steps.receipts.outputs.windows }}
+      checker: ${{ steps.receipts.outputs.checker }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
+            role: linux
             bundles: deb,rpm,appimage
           - os: macos-latest
+            role: macos
             bundles: app,dmg
           - os: windows-latest
+            role: windows
             bundles: nsis
 
     runs-on: ${{ matrix.os }}
@@ -43,8 +64,18 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.release_sha
         with:
-          name: release-input
-          path: ${{ runner.temp }}/release-input
+          artifact-ids: ${{ fromJSON(inputs.release_input).id || 'invalid' }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/input-zip
+
+      - name: Verify the prepared artifact before extraction
+        if: inputs.release_sha
+        env:
+          APPROVED: ${{ inputs.release_input }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/release_artifacts.py input
 
       - name: Check out the prepared release commit
         if: inputs.release_sha
@@ -60,7 +91,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
+          cache: ${{ !inputs.release_sha && 'pnpm' || '' }}
 
       - name: Install pinned Rust toolchain
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/setup_rust.py
@@ -110,17 +142,18 @@ jobs:
         run: cargo build --locked --release -p cli --bin check-update-files
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: checker
         if: matrix.os == 'ubuntu-latest' && inputs.release_sha
         with:
-          name: update-check
+          name: update-check-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/release/check-update-files
           if-no-files-found: error
-          overwrite: true
 
       - name: Upload desktop bundles
+        id: installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ matrix.os }}
+          name: desktop-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/dmg/*.dmg
@@ -129,4 +162,23 @@ jobs:
             target/release/bundle/rpm/*.rpm
             target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
-          overwrite: true
+
+      # Each matrix leg sets only its own output keys, regardless of completion order.
+      - name: Bind uploaded IDs and digests to the prepared input
+        id: receipts
+        if: inputs.release_sha
+        shell: bash
+        env:
+          APPROVED: ${{ inputs.release_input }}
+          ROLE: ${{ matrix.role }}
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+          ARTIFACT_ID: ${{ steps.installers.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.installers.outputs.artifact-digest }}
+          CHECK_ID: ${{ steps.checker.outputs.artifact-id }}
+          CHECK_DIGEST: ${{ steps.checker.outputs.artifact-digest }}
+        run: |
+          "$PYTHON" scripts/release_artifacts.py "$ROLE"
+          if [[ "$ROLE" == linux ]]; then
+            ARTIFACT_ID="$CHECK_ID" ARTIFACT_DIGEST="$CHECK_DIGEST" \
+              "$PYTHON" scripts/release_artifacts.py checker
+          fi
