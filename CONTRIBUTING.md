@@ -27,7 +27,6 @@ You need Rust, Node.js and pnpm as the [README](README.md#requirements) lists, o
 
 ```bash
 pnpm install
-pnpm dashboard:browsers   # once: the headless Chromium the layout tests use
 pnpm dev                  # API and dashboard with a dev profile of their own
 pnpm desktop:dev          # or the desktop app
 ```
@@ -37,7 +36,8 @@ secrets of an installed Activity Log (see [Dev profile](README.md#dev-profile)).
 
 ## Before you open a pull request
 
-Run the verification gate and make it pass:
+[Set up Chromium for the layout tests](README.md#chromium-for-layout-tests). On Linux, select
+the full Chromium executable in each new shell before running the verification gate.
 
 ```bash
 pnpm verify

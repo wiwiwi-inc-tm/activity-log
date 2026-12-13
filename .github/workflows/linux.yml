@@ -143,7 +143,15 @@ jobs:
       - *setup-pnpm
       - *setup-node
       - *install
-      - run: pnpm --dir dashboard exec playwright install --with-deps --only-shell chromium
+      - name: Install full Chromium for headless layout tests
+        working-directory: dashboard
+        shell: bash
+        run: |
+          pnpm exec playwright install --with-deps --no-shell chromium
+          chrome=$(node -p "require('playwright').chromium.executablePath()")
+          test -f "$chrome"
+          test -x "$chrome"
+          printf 'CHROME_BIN=%s\n' "$chrome" >> "$GITHUB_ENV"
       - run: pnpm verify:dashboard
       - *clean
 

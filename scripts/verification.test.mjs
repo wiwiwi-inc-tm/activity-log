@@ -97,6 +97,62 @@ test('both signing paths require successful builds and both native checks', () =
 })
 
 const posix = { skip: process.platform === 'win32' }
+test('Linux verifies the dashboard only after resolving full Chromium', posix, t => {
+  const { steps } = linux.dashboard
+  const install = steps.findIndex(step => step.run?.includes('playwright install'))
+  assert(install >= 0 && install < steps.findIndex(step => step.run === 'pnpm verify:dashboard'))
+  const setup = steps[install]
+  assert.equal(setup['working-directory'], 'dashboard')
+  assert.equal(setup.shell, 'bash')
+  assert.equal(setup.if, undefined)
+  assert.equal(setup['continue-on-error'], undefined)
+
+  const cwd = mkdtempSync(join(tmpdir(), 'chromium-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const browser = join(cwd, 'full chromium')
+  const blocked = join(cwd, 'not-executable')
+  writeFileSync(browser, '', { mode: 0o755 })
+  writeFileSync(blocked, '', { mode: 0o644 })
+  const fixture = `
+    pnpm() {
+      [[ "$*" == "exec playwright install --with-deps --no-shell chromium" ]] || return 90
+      installed=yes
+      return "$INSTALL"
+    }
+    node() {
+      [[ "$installed" == yes && "$*" == "-p require('playwright').chromium.executablePath()" ]] || return 91
+      printf '%s\\n' "$BROWSER"
+      return "$RESOLVE"
+    }
+    ${setup.run}
+  `
+  for (const [path, installStatus, resolveStatus, expected] of [
+    [browser, 19, 0, 19],
+    [browser, 0, 17, 17],
+    ['', 0, 0, 1],
+    [join(cwd, 'missing'), 0, 0, 1],
+    [blocked, 0, 0, 1],
+    [cwd, 0, 0, 1],
+    [browser, 0, 0, 0],
+  ]) {
+    const file = join(cwd, 'env')
+    rmSync(file, { force: true })
+    const result = spawnSync('/bin/bash', ['-eo', 'pipefail', '-c', fixture], {
+      cwd,
+      env: {
+        PATH: cwd,
+        GITHUB_ENV: file,
+        BROWSER: path,
+        INSTALL: installStatus,
+        RESOLVE: resolveStatus,
+      },
+    })
+    assert.equal(result.status, expected, path)
+    if (expected === 0) assert.equal(readFileSync(file, 'utf8'), `CHROME_BIN=${browser}\n`)
+    else assert.equal(existsSync(file), false)
+  }
+})
+
 test(
   'prepared checkout refuses invalid inputs before fetch and a different parent before checkout',
   posix,

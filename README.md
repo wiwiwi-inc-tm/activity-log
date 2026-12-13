@@ -672,7 +672,7 @@ To work with your real connections, copy the installed `config.toml` into `activ
 
 ### Verification
 
-Run the repository verification gate before considering any change complete:
+[Set up Chromium for the layout tests](#chromium-for-layout-tests). Run the repository verification gate before considering any change complete.
 
 ```bash
 pnpm verify
@@ -699,12 +699,6 @@ Run `pnpm workflows:check` to check workflow pins, verification and release depe
 
 When updating Rust, check that the locked rust-overlay provides the release for both Nix shells. Compare `rustc -Vv`, `cargo -V`, `rustfmt --version` and `cargo clippy -V` with the CI logs on Linux, macOS and Windows.
 
-Install the headless Chromium shell once for the layout tests:
-
-```bash
-pnpm dashboard:browsers
-```
-
 For Windows-specific backend coverage from macOS or Linux:
 
 ```bash
@@ -717,6 +711,27 @@ The Windows VM image provisions stable Rust. After syncing the repository, run `
 See [`docs/testing-windows-on-mac.md`](docs/testing-windows-on-mac.md) for the full Windows testing workflow.
 
 Windows and macOS run on the prepared commit inside Release and by hand on a branch. Use `gh workflow run windows.yml --ref <branch>` or `gh workflow run macos.yml --ref <branch>`. A newer manual run of the same workflow on that branch cancels its predecessor. Release runs are separate. Both systems check the whole workspace and exercise the real credential store. macOS compiles the Keychain tests before creating a temporary keychain and runs them without dialogs under a two-minute timeout.
+
+#### Chromium for layout tests
+
+Run these commands from the repository root after `pnpm install`. Repeat the browser installation when Playwright changes its Chromium version.
+
+**Linux** uses full Chromium in headless mode. The separate headless shell can lose mouse hover support after a test turns off touch emulation. Install the browser and its system dependencies on a supported Linux distribution. Installing system packages may require sudo.
+
+```bash
+pnpm --dir dashboard exec playwright install --with-deps --no-shell chromium
+```
+
+Select Playwright’s Chromium in each new shell before verification. Angular also uses this selection for subsequent `pnpm dashboard:test:layout` and `pnpm verify:dashboard` runs in that shell.
+
+```bash
+chrome=$(cd dashboard && node -p "require('playwright').chromium.executablePath()") &&
+  test -f "$chrome" && test -x "$chrome" &&
+  export CHROME_BIN="$chrome" &&
+  pnpm verify
+```
+
+**macOS and Windows** use the headless shell. Install it with `pnpm dashboard:browsers`.
 
 ### Common tasks
 
