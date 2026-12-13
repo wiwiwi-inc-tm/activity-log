@@ -419,8 +419,22 @@ impl Fixture {
             Some((Utc::now() - chrono::Duration::from_std(age).unwrap()).into());
     }
 
+    /// The next hourly poll, a day after the last check: it starts a check at once, so a
+    /// longer interval fails here rather than at the held clock's limit.
+    async fn poll_overdue(&self) {
+        let before = self.updates.info().revision;
+        self.backdate_last_check();
+        advance(CHECK_POLL).await;
+        run_woken_tasks().await;
+        assert!(
+            self.updates.info().revision > before,
+            "the overdue poll did not check"
+        );
+    }
+
     fn backdate_last_check(&self) {
-        self.last_checked_ago(CHECK_INTERVAL + Duration::from_secs(60 * 60));
+        // Just past a day, written out rather than read from the constant it checks.
+        self.last_checked_ago(Duration::from_secs(24 * 60 * 60 + 60));
     }
 }
 
@@ -554,8 +568,7 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
     assert_eq!(fixture.updates.info(), shown);
     assert_eq!(fixture.server.count("/latest.json"), 1);
 
-    fixture.backdate_last_check();
-    advance(CHECK_POLL).await;
+    fixture.poll_overdue().await;
     let seen = fixture
         .events_until(|state| matches!(state, UpdateState::Available { .. }))
         .await;
@@ -578,15 +591,13 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
     );
     // ...until the next day's check finds the release that replaced it.
     fixture.serve("1.5.0", Signed::For("1.5.0"), None);
-    fixture.backdate_last_check();
-    advance(CHECK_POLL).await;
+    fixture.poll_overdue().await;
     let state = fixture.settled().await;
     assert!(matches!(state, UpdateState::Available { offer } if offer.version == "1.5.0"));
 
     // A failed check moves `last_check` too, so it does not repeat every hour.
     fixture.server.route("/latest.json", Reply::status(503));
-    fixture.backdate_last_check();
-    advance(CHECK_POLL).await;
+    fixture.poll_overdue().await;
     let state = fixture.settled().await;
     assert_eq!(
         failed(&state),
@@ -601,8 +612,7 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
 
     // The release is withdrawn back to the installed version: nothing is offered.
     fixture.serve(INSTALLED, Signed::For(INSTALLED), None);
-    fixture.backdate_last_check();
-    advance(CHECK_POLL).await;
+    fixture.poll_overdue().await;
     assert!(matches!(
         fixture.settled().await,
         UpdateState::Idle {
@@ -880,7 +890,12 @@ async fn a_download_stalled_after_a_redirect_times_out_without_logging_a_query()
         UpdateState::Available { .. }
     ));
     fixture.updates.download(&app, NEXT).unwrap();
-    arrived.notified().await;
+    // A download that ends before it stalls (the redirect missed) fails here at once; the
+    // held clock lets nothing else time out.
+    tokio::select! {
+        () = arrived.notified() => {}
+        state = fixture.settled() => panic!("the download ended before it stalled: {state:?}"),
+    }
     // Only the client's read timeout is left to end the download: let paused time reach it.
     clock.release().await;
     let state = fixture.settled_within(Duration::from_secs(60 * 60)).await;
