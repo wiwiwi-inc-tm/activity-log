@@ -53,10 +53,7 @@ jobs:
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
-        run: |
-          git fetch --no-tags "$RUNNER_TEMP/release-input/release.bundle" HEAD
-          test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA"
-          git checkout --detach "$RELEASE_SHA"
+        run: bash scripts/checkout-release.sh
 
       - name: Install pinned Rust toolchain
         run: python scripts/setup_rust.py
@@ -66,19 +63,22 @@ jobs:
       # The desktop crate builds without the dashboard here: without Tauri's
       # `custom-protocol` feature (only `tauri build` turns it on) it loads the
       # dev server instead of embedding `dashboard/dist`.
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (all targets)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (production features)
+        run: cargo clippy --locked --workspace -- -D warnings
 
       - name: Clippy (real-store tests)
-        run: cargo clippy -p core --all-targets --features real-store-tests -- -D warnings
+        run: cargo clippy --locked -p core --all-targets --features real-store-tests -- -D warnings
 
       # Every crate's tests, also after one failed: a run is rare and costs more.
       - name: Test
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
 
       # Credential Manager itself (core's real-store tests, on a credential of their own).
       # `CI=true` and this variable are the marker they refuse to run without.
       - name: Real secret store
         env:
           ACTIVITY_LOG_REAL_STORE_TESTS: '1'
-        run: cargo test -p core --features real-store-tests --test real_secret_store
+        run: cargo test --locked -p core --features real-store-tests --test real_secret_store

@@ -1,8 +1,3 @@
-# Builds the workspace for Linux, where the macOS and Windows children are left
-# out, through clippy with warnings as errors, and runs the backend's tests
-# there. `pnpm verify` only covers the dev host OS. It runs on every pull request and
-# push to main; macOS runs on some pushes to main and Windows in each release, both
-# also by hand (see their workflows).
 name: Linux
 
 on:
@@ -11,46 +6,84 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Read the code, nothing more: no job here writes to the repository.
 permissions:
   contents: read
 
-# A newer push to a pull request stops its run still in progress; runs on main all finish.
+# Supersede only runs of the same PR. Every main commit can be a release base.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: linux-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &protect-contract
+        name: Keep the checked-in contract read-only
+        run: chmod -R a-w dashboard/src/app/generated
+
+      - &setup-pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
-      - name: Check workflow pins
-        run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm workflows:check
+      - &install
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: git-cliff@2.14.2
           fallback: none
 
-      - name: Check workspace versions and release scripts
-        run: python3 scripts/release.py check
+      - &setup-rust
+        name: Install pinned Rust toolchain
+        run: python3 scripts/setup_rust.py
 
-      # What the desktop crate links against (Tauri's WebKitGTK shell), as in
-      # the Desktop Build workflow.
-      - name: Linux deps
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - run: pnpm verify:preflight
+
+      - &clean
+        name: Require a clean checkout
+        if: always()
+        shell: bash
+        run: |
+          changes=$(git status --porcelain=v1 --untracked-files=all)
+          if [[ -n "$changes" ]]; then
+            printf '%s\n' "$changes"
+            exit 1
+          fi
+
+  backend:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *protect-contract
+      - *setup-pnpm
+      - *setup-node
+      - *install
+      - *setup-rust
+      - *rust-cache
+
+      # Workspace Clippy also compiles the desktop crate.
+      - &linux-deps
+        name: Linux dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -58,38 +91,20 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            dbus \
-            gnome-keyring
+            dbus gnome-keyring xvfb xauth
 
-      - name: Install pinned Rust toolchain
-        run: python3 scripts/setup_rust.py
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      # The desktop crate builds without the dashboard: without Tauri's
-      # `custom-protocol` feature it loads the dev server instead of embedding
-      # `dashboard/dist`.
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: pnpm verify:backend
 
       - name: Clippy (real-store tests)
-        run: cargo clippy -p core --all-targets --features real-store-tests -- -D warnings
+        run: cargo clippy --locked -p core --all-targets --features real-store-tests -- -D warnings
 
-      # The desktop's tests have not been run on a headless Linux runner yet;
-      # they run on Windows and in `pnpm verify`.
-      - name: Test
-        run: cargo test --workspace --exclude activity-log-desktop
-
-      # The Secret Service itself (core's real-store tests, on an item of their own): GNOME
-      # Keyring on a private session bus, then no bus at all, which must be `Unavailable`.
-      # `CI=true` and this variable are the marker they refuse to run without.
       - name: Real secret store
         env:
           ACTIVITY_LOG_REAL_STORE_TESTS: '1'
         run: |
-          dbus-run-session -- sh -c '
+          dbus-run-session -- sh -ec '
             printf ci | gnome-keyring-daemon --unlock --components=secrets
-            cargo test -p core --features real-store-tests --test real_secret_store
+            cargo test --locked -p core --features real-store-tests --test real_secret_store
           '
 
       - name: Real secret store without a session bus
@@ -97,5 +112,55 @@ jobs:
           ACTIVITY_LOG_REAL_STORE_TESTS: '1'
         run: |
           env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/nonexistent \
-            cargo test -p core --features real-store-tests --test real_secret_store \
+            cargo test --locked -p core --features real-store-tests --test real_secret_store \
             -- --ignored without_a_session_bus
+
+      - *clean
+
+  desktop:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *protect-contract
+      - *setup-pnpm
+      - *setup-node
+      - *install
+      - *setup-rust
+      - *rust-cache
+      - *linux-deps
+      - run: dbus-run-session -- xvfb-run -a pnpm verify:desktop
+      - *clean
+
+  dashboard:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *protect-contract
+      - *setup-pnpm
+      - *setup-node
+      - *install
+      - run: pnpm --dir dashboard exec playwright install --with-deps --only-shell chromium
+      - run: pnpm verify:dashboard
+      - *clean
+
+  # A skipped required check can allow a merge. Evaluate every result even on failure.
+  check:
+    if: always()
+    needs: [preflight, backend, desktop, dashboard]
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every verification job
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            keys == ["backend","dashboard","desktop","preflight"]
+            and all(.[]; .result == "success")
+          ' <<< "$RESULTS"

@@ -1,54 +1,67 @@
-# Runs core's real-store tests against the macOS keychain: in a keychain file made for the
-# run, never the login keychain, which the tests refuse to touch. `pnpm verify` covers the
-# rest of the macOS build.
-#
-# A macOS minute costs ten Linux ones, so this runs only on a push to main that changes the
-# keychain's code or the dependencies (the `paths` below), and on any branch by hand
-# (Actions › macOS › Run workflow, or `gh workflow run macos.yml --ref <branch>`). Run it
-# before merging a change to the secret store. Release does not run it; Windows' tests
-# run in each release (see windows.yml).
+# Check macOS code and a disposable keychain on the prepared release commit
+# or by hand on a branch before merging macOS or secret-store changes.
 name: macOS
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'core/src/platform/secret_store/**'
-      - 'core/src/platform/dirs.rs'
-      - 'core/src/vault/**'
-      - 'core/tests/real_secret_store.rs'
-      - 'core/Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/macos.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_sha:
+        description: 'Commit in the release-input artifact'
+        type: string
+        required: true
 
 # Read the code, nothing more: no job here writes to the repository.
 permissions:
   contents: read
 
-# A newer run of the same branch started by hand stops the one before it; runs on main all
-# finish.
+# Release and manual checks must never cancel each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ inputs.release_sha && format('macos-release-{0}', github.run_id) || format('macos-dispatch-{0}', github.ref) }}
+  cancel-in-progress: ${{ !inputs.release_sha }}
 
 jobs:
   secret-store:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.release_sha
+        with:
+          name: release-input
+          path: ${{ runner.temp }}/release-input
+
+      - name: Check out the prepared release commit
+        if: inputs.release_sha
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash scripts/checkout-release.sh
 
       - name: Install pinned Rust toolchain
         run: python3 scripts/setup_rust.py
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Clippy (all targets)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (production features)
+        run: cargo clippy --locked --workspace -- -D warnings
+
       - name: Clippy (real-store tests)
-        run: cargo clippy -p core --all-targets --features real-store-tests -- -D warnings
+        run: cargo clippy --locked -p core --all-targets --features real-store-tests -- -D warnings
+
+      # Every crate's tests, also after one failed: a run is rare and costs more.
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast
 
       - name: Build real-store tests
-        run: cargo test -p core --features real-store-tests --test real_secret_store --no-run
+        run: cargo test --locked -p core --features real-store-tests --test real_secret_store --no-run
 
       - name: Test keychain
         run: |
@@ -60,7 +73,7 @@ jobs:
 
       - name: Real secret store
         timeout-minutes: 2
-        run: cargo test -p core --features real-store-tests --test real_secret_store
+        run: cargo test --locked -p core --features real-store-tests --test real_secret_store
 
       - name: Remove the test keychain
         if: always() && env.ACTIVITY_LOG_TEST_KEYCHAIN != ''

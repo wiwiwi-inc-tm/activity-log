@@ -2,3 +2,4 @@
 # LF in every checkout, also on Windows with `core.autocrlf`.
 core/src/aggregator/projection.golden.json eol=lf
 dashboard/src/app/generated/*.ts eol=lf
+scripts/checkout-release.sh text eol=lf
