@@ -19,6 +19,11 @@ except ModuleNotFoundError:
 MANIFEST = Path("Cargo.toml")
 CHANGELOG = Path("CHANGELOG.md")
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+DRAFT_PREAMBLE = (
+    "Windows and macOS builds are unsigned. Windows SmartScreen and macOS "
+    "Gatekeeper may warn when you open them. The macOS build is for Apple "
+    "silicon (arm64)."
+)
 GITHUB_CHANGELOG = re.compile(
     r"^### New contributors$|^\[Full changelog\]\(https://github\.com/"
     r"|^-.* \*\([0-9a-f]{7}\)\*(?: by @\S+| in \[#\d+\]\(https://github\.com/)",
@@ -65,13 +70,10 @@ def check_versions():
 
 
 def check_updater_config():
-    from release_assets import TAURI_CONFIG, key_id, updater_public_key
+    from release_assets import TAURI_CONFIG
 
     config = json.loads(TAURI_CONFIG.read_text(encoding="utf-8"))
-    expected_id = "5034724B30B096B7"
-    if key_id(updater_public_key(config)) != expected_id:
-        raise SystemExit(f"{TAURI_CONFIG} must embed updater key {expected_id}")
-    if config["plugins"]["updater"].get("requireSignedVersion") is not True:
+    if config.get("plugins", {}).get("updater", {}).get("requireSignedVersion") is not True:
         raise SystemExit(f"{TAURI_CONFIG} must require a signed updater version")
     overlay = TAURI_CONFIG.with_name("tauri.release.conf.json")
     for path in TAURI_CONFIG.parent.glob("tauri*.conf.json"):
@@ -175,6 +177,7 @@ def main():
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--version")
     prepare.add_argument("--notes", type=Path, required=True)
+    prepare.add_argument("--changelog", type=Path, required=True)
     args = parser.parse_args()
 
     # Keep the token out of version selection, template rendering, and Cargo.
@@ -243,13 +246,9 @@ def main():
         "--from-context", "-", "--output", str(CHANGELOG),
         context=context, github_context=bool(token),
     )
-    args.notes.write_text(
-        "Windows and macOS builds are unsigned. Windows SmartScreen and macOS "
-        "Gatekeeper may warn when you open them. The macOS build is for Apple "
-        "silicon (arm64).\n\n"
-        f"{notes}\n",
-        encoding="utf-8",
-    )
+    args.notes.write_text(f"{DRAFT_PREAMBLE}\n\n{notes}\n", encoding="utf-8")
+    # The updater manifest's notes: this release's section alone.
+    args.changelog.write_text(f"{notes}\n", encoding="utf-8")
     if version != current:
         write_version(version)
     print(tag)

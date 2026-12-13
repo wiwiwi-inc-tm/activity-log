@@ -81,7 +81,8 @@ jobs:
           export -n RELEASE_GITHUB_TOKEN
           dir="$RUNNER_TEMP/release-input"
           mkdir -p "$dir"
-          tag=$(GITHUB_TOKEN="$RELEASE_GITHUB_TOKEN" python3 scripts/release.py prepare --version "$VERSION" --notes "$dir/notes.md")
+          tag=$(GITHUB_TOKEN="$RELEASE_GITHUB_TOKEN" python3 scripts/release.py prepare --version "$VERSION" \
+            --notes "$dir/notes.md" --changelog "$dir/changelog.md")
           if [[ -z $tag ]]; then
             echo "No pending release."
             exit 0
@@ -126,7 +127,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - &setup-pnpm
@@ -156,6 +156,12 @@ jobs:
           name: update-check
           path: ${{ runner.temp }}/update-check
 
+      - &download-input
+        uses: actions/download-artifact@v8
+        with:
+          name: release-input
+          path: ${{ runner.temp }}/release-input
+
       - &stage-assets
         name: Stage and validate release assets
         env:
@@ -167,15 +173,13 @@ jobs:
 
       - name: Sign and verify updater assets
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          TAURI_SIGNING_PRIVATE_KEY_PREVIOUS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PREVIOUS }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD_PREVIOUS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD_PREVIOUS }}
         run: |
           python3 scripts/release_assets.py assemble --version "${TAG#v}" \
             --repository "$GITHUB_REPOSITORY" --staged "$RUNNER_TEMP/staged" \
+            --notes "$RUNNER_TEMP/release-input/changelog.md" \
             --checker "$RUNNER_TEMP/update-check/check-update-files"
 
       - &upload-assets
@@ -203,6 +207,7 @@ jobs:
       - *install-signer
       - *download-bundles
       - *download-checker
+      - *download-input
       - *stage-assets
 
       - name: Sign and verify updater assets with a disposable key
@@ -213,6 +218,7 @@ jobs:
           trap 'rm -f -- "$RUNNER_TEMP/k" "$RUNNER_TEMP/k.pub"' EXIT
           python3 scripts/release_assets.py assemble --version "${TAG#v}" \
             --repository "$GITHUB_REPOSITORY" --staged "$RUNNER_TEMP/staged" \
+            --notes "$RUNNER_TEMP/release-input/changelog.md" \
             --checker "$RUNNER_TEMP/update-check/check-update-files" --disposable-key "$RUNNER_TEMP/k"
 
       - *upload-assets

@@ -1,4 +1,3 @@
-import base64
 import contextlib
 import io
 import json
@@ -18,12 +17,6 @@ import release_assets
 
 
 GITHUB_ENV = {"GITHUB_TOKEN": "test-token", "GITHUB_REPO": "example/project"}
-
-
-def tauri_record(algorithm, kid, body_size, comment):
-    record = algorithm + int(kid, 16).to_bytes(8, "little") + bytes(body_size)
-    lines = b"untrusted comment: " + comment + b"\n" + base64.b64encode(record) + b"\n"
-    return base64.b64encode(lines).decode("ascii")
 
 
 class CliffTest(unittest.TestCase):
@@ -86,11 +79,11 @@ class CommandTest(unittest.TestCase):
             patch("release.cliff") as cliff,
             self.assertRaisesRegex(SystemExit, "requires GITHUB_TOKEN and GITHUB_REPO"),
         ):
-            self.command("prepare", "--notes", "notes.md")
+            self.command("prepare", "--notes", "notes.md", "--changelog", "section.md")
         cliff.assert_not_called()
 
     def test_context_fetch_failure_leaves_release_files_untouched(self):
-        paths = (Path("notes.md"), release.CHANGELOG, release.MANIFEST)
+        paths = (Path("notes.md"), Path("section.md"), release.CHANGELOG, release.MANIFEST)
         for path in paths:
             path.write_text(path.name, encoding="utf-8")
         with (
@@ -98,21 +91,25 @@ class CommandTest(unittest.TestCase):
             patch("release.cliff", side_effect=SystemExit("git-cliff failed with GitHub metadata")),
             self.assertRaisesRegex(SystemExit, "git-cliff failed with GitHub metadata"),
         ):
-            self.command("prepare", "--notes", "notes.md")
+            self.command("prepare", "--notes", "notes.md", "--changelog", "section.md")
         for path in paths:
             self.assertEqual(path.read_text(encoding="utf-8"), path.name)
 
-    def test_prepare_renders_both_outputs_from_one_context(self):
+    def prepare(self, section):
         releases = [
             {"version": "v1.1.0", "commits": [{"remote": {"username": "octocat"}}]},
             {"version": "v1.0.0", "commits": []},
         ]
         with (
             patch.dict(os.environ, GITHUB_ENV),
-            patch("release.cliff", side_effect=[json.dumps(releases), "new notes", ""]) as cliff,
+            patch("release.cliff", side_effect=[json.dumps(releases), section, ""]) as cliff,
             patch("release.write_version"),
         ):
-            self.command("prepare", "--notes", "notes.md")
+            self.command("prepare", "--notes", "notes.md", "--changelog", "section.md")
+        return releases, cliff
+
+    def test_prepare_renders_all_outputs_from_one_context(self):
+        releases, cliff = self.prepare("new notes")
         fetch, notes, changelog = cliff.call_args_list
         self.assertEqual(fetch.args, ("--tag", "v1.1.0", "--context"))
         self.assertEqual(fetch.kwargs["github_token"], "test-token")
@@ -120,7 +117,15 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(changelog.args, ("--from-context", "-", "--output", "CHANGELOG.md"))
         self.assertEqual(json.loads(notes.kwargs["context"]), releases[:1])
         self.assertEqual(json.loads(changelog.kwargs["context"]), releases)
-        self.assertTrue(Path("notes.md").read_text(encoding="utf-8").endswith("\n\nnew notes\n"))
+        self.assertEqual(
+            Path("notes.md").read_text(encoding="utf-8"), f"{release.DRAFT_PREAMBLE}\n\nnew notes\n",
+        )
+        # The updater's notes are the section alone, without the draft's preamble.
+        self.assertEqual(Path("section.md").read_text(encoding="utf-8"), "new notes\n")
+
+    def test_prepare_writes_a_blank_changelog_for_an_empty_section(self):
+        self.prepare("")
+        self.assertEqual(Path("section.md").read_text(encoding="utf-8"), "\n")
 
     def test_offline_changelog_preserves_existing_github_data(self):
         for data in (
@@ -138,9 +143,14 @@ class CommandTest(unittest.TestCase):
 
 
 class AssetsTest(unittest.TestCase):
-    CURRENT = "0123456789ABCDEF"
-    HISTORICAL = "FEDCBA9876543210"
-    UNPUBLISHED = "1234567890ABCDEF"
+    FILES = {
+        "windows-x86_64-nsis": "Activity-Log_1.2.3_x64-setup.exe",
+        "darwin-aarch64-app": "Activity-Log_1.2.3_aarch64.app.tar.gz",
+        "linux-x86_64-appimage": "Activity-Log_1.2.3_amd64.AppImage",
+        "linux-x86_64-deb": "Activity-Log_1.2.3_amd64.deb",
+        "linux-x86_64-rpm": "Activity-Log-1.2.3-1.x86_64.rpm",
+    }
+    PREFIX = "https://github.com/example/project/releases/download/v1.2.3/"
 
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -186,87 +196,110 @@ class AssetsTest(unittest.TestCase):
             release_assets.stage(self.bundles, self.staged, "1.2.3")
         self.assertFalse(self.staged.exists())
 
-    def test_manifest_has_only_keyed_platforms_with_staged_names(self):
+    def staged_and_signed(self):
         self.app_archive()
         release_assets.stage(self.bundles, self.staged, "1.2.3")
-        files = {
-            "windows-x86_64-nsis": "Activity-Log_1.2.3_x64-setup.exe",
-            "darwin-aarch64-app": "Activity-Log_1.2.3_aarch64.app.tar.gz",
-            "linux-x86_64-appimage": "Activity-Log_1.2.3_amd64.AppImage",
-            "linux-x86_64-deb": "Activity-Log_1.2.3_amd64.deb",
-            "linux-x86_64-rpm": "Activity-Log-1.2.3-1.x86_64.rpm",
-        }
         self.assertEqual(
             {path.name for path in self.staged.iterdir()},
-            {*files.values(), "Activity-Log_1.2.3_aarch64.dmg"},
+            {*self.FILES.values(), "Activity-Log_1.2.3_aarch64.dmg"},
         )
-        ids = ("5034724B30B096B7", "0123456789ABCDEF")
-        repository = "example/project"
-        prefix = f"https://github.com/{repository}/releases/download/v1.2.3/"
-        for name in files.values():
-            (self.staged / f"{name}.sig").write_text("unkeyed", encoding="utf-8")
-        with self.assertRaises(FileNotFoundError):
-            release_assets.manifest(self.staged, "1.2.3", repository, ids)
-        for name in files.values():
-            for kid in ids:
-                (self.staged / f"{name}.{kid}.sig").write_text(f"signature-{kid}\n", encoding="utf-8")
-        release_assets.manifest(self.staged, "1.2.3", repository, ids)
-        self.assertEqual(json.loads((self.staged / "latest.json").read_text(encoding="utf-8")), {
+        for name in self.FILES.values():
+            (self.staged / f"{name}.sig").write_text(f"signature of {name}\n", encoding="utf-8")
+
+    def manifest(self, notes):
+        path = self.staged.parent / "section.md"
+        path.write_text(notes, encoding="utf-8")
+        release_assets.manifest(self.staged, "1.2.3", "example/project", path)
+        return json.loads((self.staged / "latest.json").read_text(encoding="utf-8"))
+
+    def test_manifest_has_the_default_platform_keys_and_the_notes(self):
+        self.staged_and_signed()
+        self.assertEqual(self.manifest("### Features\n\n- Add an endpoint\n"), {
             "version": "1.2.3",
+            "notes": "### Features\n\n- Add an endpoint",
+            # Only `{os}-{arch}-{installer}`: an `{os}-{arch}` key would reach every bundle.
             "platforms": {
-                f"{target}-{kid}": {"url": prefix + name, "signature": f"signature-{kid}"}
-                for target, name in files.items() for kid in ids
+                target: {"url": self.PREFIX + name, "signature": f"signature of {name}"}
+                for target, name in self.FILES.items()
             },
         })
 
+    def test_manifest_leaves_out_blank_notes(self):
+        self.staged_and_signed()
+        for notes in ("", "\n", "  \n\t\n"):
+            with self.subTest(notes=notes):
+                self.assertNotIn("notes", self.manifest(notes))
 
-    def assemble_with_keys(self, current, *, previous=None, published=()):
+    def test_manifest_refuses_a_missing_or_empty_signature(self):
+        self.staged_and_signed()
+        signature = self.staged / f"{self.FILES['linux-x86_64-deb']}.sig"
+        signature.write_text("\n", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "Missing signature"):
+            self.manifest("")
+        signature.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.manifest("")
+        self.assertFalse((self.staged / "latest.json").exists())
+
+    def assemble(self, env, disposable_key=None):
+        """Assemble with a fake signer and checker; give the calls and the checker's view."""
         self.app_archive()
         release_assets.stage(self.bundles, self.staged, "1.2.3")
-        keys = {
-            kid: tauri_record(b"Ed", kid, 32, b"test public key")
-            for kid in (self.CURRENT, *published)
-        }
         config = self.staged.parent / "tauri.conf.json"
-        updater = {"pubkey": keys[self.CURRENT]}
-        config.write_text(json.dumps({"plugins": {"updater": updater}}), encoding="utf-8")
-        # The fake private keys stand in for opaque signer inputs. Only the test
-        # signer understands them and writes a Tauri-wrapped signature record.
-        env = {release_assets.PRIVATE_KEY: current}
-        if previous is not None:
-            env[release_assets.PRIVATE_KEY + "_PREVIOUS"] = previous
+        config.write_text(json.dumps({"plugins": {"updater": {"pubkey": "config key"}}}), encoding="utf-8")
+        notes = self.staged.parent / "section.md"
+        notes.write_text("- Add an endpoint\n", encoding="utf-8")
+        signed, checked = [], []
 
         def run(command, *, env=None, **_):
             if command[0] == "check-update-files":
+                checked.append((command, dict(os.environ)))
                 return
-            kid = env[release_assets.PRIVATE_KEY]
-            sidecar = Path(command[-1] + ".sig")
-            sidecar.write_text(tauri_record(b"ED", kid, 64, b"test signature"), encoding="utf-8")
+            signed.append((Path(command[-1]).name, env))
+            Path(command[-1] + ".sig").write_text("signature", encoding="utf-8")
 
         with (
             patch.dict(os.environ, env, clear=True),
             patch.object(release_assets, "TAURI_CONFIG", config),
-            patch.object(release_assets, "published_keys", return_value=keys),
             patch("release_assets.subprocess.run", side_effect=run),
         ):
-            release_assets.assemble(self.staged, "1.2.3", "example/project", Path("check-update-files"), None)
+            release_assets.assemble(
+                self.staged, "1.2.3", "example/project", notes, Path("check-update-files"),
+                disposable_key,
+            )
+        return signed, checked
 
-    def test_refuses_a_current_signing_key_that_differs_from_the_config(self):
-        with self.assertRaisesRegex(SystemExit, f"unexpected key ID {self.HISTORICAL}"):
-            self.assemble_with_keys(self.HISTORICAL, published=(self.HISTORICAL,))
-        self.assertFalse((self.staged / "latest.json").exists())
+    def test_assemble_signs_each_update_file_once_and_checks_against_the_config_key(self):
+        signed, checked = self.assemble({
+            release_assets.PRIVATE_KEY: "private key", release_assets.PASSWORD: "password",
+        })
+        self.assertEqual(sorted(name for name, _ in signed), sorted(self.FILES.values()))
+        for _, env in signed:
+            self.assertEqual(env[release_assets.PRIVATE_KEY], "private key")
+            self.assertEqual(env[release_assets.PASSWORD], "password")
+        (command, checker_env), = checked
+        self.assertEqual(command[command.index("--pubkey") + 1], "config key")
+        self.assertEqual(command.count("--pubkey"), 1)
+        self.assertNotIn(release_assets.PRIVATE_KEY, checker_env)
+        self.assertNotIn(release_assets.PASSWORD, checker_env)
+        latest = json.loads((self.staged / "latest.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(latest["platforms"]), set(self.FILES))
+        self.assertEqual(latest["notes"], "- Add an endpoint")
 
-    def test_refuses_a_previous_signing_key_without_a_published_release(self):
-        with self.assertRaisesRegex(SystemExit, f"unexpected key ID {self.UNPUBLISHED}"):
-            self.assemble_with_keys(self.CURRENT, previous=self.UNPUBLISHED, published=(self.HISTORICAL,))
-        self.assertFalse((self.staged / "latest.json").exists())
+    def test_assemble_with_a_disposable_key_checks_against_its_public_key(self):
+        key = self.staged.parent / "k"
+        key.with_suffix(".pub").write_text("disposable key\n", encoding="utf-8")
+        signed, checked = self.assemble({}, disposable_key=key)
+        self.assertEqual(len(signed), len(self.FILES))
+        for _, env in signed:
+            self.assertEqual(env[release_assets.PRIVATE_KEY + "_PATH"], str(key))
+            self.assertNotIn(release_assets.PRIVATE_KEY, env)
+        (command, _), = checked
+        self.assertEqual(command[command.index("--pubkey") + 1], "disposable key")
 
-    def test_refuses_to_assemble_without_the_published_keys_signature(self):
-        with self.assertRaises(FileNotFoundError) as error:
-            self.assemble_with_keys(self.CURRENT, published=(self.HISTORICAL,))
-        missing = Path(error.exception.filename)
-        self.assertEqual(missing.parent, self.staged)
-        self.assertTrue(missing.name.endswith(f".{self.HISTORICAL}.sig"), missing.name)
+    def test_assemble_refuses_to_sign_without_the_release_key(self):
+        with self.assertRaisesRegex(SystemExit, "missing its updater signing key"):
+            self.assemble({})
         self.assertFalse((self.staged / "latest.json").exists())
 
 
@@ -282,61 +315,25 @@ class UpdaterConfigTest(unittest.TestCase):
     def write(self, path, config):
         path.write_text(json.dumps(config), encoding="utf-8")
 
-    def pubkey(self, kid):
-        # The comment is untrusted. Only the ID in the key bytes is pinned.
-        return tauri_record(b"Ed", kid, 32, b"key 5034724B30B096B7")
-
-    def test_check_pins_the_key_bytes_and_requires_signed_versions(self):
-        updater = {"pubkey": self.pubkey("5034724B30B096B7"), "requireSignedVersion": True}
+    def test_check_requires_signed_versions(self):
+        updater = {"pubkey": "key", "requireSignedVersion": True}
         config = {"plugins": {"updater": updater}}
         self.write(self.config, config)
         release.check_updater_config()
-        updater["pubkey"] = self.pubkey("0123456789ABCDEF")
-        self.write(self.config, config)
-        with self.assertRaisesRegex(SystemExit, "must embed updater key 5034724B30B096B7"):
-            release.check_updater_config()
-        updater["pubkey"] = "malformed"
-        self.write(self.config, config)
-        with self.assertRaisesRegex(SystemExit, "Invalid Tauri updater public key"):
-            release.check_updater_config()
-        updater.update(pubkey=self.pubkey("5034724B30B096B7"), requireSignedVersion=False)
-        self.write(self.config, config)
-        with self.assertRaisesRegex(SystemExit, "must require a signed updater version"):
-            release.check_updater_config()
+        for value in (False, None):
+            with self.subTest(requireSignedVersion=value):
+                updater["requireSignedVersion"] = value
+                self.write(self.config, config)
+                with self.assertRaisesRegex(SystemExit, "must require a signed updater version"):
+                    release.check_updater_config()
 
     def test_only_the_release_overlay_can_create_updater_artifacts(self):
-        self.write(self.config, {"plugins": {"updater": {
-            "pubkey": self.pubkey("5034724B30B096B7"), "requireSignedVersion": True,
-        }}})
+        self.write(self.config, {"plugins": {"updater": {"pubkey": "key", "requireSignedVersion": True}}})
         self.write(self.config.with_name("tauri.windows.conf.json"), {
             "bundle": {"createUpdaterArtifacts": False},
         })
         with self.assertRaisesRegex(SystemExit, "Only .*tauri.release.conf.json can set createUpdaterArtifacts"):
             release.check_updater_config()
-
-
-    def test_trusts_current_and_supported_published_keys(self):
-        current = self.pubkey("5034724B30B096B7")
-        previous = self.pubkey("0123456789ABCDEF")
-        releases = [[
-            {"tag_name": "v1.0.0", "draft": False, "published_at": "2026-01-01"},
-            {"tag_name": "v1.1.0", "draft": False, "published_at": "2026-02-01"},
-        ], [
-            {"tag_name": "v1.2.0", "draft": False, "published_at": "2026-03-01"},
-            {"tag_name": "v1.3.0", "draft": True, "published_at": None},
-        ]]
-        results = [
-            json.dumps(releases), "before-updater\n", b"tauri.conf.json", "{}",
-            "previous-key\n", b"tauri.conf.json", json.dumps({"plugins": {"updater": {"pubkey": previous}}}),
-        ]
-        with (
-            patch("release_assets.UNSUPPORTED_RELEASES", {"v1.2.0"}),
-            patch("release_assets.subprocess.check_output", side_effect=results) as run,
-        ):
-            keys = release_assets.published_keys("example/project", current)
-        self.assertEqual(keys, {"5034724B30B096B7": current, "0123456789ABCDEF": previous})
-        tag_lookups = [call.args[0][-1] for call in run.call_args_list if call.args[0][:2] == ["git", "rev-parse"]]
-        self.assertEqual(tag_lookups, ["refs/tags/v1.0.0^{commit}", "refs/tags/v1.1.0^{commit}"])
 
 
 class TemplateTest(unittest.TestCase):

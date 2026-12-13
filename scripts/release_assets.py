@@ -1,7 +1,6 @@
-"""Stage desktop bundles and assemble the keyed manifest for GitHub Releases."""
+"""Stage desktop bundles and assemble the updater manifest for GitHub Releases."""
 
 import argparse
-import base64
 import json
 import os
 from pathlib import Path
@@ -14,8 +13,8 @@ import tarfile
 
 
 TAURI_CONFIG = Path("desktop/tauri.conf.json")
-# A published tag goes here only when its embedded updater key is no longer supported.
-UNSUPPORTED_RELEASES = frozenset()
+# The updater's default `{os}-{arch}-{installer}` keys. No `{os}-{arch}` fallback: the plugin
+# would hand it to any bundle of that platform, such as the AppImage to a deb install.
 # The DMG is a manual installer. The app archive is the macOS update payload.
 ASSETS = (
     ("*-setup.exe", "windows-x86_64-nsis"),
@@ -90,34 +89,22 @@ def update_files(staged):
             yield target, one(staged, pattern)
 
 
-def manifest(staged, version, repository, key_ids):
-    if not key_ids or any(not re.fullmatch(r"[0-9A-F]{16}", kid) for kid in key_ids):
-        raise SystemExit("Expected at least one 16-digit uppercase updater key ID")
+def manifest(staged, version, repository, notes_path):
     asset_prefix = f"https://github.com/{repository}/releases/download/v{version}/"
     platforms = {}
     for target, path in update_files(staged):
-        for kid in key_ids:
-            sidecar = path.with_name(f"{path.name}.{kid}.sig")
-            signature = sidecar.read_text(encoding="utf-8").strip()
-            if not signature:
-                raise SystemExit(f"Missing signature in {sidecar.name}")
-            platforms[f"{target}-{kid}"] = {"url": asset_prefix + path.name, "signature": signature}
-    document = {"version": version, "platforms": platforms}
+        sidecar = path.with_name(path.name + ".sig")
+        signature = sidecar.read_text(encoding="utf-8").strip()
+        if not signature:
+            raise SystemExit(f"Missing signature in {sidecar.name}")
+        platforms[target] = {"url": asset_prefix + path.name, "signature": signature}
+    document = {"version": version}
+    # The app shows the notes before the download; it reads a blank or missing value as none.
+    notes = notes_path.read_text(encoding="utf-8").strip()
+    if notes:
+        document["notes"] = notes
+    document["platforms"] = platforms
     (staged / "latest.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-
-
-def minisign_record(encoded):
-    return base64.b64decode(base64.b64decode(encoded, validate=True).splitlines()[1], validate=True)
-
-
-def key_id(public_key):
-    try:
-        record = minisign_record(public_key)
-        if len(record) == 42 and record[:2] == b"Ed":
-            return f"{int.from_bytes(record[2:10], 'little'):016X}"
-    except (ValueError, TypeError, IndexError):
-        pass
-    raise SystemExit("Invalid Tauri updater public key")
 
 
 def updater_public_key(config):
@@ -129,75 +116,34 @@ PRIVATE_KEY = "TAURI_SIGNING_PRIVATE_KEY"
 PASSWORD = "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
 
 
-def published_keys(repository, current):
-    keys = {key_id(current): current}
-    releases = subprocess.check_output(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{repository}/releases?per_page=100"],
-    )
-    for page in json.loads(releases):
-        for release in page:
-            tag = release["tag_name"]
-            if release["draft"] or not release["published_at"] or tag in UNSUPPORTED_RELEASES:
-                continue
-            commit = subprocess.check_output(
-                ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], text=True,
-            ).strip()
-            if not subprocess.check_output(["git", "ls-tree", commit, "--", str(TAURI_CONFIG)]):
-                continue
-            config = json.loads(subprocess.check_output(["git", "show", f"{commit}:{TAURI_CONFIG}"]))
-            public = updater_public_key(config)
-            if public is not None:
-                kid = key_id(public)
-                prior = keys.setdefault(kid, public)
-                if minisign_record(prior) != minisign_record(public):
-                    raise SystemExit(f"Conflicting published updater keys with ID {kid}")
-    return keys
-
-
-def sign(staged, version, env, allowed_ids):
+def sign(staged, version, env):
     for _, path in update_files(staged):
         subprocess.run(
             [*SIGNER, "sign", "--app-version", version, str(path.resolve())],
             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True,
         )
-        sidecar = path.with_name(path.name + ".sig")
-        record = minisign_record(sidecar.read_bytes().strip())
-        kid = f"{int.from_bytes(record[2:10], 'little'):016X}"
-        if kid not in allowed_ids:
-            raise SystemExit(f"Signature for {path.name} uses unexpected key ID {kid}")
-        allowed_ids = {kid}
-        sidecar.rename(path.with_name(f"{path.name}.{kid}.sig"))
 
 
-def assemble(staged, version, repository, checker, disposable_key):
-    # Keep both secret pairs out of GitHub and Git subprocesses, and pass one pair at a time.
-    current_key = os.environ.pop(PRIVATE_KEY, "")
-    current_password = os.environ.pop(PASSWORD, "")
-    previous_key = os.environ.pop(PRIVATE_KEY + "_PREVIOUS", "")
-    previous_password = os.environ.pop(PASSWORD + "_PREVIOUS", "")
+def assemble(staged, version, repository, notes_path, checker, disposable_key):
+    # Only the signer gets the secret pair; the checker cannot see it.
+    private_key = os.environ.pop(PRIVATE_KEY, "")
+    password = os.environ.pop(PASSWORD, "")
     if disposable_key is not None:
         public = disposable_key.with_suffix(".pub").read_text(encoding="utf-8").strip()
-        keys = {key_id(public): public}
         env = {**os.environ, PRIVATE_KEY + "_PATH": str(disposable_key), PASSWORD: ""}
-        sign(staged, version, env, set(keys))
     else:
-        if not current_key:
+        if not private_key:
             raise SystemExit("The release environment is missing its updater signing key")
-        current = updater_public_key(json.loads(TAURI_CONFIG.read_text(encoding="utf-8")))
-        current_id = key_id(current)
-        keys = published_keys(repository, current)
-        os.environ.pop("GH_TOKEN", None)
-        env = {**os.environ, PRIVATE_KEY: current_key, PASSWORD: current_password}
-        sign(staged, version, env, {current_id})
-        if previous_key:
-            sign(
-                staged, version, {**os.environ, PRIVATE_KEY: previous_key, PASSWORD: previous_password},
-                set(keys) - {current_id},
-            )
-    manifest(staged, version, repository, keys)
-    command = [str(checker), "--manifest", str(staged / "latest.json"), "--dir", str(staged)]
-    for public in keys.values():
-        command.extend(("--trusted-key", public))
+        public = updater_public_key(json.loads(TAURI_CONFIG.read_text(encoding="utf-8")))
+        if not public:
+            raise SystemExit(f"{TAURI_CONFIG} has no updater public key")
+        env = {**os.environ, PRIVATE_KEY: private_key, PASSWORD: password}
+    sign(staged, version, env)
+    manifest(staged, version, repository, notes_path)
+    command = [
+        str(checker), "--manifest", str(staged / "latest.json"), "--dir", str(staged),
+        "--pubkey", public,
+    ]
     with (staged / "update-check.txt").open("w", encoding="utf-8") as output:
         subprocess.run(command, stdout=output, check=True)
 
@@ -207,12 +153,11 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     staging = commands.add_parser("stage")
     staging.add_argument("--bundles", type=Path, required=True)
-    for name in ("manifest", "assemble"):
-        command = commands.add_parser(name)
-        command.add_argument("--repository", required=True)
-    commands.choices["manifest"].add_argument("--key-id", action="append", required=True)
-    commands.choices["assemble"].add_argument("--checker", type=Path, required=True)
-    commands.choices["assemble"].add_argument("--disposable-key", type=Path)
+    assembly = commands.add_parser("assemble")
+    assembly.add_argument("--repository", required=True)
+    assembly.add_argument("--notes", type=Path, required=True)
+    assembly.add_argument("--checker", type=Path, required=True)
+    assembly.add_argument("--disposable-key", type=Path)
     for command in commands.choices.values():
         command.add_argument("--staged", type=Path, required=True)
         command.add_argument("--version", required=True)
@@ -221,10 +166,11 @@ def main():
     try:
         if args.command == "stage":
             stage(args.bundles, args.staged, args.version)
-        elif args.command == "manifest":
-            manifest(args.staged, args.version, args.repository, args.key_id)
         else:
-            assemble(args.staged, args.version, args.repository, args.checker, args.disposable_key)
+            assemble(
+                args.staged, args.version, args.repository, args.notes, args.checker,
+                args.disposable_key,
+            )
     except (
         OSError, EOFError, KeyError, tarfile.TarError, plistlib.InvalidFileException,
         subprocess.CalledProcessError,
