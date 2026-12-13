@@ -628,16 +628,39 @@ describe('TauriBackendTransport', () => {
       expect(seen).toEqual([4, 5])
     })
 
-    it('refuses a command’s answer whose notes are blank, as internal', async () => {
-      mockInvoke(() => ({
-        ...at(2),
-        state: { state: 'available', offer: { ...updateOffer, notes: '' } },
-      }))
+    it.each([
+      [
+        'check',
+        (): Promise<UpdateInfo> => setup().call(BackendOperations.checkForUpdate, undefined),
+      ],
+      [
+        'download',
+        (): Promise<UpdateInfo> =>
+          setup().call(BackendOperations.downloadUpdate, { version: '1.4.0' }),
+      ],
+      [
+        'install',
+        (): Promise<UpdateInfo> =>
+          setup().call(BackendOperations.installUpdate, { version: '1.4.0' }),
+      ],
+    ])(
+      'refuses a malformed answer to %s as internal: blank notes, an unknown state',
+      async (_, send) => {
+        const blankNotes = {
+          ...at(2),
+          state: { state: 'available', offer: { ...updateOffer, notes: '' } },
+        }
+        const unknownState = { ...at(2), state: { state: 'upToDate', checkedAt: null } }
 
-      await expect(
-        setup().call(BackendOperations.downloadUpdate, { version: '1.4.0' })
-      ).rejects.toMatchObject({ kind: 'internal' })
-    })
+        for (const answer of [blankNotes, unknownState]) {
+          mockInvoke(() => answer)
+          await expect(send()).rejects.toMatchObject({ kind: 'internal' })
+        }
+        // The same command answering a state it may answer is taken.
+        mockInvoke(() => at(3))
+        await expect(send()).resolves.toEqual(at(3))
+      }
+    )
 
     it('refuses a read it cannot read as internal', async () => {
       desktop(() => ({ ...at(1), revision: -1 }))

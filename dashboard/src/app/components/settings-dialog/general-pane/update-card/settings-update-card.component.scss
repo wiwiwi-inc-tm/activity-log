@@ -1,3 +1,5 @@
+@use '../../../dashboard-shared' as ui;
+
 :host {
   display: flex;
   flex-direction: column;
@@ -51,4 +53,11 @@
 
 .update-progress {
   flex: 1;
+}
+
+// A finger gets 44 px where the pointer cannot hover: on a phone this card is the update's place.
+.update-row button {
+  @include ui.no-hover {
+    min-height: 44px;
+  }
 }

@@ -1,3 +1,5 @@
+@use '../dashboard-shared' as ui;
+
 .confirm {
   display: flex;
   flex-direction: column;
@@ -55,4 +57,11 @@
   gap: 8px;
   min-height: 0;
   margin-top: 8px;
+}
+
+// A finger gets 44 px where the pointer cannot hover.
+.confirm-actions button {
+  @include ui.no-hover {
+    min-height: 44px;
+  }
 }
