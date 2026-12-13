@@ -146,6 +146,8 @@ async fn reports_status_timeout_and_connect_failures() {
         .parse()
         .unwrap();
     drop(listener);
+    // reqwest's read timeout also covers the connect, and Windows takes about 2 s to refuse one.
+    let client = Client::builder().no_proxy().build().unwrap();
     assert_eq!(
         request(&client, url, Resource::Manifest).await.unwrap_err(),
         UpdateFailure::Offline
