@@ -38,7 +38,7 @@
           ...
         }:
         let
-          bun = pkgs.bun;
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         in
         {
           _module.args.pkgs = import nixpkgs {
@@ -49,13 +49,10 @@
           devShells.default = pkgs.mkShell {
             nativeBuildInputs = with pkgs; [
               bun
-              cargo
-              clippy
               nodejs
               pnpm_10
               python3
-              rustc
-              rustfmt
+              rustToolchain
             ];
 
             packages = with pkgs; [
@@ -72,7 +69,7 @@
           # cargo-xwin + NSIS. Used by `pnpm desktop:build:windows`.
           devShells.windows = pkgs.mkShell {
             nativeBuildInputs = with pkgs; [
-              (rust-bin.stable.latest.default.override {
+              (rustToolchain.override {
                 targets = [ "x86_64-pc-windows-msvc" ];
               })
               cargo-xwin

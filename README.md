@@ -41,17 +41,17 @@ Packaged desktop builds are available from [GitHub Releases](https://github.com/
 
 ### Requirements
 
-- Rust toolchain (`cargo`, `rustc`)
+- [Rustup](https://rustup.rs/) 1.28 or newer, or [Nix](https://nixos.org). Both read the pinned compiler, rustfmt and Clippy from [`rust-toolchain.toml`](rust-toolchain.toml).
 - [Node.js](https://nodejs.org) `^22.22.3`, `^24.15.0`, or `>= 26`
 - [pnpm](https://pnpm.io) `>= 10`
 - Windows or macOS for the local Outlook and System sources
-- Optional: [Nix](https://nixos.org) (`nix develop` provides the toolchain)
 
 ### Setup
 
 ```bash
 git clone https://github.com/wiwiwi-inc-tm/activity-log.git
 cd activity-log
+rustup toolchain install  # or enter the development shell with nix develop
 pnpm install
 ```
 
@@ -678,7 +678,11 @@ Run the repository verification gate before considering any change complete:
 pnpm verify
 ```
 
-`pnpm verify` checks workspace version consistency, generated TypeScript contract drift (`pnpm types:check`), formatting (`cargo fmt` + Prettier), Rust compilation, Clippy, Rust tests, Angular ESLint + lint tests, dashboard unit tests, Playwright layout tests (`*.layout.spec.ts`), Angular type-checking, and the dashboard build. The version check needs Python 3.11 or later, included in `nix develop`.
+`pnpm verify` checks workflow action pins, workspace version consistency, generated TypeScript contract drift (`pnpm types:check`), formatting (`cargo fmt` + Prettier), Rust compilation, Clippy, Rust tests, Angular ESLint + lint tests, dashboard unit tests, Playwright layout tests (`*.layout.spec.ts`), Angular type-checking, and the dashboard build. The version check needs Python 3.11 or later, included in `nix develop`.
+
+Run `pnpm workflows:check` to check just the workflow pins. Linux CI runs it on every pull request. When updating an action, verify the upstream release tag and use its full commit hash with a same-line `# vX.Y.Z` comment. For annotated tags, use the peeled commit. Update all references to that repository together. The check validates the format and consistency offline. It cannot establish the provenance of a new commit.
+
+When updating Rust, check that the locked rust-overlay provides the release for both Nix shells. Compare `rustc -Vv`, `cargo -V`, `rustfmt --version` and `cargo clippy -V` with the CI logs on Linux, macOS and Windows.
 
 Install the headless Chromium shell once for the layout tests:
 
@@ -692,6 +696,8 @@ For Windows-specific backend coverage from macOS or Linux:
 pnpm core:test:windows                        # host-runnable Windows logic tests
 nix develop .#windows -c pnpm win:check       # full Windows target Clippy check
 ```
+
+The Windows VM image provisions stable Rust. After syncing the repository, run `rustup toolchain install` in `C:\vagrant` inside the VM to install the pinned toolchain for its native architecture. The Windows Nix shell adds the `x86_64-pc-windows-msvc` cross target.
 
 See [`docs/testing-windows-on-mac.md`](docs/testing-windows-on-mac.md) for the full Windows testing workflow.
 
