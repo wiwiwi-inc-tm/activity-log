@@ -56,10 +56,13 @@ reaches anyone you did not configure:
   them. What their answers can make Activity Log do beyond showing data stays in scope.
 - `latest.json` is not signed. Whoever can publish releases in this repository can withhold an
   update or offer one that fails its checks, but can't install a file without the signing key.
-- A DEB or RPM install updates as root. The app checks the package's signature in memory, writes it
-  to a private temporary folder, and has `pkexec` or `sudo` install it from there. Between the check
-  and the install, another process running as your user could replace the file and so gain root
-  once you enter your password. This is how Tauri's updater installs packages, and it is accepted:
-  the attacker already runs code as you (out of scope above), though this window lets them reach
-  root. If that matters to you, use the AppImage, or install DEB and RPM updates yourself from the
-  release page.
+- A DEB or RPM install updates as root. The app checks the package's signature in memory. Tauri's
+  updater then writes the package to a new folder in the first of `TMPDIR` (or `/tmp`), your cache
+  folder and the app's folder that takes it, and has `pkexec` or `sudo` install it from there.
+  Between the check and the install, another process running as your user could replace the file
+  and so gain root once you enter your password; that attacker already runs code as you (out of
+  scope above), though this window lets them reach root. The updater sets no mode on that folder, so
+  it gets `0777` minus your umask: under a loose umask, an inherited default ACL, or a parent folder
+  others can write to without the sticky bit, another local account could replace the package too.
+  Both come from how Tauri's updater stages packages, and both are accepted. If that matters to you,
+  use the AppImage, or install DEB and RPM updates yourself from the release page.

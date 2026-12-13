@@ -759,9 +759,9 @@ To make a signing key, run this in a folder outside the checkout, and give it a 
 pnpm --dir <checkout>/desktop exec tauri signer generate -w updater.key
 ```
 
-1. Keep `updater.key` and its password in a password manager. Delete the local files once they are stored.
+1. Put the contents of `updater.key.pub` into `plugins.updater.pubkey`, and its key ID into `check_updater_config` in `scripts/release.py`, which refuses any other key. The ID is the 16 hex digits at the end of the first line of `base64 -d < updater.key.pub`.
 2. Put the contents of `updater.key` and the password into the `release` environment's secrets.
-3. Put the contents of `updater.key.pub` into `plugins.updater.pubkey`, and its key ID into `check_updater_config` in `scripts/release.py`, which refuses any other key. The ID is the 16 hex digits at the end of the first line of `base64 -d < updater.key.pub`.
+3. Keep `updater.key` and its password in a password manager. Then delete `updater.key` and `updater.key.pub`; the public key stays in `desktop/tauri.conf.json`.
 
 To rotate the key, keep the old one signing until no supported release needs it:
 
