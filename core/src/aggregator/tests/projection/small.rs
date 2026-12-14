@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::super::{commit_in, hosted_github_commit, id, march, meeting_in, push_in};
-use super::{GENERATED, copies, settle};
+use super::{GENERATED, row_counts, settle};
 use crate::{
     model::{
         ActivityEntry, ActivityLog, ActivityState, ConnectionId, IdentityEvidence, OsStoreState,
@@ -226,7 +226,7 @@ pub(super) fn messages() -> Vec<RuntimeMessage> {
     let mut messages = Vec::new();
     let mut work = Vec::new();
     replay.run(|phase, report, mut log| {
-        let (entries, nested) = copies(report, &log);
+        let (entries, nested) = row_counts(report, &log);
         let counts = log
             .summary
             .connections
@@ -277,7 +277,7 @@ pub(super) fn messages() -> Vec<RuntimeMessage> {
             providers: providers.clone(),
         }));
     });
-    // Phase, entry copies, nested copies, visible, pending, merged, counts in connection order.
+    // Phase, input rows, nested host events, visible, pending, merged, counts in connection order.
     assert_eq!(
         work,
         [

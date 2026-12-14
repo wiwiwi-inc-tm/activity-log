@@ -24,10 +24,8 @@ fn settle(slot: &mut Slot) {
     *slot = Slot::Settled(Outcome::Collected(stored.clone()));
 }
 
-// Source accounting for these workloads (no duplicate carried Git commits). project
-// copies settled rows, carried_for clones pending rows, attach_to clones nested events.
-// Recheck these sites on a candidate that changes how rows are owned.
-fn copies(report: &RunReport, log: &ActivityLog) -> (usize, usize) {
+// Count input rows and nested host events from the fixtures. Clone calls are unmeasured.
+fn row_counts(report: &RunReport, log: &ActivityLog) -> (usize, usize) {
     let entries = report
         .slots
         .iter()
@@ -95,7 +93,7 @@ fn large_snapshots(mut visit: impl FnMut(&RunReport, CollectOptions, u64, Runtim
 
 fn check_large(report: &RunReport, log: &ActivityLog, pending: usize) {
     assert_eq!(report.slots.len(), 28);
-    assert_eq!(copies(report, log), (44_000, 5_000));
+    assert_eq!(row_counts(report, log), (44_000, 5_000));
     assert_eq!(log.entries.len(), 39_000);
     assert_eq!(log.summary.merged_count, 5_000);
     assert_eq!(
@@ -294,7 +292,12 @@ pub(super) fn benchmark() {
         "UTC seed 1777000000 + (71*i % 53999), synthetic warm in-memory reports, no day cache"
     );
     println!(
-        "Source-derived row / nested copies: 44,000 / 5,000 per large projection, 106 / 24 per small replay"
+        "Fixture input rows / nested host events (clone calls unmeasured) \
+         44,000 / 5,000 per large projection, 106 / 24 per small replay"
+    );
+    println!(
+        "Small replay includes report cloning, key recording, evictions and log drops. \
+         Large projection excludes result drops."
     );
     check_repeated();
     let repeated = large::repeated();
@@ -336,63 +339,4 @@ pub(super) fn benchmark() {
             ns
         });
     });
-}
-
-/// Profile only the exact ignored test in the release libtest executable. Attribute
-/// allocation lifetimes to the named thread, excluding libtest and thread startup.
-/// Reject a trace that loses the control allocation or cannot separate the threads.
-fn profile<T: Send>(name: &str, run: impl FnOnce() -> T + Send) -> T {
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn_scoped(scope, run)
-            .unwrap()
-            .join()
-            .unwrap()
-    })
-}
-
-#[test]
-#[ignore]
-fn profile_control() {
-    let bytes = profile("p1-control", || black_box(vec![1u8; 1 << 20]));
-    assert_eq!(bytes.len(), 1 << 20);
-}
-
-#[test]
-#[ignore]
-fn profile_large_projection() {
-    let (report, options) = large::input();
-    let result = profile("p1-project", || report.project(options));
-    check_large(&report, &result.log, 4);
-}
-
-#[test]
-#[ignore]
-fn profile_large_serialization() {
-    let (report, options) = large::input();
-    let message = large_message(report.project(options).log, 1);
-    let bytes = profile("p1-serialize", || message.to_json());
-    assert_eq!(digest(&bytes), digest(&message.to_json()));
-}
-
-#[test]
-#[ignore]
-fn profile_small_replay() {
-    let input = small::input();
-    profile("p1-replay", || replay(input));
-}
-
-#[test]
-#[ignore]
-fn profile_repeated_ids() {
-    let mut entries = large::repeated();
-    assert_eq!(profile("p1-ids", || make_ids_unique(&mut entries)), 2_998);
-}
-
-#[test]
-#[ignore]
-fn profile_small_serialization() {
-    let messages = small::messages();
-    profile("p1-events", || serialize_small(&messages));
 }
