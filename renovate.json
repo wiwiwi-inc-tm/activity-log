@@ -1,0 +1,78 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["cargo", "npm", "github-actions", "rust-toolchain", "nix"],
+  "includePaths": [
+    "Cargo.toml",
+    "{api,cli,core,desktop}/Cargo.toml",
+    "package.json",
+    "{dashboard,desktop}/package.json",
+    "pnpm-workspace.yaml",
+    ".github/workflows/*.yml",
+    "rust-toolchain.toml",
+    "flake.nix"
+  ],
+  "timezone": "UTC",
+  "schedule": ["* * * * 1"],
+  "updateNotScheduled": false,
+  "automerge": false,
+  "vulnerabilityAlerts": { "enabled": false },
+  "osvVulnerabilityAlerts": false,
+  "dependencyDashboard": { "enabled": true },
+  "constraints": { "pnpm": "10.x" },
+  "github-actions": { "pinDigests": true },
+  "nix": {
+    "enabled": true,
+    "lockFileMaintenance": { "enabled": true, "schedule": ["* * * * 1"] }
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["rust-toolchain", "nix"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchManagers": ["nix"],
+      "matchDatasources": ["git-refs"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["aes", "aes-siv", "cmac", "ctr"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["tauri", "tauri-build", "tauri-plugin-*", "webview2-com"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["@tauri-apps/*"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["!dependencies", "!devDependencies", "!pnpm.catalog.default"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["!action"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchIsBreaking": false,
+      "groupName": "Cargo dependencies"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchIsBreaking": false,
+      "groupName": "pnpm dependencies"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
+      "groupName": "GitHub Actions"
+    }
+  ]
+}
