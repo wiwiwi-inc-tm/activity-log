@@ -10,7 +10,7 @@ use std::{
 
 use activity_log_core::{
     diagnostics,
-    model::{BackendError, BackendErrorKind, ConnectionId, LogsResponse, Source},
+    model::{BackendError, BackendErrorKind, ConnectionId, LogsResponse, ProviderStatus, Source},
     profile::Profile,
     provider::{
         connection::{Connection, ConnectionLocation, ConnectionValues},
@@ -482,6 +482,24 @@ async fn providers_state(client: &Client) -> serde_json::Value {
     state["providers"].clone()
 }
 
+/// Waits until the host shows no source as being checked. A host runs each check on a task of
+/// its own, the startup check included, and publishes the result whenever it is in: a snapshot
+/// taken meanwhile changes without any request.
+async fn checks_settled(client: &Client) {
+    let host = client.rocket().state::<Host>().expect("the host");
+    let mut published = host.subscribe();
+    let settled = published.wait_for(|state| {
+        let providers = &state.providers.value.providers;
+        providers
+            .iter()
+            .all(|provider| provider.status != ProviderStatus::Checking)
+    });
+    tokio::time::timeout(Duration::from_secs(30), settled)
+        .await
+        .expect("the checks settle")
+        .expect("the host publishes");
+}
+
 #[rocket::async_test]
 async fn a_refused_recheck_checks_nothing() {
     let calendar = Connection::new(
@@ -499,12 +517,27 @@ async fn a_refused_recheck_checks_nothing() {
             .body(r#"{"source":"calendar","name":"team"}"#)
     };
 
+    // With the startup check in, only a recheck changes the providers.
+    checks_settled(&client).await;
     let before = providers_state(&client).await;
+    assert_ne!(before["providers"]["providers"][0]["status"], "checking");
+
     let response = recheck().header(origin(ANOTHER_ORIGIN)).dispatch().await;
     refused(response, Refusal::Origin).await;
     assert_eq!(providers_state(&client).await, before);
 
-    assert_eq!(recheck().dispatch().await.status(), Status::Ok);
+    // The same recheck from this machine is taken: the source is checked again, under a later
+    // revision, and the check runs to its end.
+    let response = recheck().dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    let answer: serde_json::Value = response.into_json().await.unwrap();
+    assert_eq!(answer["providers"][0]["status"], "checking");
+    let installed = answer["stamp"]["revision"].as_u64().unwrap();
+    assert!(installed > before["revision"].as_u64().unwrap());
+    checks_settled(&client).await;
+    let after = providers_state(&client).await;
+    assert_ne!(after["providers"]["providers"][0]["status"], "checking");
+    assert!(after["revision"].as_u64().unwrap() > installed);
 }
 
 async fn logged(client: &Client, message: &str) -> bool {
