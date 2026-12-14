@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Barrier},
@@ -56,6 +56,14 @@ fn labels(entries: &[ActivityEntry]) -> Vec<String> {
         .collect()
 }
 
+/// A fetch that needs no setup across spans.
+fn per_span<F, Fut>(fetch: F) -> impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F
+where
+    F: Fn(CollectOptions) -> Fut,
+{
+    |_| fetch
+}
+
 /// Runs a cached collect whose fetch returns one entry at noon per day it was asked for and
 /// records those days, first and last inclusive.
 async fn collect(
@@ -70,14 +78,14 @@ async fn collect(
         &options,
         POLICY,
         move || now,
-        |span| async move {
+        per_span(|span| async move {
             let (first, last) = span.utc_days();
             calls.borrow_mut().push((first, last));
             let entries = super::days(first, last)
                 .map(|d| entry(d.format("%d").to_string().parse().unwrap()))
                 .collect();
             Ok(entries)
-        },
+        }),
     )
     .await
     .unwrap()
@@ -125,13 +133,13 @@ async fn jira_fetches_one_run_while_gitlab_chunks_the_same_range() {
             &options,
             policy,
             || now,
-            |span| {
+            per_span(|span| {
                 calls.borrow_mut().push((
                     (span.start - start).num_days(),
                     (span.end - start).num_days(),
                 ));
                 async { Ok(Vec::new()) }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -230,7 +238,7 @@ async fn propagates_fetch_errors() {
         &range(10, 10),
         POLICY,
         || at(20, 9),
-        |_| async { Err(anyhow::anyhow!("offline")) },
+        per_span(|_| async { Err(anyhow::anyhow!("offline")) }),
     )
     .await;
 
@@ -322,18 +330,19 @@ async fn collect_tagged_with(
         &options,
         policy,
         move || now,
-        |span| async move {
+        per_span(|span| async move {
             let (first, last) = span.utc_days();
             Ok(super::days(first, last)
                 .map(|d| labelled(tag, day_number(d)))
                 .collect())
-        },
+        }),
     )
     .await
 }
 
 /// What the file holds for `options`, read without fetching (a fetch would panic).
 async fn stored(path: &Path, options: CollectOptions) -> Vec<String> {
+    let prepared = Cell::new(false);
     let entries = collect_with_day_cache_at(
         path,
         &ConnectionId::new(Source::Jira, "default"),
@@ -344,10 +353,14 @@ async fn stored(path: &Path, options: CollectOptions) -> Vec<String> {
             ..POLICY
         },
         || at(28, 0),
-        |_| async { panic!("a stored day was fetched") },
+        |_| {
+            prepared.set(true);
+            |_| async { panic!("a stored day was fetched") }
+        },
     )
     .await
     .unwrap();
+    assert!(!prepared.get());
     labels(&entries)
 }
 
@@ -378,7 +391,7 @@ async fn a_fresh_middle_day_is_neither_fetched_nor_rewritten() {
         &range(10, 14),
         short,
         move || later,
-        |span| {
+        per_span(|span| {
             let calls = &calls;
             async move {
                 let (first, last) = span.utc_days();
@@ -387,7 +400,7 @@ async fn a_fresh_middle_day_is_neither_fetched_nor_rewritten() {
                     .map(|d| labelled("new", day_number(d)))
                     .collect())
             }
-        },
+        }),
     )
     .await
     .unwrap();
@@ -419,7 +432,7 @@ async fn parallel_writers_keep_both_days_and_the_later_started_fetch_wins() {
         &a_range,
         POLICY,
         move || early,
-        |span| {
+        per_span(|span| {
             let b_done = &b_done;
             async move {
                 // Started first, finishes after B has written.
@@ -429,7 +442,7 @@ async fn parallel_writers_keep_both_days_and_the_later_started_fetch_wins() {
                     .map(|d| labelled("a", day_number(d)))
                     .collect())
             }
-        },
+        }),
     );
     let b = async {
         let entries = collect_tagged(&path, range(11, 13), late, "b").await;
@@ -493,7 +506,7 @@ async fn a_failed_later_run_still_writes_the_earlier_one() {
         &range(10, 14),
         POLICY,
         || at(20, 9),
-        |span| async move {
+        per_span(|span| async move {
             let (first, last) = span.utc_days();
             if first == day(10) {
                 return Err(std::io::Error::from(std::io::ErrorKind::NotConnected).into());
@@ -501,7 +514,7 @@ async fn a_failed_later_run_still_writes_the_earlier_one() {
             Ok(super::days(first, last)
                 .map(|d| labelled("first run", day_number(d)))
                 .collect())
-        },
+        }),
     )
     .await;
 
@@ -534,7 +547,7 @@ async fn cancelled_collection_keeps_its_finished_newest_chunk() {
             &options,
             policy,
             || now,
-            |span| {
+            per_span(|span| {
                 let second_chunk_started = &second_chunk_started;
                 async move {
                     let (first, last) = span.utc_days();
@@ -546,7 +559,7 @@ async fn cancelled_collection_keeps_its_finished_newest_chunk() {
                     assert_eq!((first, last), (day(14), day(15)));
                     Ok(vec![labelled("first", 14), labelled("first", 15)])
                 }
-            },
+            }),
         ) => panic!("collection finished before cancellation: {result:?}"),
         () = second_chunk_started.notified() => {},
     }
@@ -620,7 +633,7 @@ async fn each_run_is_dated_by_the_start_of_its_own_fetch() {
         &range(10, 14),
         POLICY,
         || a_clock.lock().unwrap().pop().unwrap(),
-        |span| async move {
+        per_span(|span| async move {
             let (first, last) = span.utc_days();
             if first == day(10) {
                 // B starts at t2 and writes days 11 to 13 before A's second run returns.
@@ -631,7 +644,7 @@ async fn each_run_is_dated_by_the_start_of_its_own_fetch() {
             Ok(super::days(first, last)
                 .map(|d| labelled("a", day_number(d)))
                 .collect())
-        },
+        }),
     )
     .await
     .unwrap();
@@ -654,7 +667,7 @@ async fn a_tie_keeps_the_stored_day() {
         &range(10, 10),
         POLICY,
         || at(20, 9),
-        |span| async move {
+        per_span(|span| async move {
             // B, started at the same instant, stores day 10 first.
             collect_tagged(path_ref, range(10, 10), at(20, 9), "b")
                 .await
@@ -663,7 +676,7 @@ async fn a_tie_keeps_the_stored_day() {
             Ok(super::days(first, last)
                 .map(|d| labelled("a", day_number(d)))
                 .collect())
-        },
+        }),
     )
     .await
     .unwrap();
@@ -757,7 +770,7 @@ async fn a_file_that_does_not_decode_under_the_lock_is_left_as_it_is() {
             &range(10, 10),
             POLICY,
             || at(20, 9),
-            |span| {
+            per_span(|span| {
                 let (path, found) = (&path, &found);
                 async move {
                     // Another writer leaves this file after the first read.
@@ -767,7 +780,7 @@ async fn a_file_that_does_not_decode_under_the_lock_is_left_as_it_is() {
                         .map(|d| labelled("mine", day_number(d)))
                         .collect())
                 }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -800,7 +813,7 @@ async fn a_later_version_file_is_reported_once_per_collection() {
         &range(10, 10),
         POLICY,
         || at(20, 9),
-        |_| async { Err(anyhow::anyhow!("offline")) },
+        per_span(|_| async { Err(anyhow::anyhow!("offline")) }),
     )
     .await;
     assert!(failed.is_err());
@@ -816,13 +829,13 @@ async fn a_later_version_file_is_reported_once_per_collection() {
         &options,
         POLICY,
         || at(20, 9),
-        |span| {
+        per_span(|span| {
             let calls = &calls;
             async move {
                 calls.borrow_mut().push(span.utc_days());
                 Ok(Vec::new())
             }
-        },
+        }),
     )
     .await
     .unwrap();
@@ -834,7 +847,7 @@ async fn a_later_version_file_is_reported_once_per_collection() {
 mod unix {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
-    use super::{at, cache_path, collect_tagged, labels, range, stored};
+    use super::{at, cache_path, collect_tagged, labels, per_span, range, stored};
     use crate::{diagnostics, model::CollectOptions};
 
     fn set_mode(path: &Path, mode: u32) {
@@ -863,7 +876,7 @@ mod unix {
             &range(10, 11),
             super::POLICY,
             || at(20, 9),
-            |span: CollectOptions| {
+            per_span(|span: CollectOptions| {
                 let (path, written) = (&path, &written);
                 async move {
                     fs::write(path, written).unwrap();
@@ -873,7 +886,7 @@ mod unix {
                         .map(|d| super::labelled("mine", super::day_number(d)))
                         .collect())
                 }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -882,6 +895,36 @@ mod unix {
         assert_eq!(labels(&entries), ["mine 10", "mine 11"]);
         assert_eq!(fs::read(&path).unwrap(), written);
         assert_eq!(stored(&path, range(20, 20)).await, ["other 20"]);
+    }
+
+    #[tokio::test]
+    async fn an_unprotectable_cache_prepares_and_fetches_the_original_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        set_mode(&shared, 0o777);
+        let request = CollectOptions {
+            start: at(10, 9),
+            end: at(12, 14),
+        };
+        let entries = super::collect_with_day_cache_at(
+            &shared.join("jira-default.json"),
+            &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
+            &request,
+            super::POLICY,
+            || at(20, 9),
+            |chunks| {
+                assert_eq!(chunks, &[request.utc_days()]);
+                move |span: CollectOptions| {
+                    assert_eq!(span, request);
+                    async { Ok(vec![super::entry(11)]) }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(labels(&entries), ["day 11"]);
+        assert_eq!(fs::read_dir(shared).unwrap().count(), 0);
     }
 
     /// A folder other accounts may write to gets no cache file; the warning is given once and
@@ -976,7 +1019,7 @@ mod unix {
             &range(10, 10),
             super::POLICY,
             || at(20, 9),
-            |span: CollectOptions| {
+            per_span(|span: CollectOptions| {
                 let inode = &inode;
                 async move {
                     collect_tagged(path_ref, range(10, 10), at(20, 9), "b")
@@ -988,7 +1031,7 @@ mod unix {
                         .map(|d| super::labelled("a", super::day_number(d)))
                         .collect())
                 }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -1023,7 +1066,7 @@ mod unix {
             &options,
             super::POLICY,
             || at(20, 9),
-            |span: CollectOptions| {
+            per_span(|span: CollectOptions| {
                 let fetched = &fetched;
                 async move {
                     fetched.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1032,7 +1075,7 @@ mod unix {
                         .map(|d| super::labelled("mine", super::day_number(d)))
                         .collect())
                 }
-            },
+            }),
         );
         let other_writer = async {
             while !fetched.load(std::sync::atomic::Ordering::SeqCst) {

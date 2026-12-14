@@ -118,22 +118,23 @@ impl Uncached {
 /// stale ones.
 ///
 /// `scope` separates caches of different principals and settings behind the same connection
-/// name. `fetch` receives contiguous whole UTC days at a time, up to the policy's maximum,
-/// newest chunk first.
+/// name. On a miss, `prepare` receives every span to fetch, newest first, as inclusive UTC
+/// dates. Its fetcher receives those whole-day chunks in order. Without a usable cache,
+/// preparation covers the original range and the fetcher gets its exact instants.
 pub(crate) async fn collect_with_day_cache<F, Fut>(
     dir: &Path,
     connection: &ConnectionId,
     scope: u64,
     options: &CollectOptions,
     policy: CachePolicy,
-    fetch: F,
+    prepare: impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F,
 ) -> Result<Vec<ActivityEntry>>
 where
     F: Fn(CollectOptions) -> Fut,
     Fut: Future<Output = Result<Vec<ActivityEntry>>>,
 {
     let path = dir.join(file_name(connection, scope));
-    collect_with_day_cache_at(&path, connection, options, policy, Utc::now, fetch).await
+    collect_with_day_cache_at(&path, connection, options, policy, Utc::now, prepare).await
 }
 
 pub(crate) fn file_name(connection: &ConnectionId, scope: u64) -> String {
@@ -152,7 +153,7 @@ pub(crate) async fn collect_with_day_cache_at<C, F, Fut>(
     options: &CollectOptions,
     policy: CachePolicy,
     clock: C,
-    fetch: F,
+    prepare: impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F,
 ) -> Result<Vec<ActivityEntry>>
 where
     C: Fn() -> DateTime<Utc>,
@@ -169,6 +170,7 @@ where
     .ok()
     .flatten();
     let Some(mut file) = loaded else {
+        let fetch = prepare(&[options.utc_days()]);
         return fetch(*options).await;
     };
 
@@ -192,6 +194,7 @@ where
         return Ok(file.entries_for(options));
     };
 
+    let fetch = prepare(&chunks);
     for &(first, last) in &chunks {
         let (Some(start), Some(end)) = (start_of_day(first), end_of_day(last)) else {
             anyhow::bail!("{first} to {last} is out of range");

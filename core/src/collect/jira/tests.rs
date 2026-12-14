@@ -157,13 +157,15 @@ async fn cached(
         &options,
         policy,
         || Utc.with_ymd_and_hms(2026, 3, 4, 12, 0, 0).unwrap(),
-        |span| async move {
-            let issue = issue("2026-02-01T08:00:00Z", updated, "2026-02-01T08:00:00Z");
-            let mut entries = map_jira_issues(&[issue], &span).into_activity_entries();
-            for entry in &mut entries {
-                entry.set_connection(&"default".into());
+        |_| {
+            move |span| async move {
+                let issue = issue("2026-02-01T08:00:00Z", updated, "2026-02-01T08:00:00Z");
+                let mut entries = map_jira_issues(&[issue], &span).into_activity_entries();
+                for entry in &mut entries {
+                    entry.set_connection(&"default".into());
+                }
+                Ok(entries)
             }
-            Ok(entries)
         },
     )
     .await

@@ -1,5 +1,6 @@
 use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
+use chrono::{NaiveDate, Utc};
 use futures::{
     FutureExt,
     future::{BoxFuture, join_all},
@@ -194,16 +195,21 @@ impl ProviderRuntime {
                         None
                     }
                 });
-            let mut context = self.context.clone().with_collection_state(state);
+            let mut context = self.context.clone();
             context.set_state_dir(cache.map(|_| cache_dir.to_owned()));
-            let fetch = |span| {
-                let fetched = self.adapter.collect(span, context.clone());
-                async move {
-                    let mut entries = fetched.await?;
-                    for entry in &mut entries {
-                        entry.set_connection(name);
+            let prepare_context =
+                context.prepare_collection(state, options, Utc::now().date_naive());
+            let prepare = |chunks: &[(NaiveDate, NaiveDate)]| {
+                let context = prepare_context(chunks);
+                move |span| {
+                    let fetched = self.adapter.collect(span, context.clone());
+                    async move {
+                        let mut entries = fetched.await?;
+                        for entry in &mut entries {
+                            entry.set_connection(name);
+                        }
+                        Ok(entries)
                     }
-                    Ok(entries)
                 }
             };
             match cache {
@@ -214,11 +220,14 @@ impl ProviderRuntime {
                         scope,
                         &options,
                         policy,
-                        fetch,
+                        prepare,
                     )
                     .await
                 }
-                None => fetch(options).await,
+                None => {
+                    let fetch = prepare(&[options.utc_days()]);
+                    fetch(options).await
+                }
             }
         };
         diagnostics::in_connection(self.id().clone(), collect).await

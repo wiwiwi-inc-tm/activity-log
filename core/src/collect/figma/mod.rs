@@ -5,7 +5,7 @@ mod team_discovery;
 
 use std::{collections::HashMap, fmt};
 
-use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 
 use anyhow::{Context, Result};
 use futures::{StreamExt, stream};
@@ -41,6 +41,7 @@ const WEB_ORIGIN: &str = "https://www.figma.com";
 #[derive(Debug)]
 pub(crate) enum FigmaCollectError {
     NoIdentity,
+    MissingFetchPlan,
     Setup(SetupError),
     FileRequest {
         file: FilePlace,
@@ -57,6 +58,7 @@ impl fmt::Display for FigmaCollectError {
             Self::NoIdentity => f.write_str(
                 "Figma did not say whose token this is. Activity Log cannot identify your versions or comments.",
             ),
+            Self::MissingFetchPlan => f.write_str("The Figma collection is missing its fetch plan."),
             Self::Setup(error) => f.write_str(&error.reason(FigmaApi::SERVICE)),
             Self::FileRequest { file, .. } => write!(f, "Could not read {file}"),
             Self::RepeatedVersions { file } => {
@@ -97,6 +99,9 @@ pub(crate) async fn collect_figma(
     let IdentityEvidence::Verified(principal) = context.identity() else {
         return Err(FigmaCollectError::NoIdentity.into());
     };
+    let fetches_recent_days = context
+        .fetches_recent_days()
+        .ok_or(FigmaCollectError::MissingFetchPlan)?;
     let config = context.config::<FigmaConfig>()?;
     let scope = FigmaScope::of(config)?;
     let api = FigmaApi::new(config).map_err(FigmaCollectError::Setup)?;
@@ -110,7 +115,16 @@ pub(crate) async fn collect_figma(
         path.as_deref(),
     );
     let tabs = state.tabs().await;
-    collect_files(options, &api, scope, &principal.id, &run, tabs).await
+    collect_files(
+        options,
+        &api,
+        scope,
+        &principal.id,
+        &run,
+        tabs,
+        fetches_recent_days,
+    )
+    .await
 }
 
 async fn collect_files(
@@ -120,6 +134,7 @@ async fn collect_files(
     principal: &str,
     run: &ConnectionRun,
     tabs: &TabSnapshot,
+    fetches_recent_days: bool,
 ) -> Result<Vec<FigmaEntry>> {
     let FigmaScope {
         files,
@@ -127,13 +142,11 @@ async fn collect_files(
         duplicate_files,
         duplicate_teams,
     } = scope;
-    let now = Utc::now();
-    let (start, end) = options.utc_days();
-    let today = now.date_naive();
     if !teams.is_empty() {
-        let recent = end >= today - TimeDelta::days(1) && start <= today;
         run.team_listing
-            .get_or_try_init(|| team_discovery::refresh(api, run, principal, &teams, recent))
+            .get_or_try_init(|| {
+                team_discovery::refresh(api, run, principal, &teams, fetches_recent_days)
+            })
             .await?;
     }
     let pasted = files.iter().map(|(_, file)| file.clone()).collect();

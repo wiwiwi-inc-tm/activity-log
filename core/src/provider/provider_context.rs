@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
+use chrono::{NaiveDate, TimeDelta};
 
-use crate::model::{IdentityEvidence, RemoteIdentity};
+use crate::model::{CollectOptions, IdentityEvidence, RemoteIdentity};
 use crate::provider::{
     connection::{Connection, ConnectionLocation},
     provider_adapter::CollectionState,
@@ -23,6 +24,7 @@ pub struct ProviderContext {
     typed: Option<Arc<dyn TypedConfig>>,
     connection: Option<Connection>,
     collection_state: Option<CollectionState>,
+    fetches_recent_days: Option<bool>,
     identity: IdentityEvidence,
     state_dir: Option<PathBuf>,
 }
@@ -76,9 +78,27 @@ impl ProviderContext {
             .unwrap_or_default()
     }
 
-    pub(crate) fn with_collection_state(mut self, state: Option<CollectionState>) -> Self {
+    /// Capture the requested part of yesterday and today before consulting the cache.
+    /// The first miss can be in the future, and fresh days can split the remaining spans.
+    pub(crate) fn prepare_collection(
+        mut self,
+        state: Option<CollectionState>,
+        request: CollectOptions,
+        today: NaiveDate,
+    ) -> impl FnOnce(&[(NaiveDate, NaiveDate)]) -> Self {
+        let (first, last) = request.utc_days();
+        let start = first.max(today - TimeDelta::days(1));
+        let end = last.min(today);
         self.collection_state = state;
-        self
+        move |chunks| {
+            self.fetches_recent_days =
+                Some(start <= end && chunks.iter().any(|&(from, to)| from <= end && to >= start));
+            self
+        }
+    }
+
+    pub(crate) fn fetches_recent_days(&self) -> Option<bool> {
+        self.fetches_recent_days
     }
 
     pub(crate) fn set_state_dir(&mut self, dir: Option<PathBuf>) {
