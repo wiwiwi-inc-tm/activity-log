@@ -85,7 +85,7 @@ On startup, Activity Log collects the last 30 days automatically. Change the dat
 
 ### Updating the app
 
-The desktop app checks GitHub Releases for a newer version 5 seconds after it starts, then once a day while it runs. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, where updates stand and **Check for updates**.
+The desktop app checks GitHub Releases for a newer version 5 seconds after startup. After each check, including a manual check, it waits 24 hours before checking again, or one hour if it was offline. Time asleep counts. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, where updates stand and **Check for updates**.
 
 When an update is out, an update icon appears at the bottom of the sidebar, beside **Keyboard shortcuts** (in the narrow rail, above **Settings**), with the tooltip `Update available: Activity Log <version>`. On a phone-width window, which has no sidebar, the update shows in **Settings › General** only, with the same steps.
 
@@ -95,7 +95,9 @@ Nothing is downloaded or installed until you choose it, in the app:
 2. While the update downloads, the icon is a progress circle. The download counts as done only once its signature checks out.
 3. The icon turns into an install icon. Click it, or **Install and restart…** in Settings, and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit; the next start offers it again.
 
-A failed check (no network, GitHub busy) shows only in **Settings › General**, with its reason; the views show no error. A failed download or install keeps the offer, so you can try again, and the Logs pane has the detail.
+A failed check shows its reason in **Settings › General**. If a download or installation fails and it is safe to try again, the offer stays. Open **Settings › Logs** for details.
+
+If Activity Log cannot tell whether the installer finished, the sidebar shows a warning and **Settings › General** explains why further updates are blocked for this session. The installer may still be running. Verify its status and the installed version before attempting another update.
 
 How the update installs depends on what you installed:
 

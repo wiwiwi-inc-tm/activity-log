@@ -20,6 +20,8 @@
         [mode]="percent() === null ? 'indeterminate' : 'determinate'"
         [value]="percent() ?? 0"
       />
+    } @else if (uncertain()) {
+      <mat-icon aria-hidden="true">error</mat-icon>
     } @else {
       <mat-icon aria-hidden="true">{{
         step()?.kind === 'install' ? 'install_desktop' : 'upgrade'

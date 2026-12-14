@@ -20,6 +20,7 @@ export class SettingsUpdateCardComponent {
   private readonly updates = inject(AppUpdateService)
   protected readonly info = this.updates.info
   protected readonly step = this.updates.step
+  protected readonly uncertain = this.updates.installUncertain
   protected readonly canCheck = this.updates.canCheck
   protected readonly refusal = this.updates.checkRefusal
   protected readonly stepLabel = updateStepLabel

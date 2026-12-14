@@ -10,7 +10,9 @@ export const UPDATE_FAILURE_TEXT: Readonly<Record<UpdateFailure, string>> = {
   notWritable: "Activity Log can't replace itself where it's installed.",
   packageManagerRefused:
     "Your system didn't install the update. The password prompt was cancelled or refused, or the package manager failed.",
-  failed: 'Something went wrong. The Logs pane says what.',
+  installUncertain:
+    'The installer may still be running. Verify its status and the installed version. Further updates are blocked in this session.',
+  failed: 'Open Settings › Logs for details.',
 }
 
 /** Why this copy of the app never updates itself. */
@@ -39,13 +41,14 @@ export function updateStatusText(state: UpdateState): string {
     case 'installing':
       return `Installing Activity Log ${state.offer.version}…`
     case 'failed':
+      if (state.failure === 'installUncertain') return UPDATE_FAILURE_TEXT.installUncertain
       return state.offer === null
         ? `The check for updates failed. ${UPDATE_FAILURE_TEXT[state.failure]}`
         : `The update to Activity Log ${state.offer.version} didn't finish. ${UPDATE_FAILURE_TEXT[state.failure]}`
   }
 }
 
-/** The update button's name and tooltip; `null` where the state carries no offer to show. */
+/** The update button's name and tooltip; `null` when there is no offer or warning. */
 export function updateButtonText(state: UpdateState): string | null {
   switch (state.state) {
     case 'off':
@@ -62,6 +65,8 @@ export function updateButtonText(state: UpdateState): string | null {
     case 'installing':
       return `Installing Activity Log ${state.offer.version}`
     case 'failed':
+      if (state.failure === 'installUncertain')
+        return 'Update status uncertain. The installer may still be running.'
       return state.offer === null
         ? null
         : `The update to Activity Log ${state.offer.version} didn't finish. ${UPDATE_FAILURE_TEXT[state.failure]}`

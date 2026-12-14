@@ -124,6 +124,7 @@ describe('SidebarComponent', () => {
       }
       shortcuts.fallback('app.settings', vi.fn())
       shortcuts.fallback('app.help', vi.fn())
+      await fixture.whenStable()
       const loader = TestbedHarnessEnvironment.loader(fixture)
       return {
         tooltip: () => loader.getHarness(MatTooltipHarness.with({ selector: '.help-button' })),
@@ -261,6 +262,7 @@ describe('SidebarComponent', () => {
           },
         ],
       })
+      await fixture.whenStable()
       const loader = TestbedHarnessEnvironment.loader(fixture)
       return {
         tooltip: () => loader.getHarness(MatTooltipHarness.with({ selector: '.update-button' })),
@@ -310,6 +312,27 @@ describe('SidebarComponent', () => {
       const hint = await tooltip()
       await hint.show()
       expect(await hint.getTooltipText()).toBe(TOOLTIP)
+    })
+
+    it.each([false, true])('shows an inert warning on initial read, rail %s', async rail => {
+      const backend = offering()
+      backend.updateInfo = updateInfoOf({
+        state: 'failed',
+        failure: 'installUncertain',
+        offer: null,
+      })
+      const { tooltip } = await renderWith(backend, { phone: false, rail })
+      const text = 'Update status uncertain. The installer may still be running.'
+      const button = await screen.findByRole('button', { name: text })
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      expect(button.querySelector('mat-icon')?.textContent?.trim()).toBe('error')
+      expect(button.querySelector('mat-progress-spinner')).toBeNull()
+      const hint = await tooltip()
+      await hint.show()
+      expect(await hint.getTooltipText()).toBe(text)
+      await userEvent.click(button)
+      expect(backend.updateCalls).toEqual([])
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
 
     it('shows nothing without an offer, and nothing on a phone', async () => {

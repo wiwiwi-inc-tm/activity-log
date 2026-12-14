@@ -94,7 +94,9 @@ export class HttpBackendTransport implements BackendTransport {
   async listenForDeepLinks(): Promise<void> {}
 
   /** The browser dashboard is not installed, so it is never updated. */
-  async followUpdates(): Promise<void> {}
+  openUpdateStream(): null {
+    return null
+  }
 
   private mimeTypeFor(format: OutputFormat): string {
     return format === 'markdown' ? 'text/markdown' : 'application/json'

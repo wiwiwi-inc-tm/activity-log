@@ -18,6 +18,7 @@ const FAILURES: Readonly<Record<UpdateFailure, true>> = {
   badSignature: true,
   notWritable: true,
   packageManagerRefused: true,
+  installUncertain: true,
   failed: true,
 }
 
@@ -59,7 +60,12 @@ function isUpdateState(value: unknown): value is UpdateState {
       )
     }
     case 'failed':
-      return isOneOf(value['failure'], FAILURES) && isKnownOffer(value['offer'])
+      return (
+        isOneOf(value['failure'], FAILURES) &&
+        (value['failure'] === 'installUncertain'
+          ? value['offer'] === null
+          : isKnownOffer(value['offer']))
+      )
     default:
       return false
   }

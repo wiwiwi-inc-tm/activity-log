@@ -7,7 +7,7 @@ import { AppUpdateService } from '../../../services/app-update.service'
 import { updateButtonText } from '../update-text'
 
 /**
- * The sidebar's update button, shown while an update is on offer. Available, a click shows the
+ * The sidebar's update button, shown for an offer or an uncertain install. Available, a click shows the
  * notes, where Download starts the download; downloaded, it becomes Install, which asks before it
  * restarts the app. While the update downloads it shows how far, and while nothing can be done it
  * is disabled but interactive (`disabledInteractive`), so its tooltip still shows.
@@ -28,6 +28,7 @@ export class UpdateButtonComponent {
     const info = this.updates.info()
     return info === null ? null : updateButtonText(info.state)
   })
+  protected readonly uncertain = this.updates.installUncertain
   protected readonly working = this.updates.working
   protected readonly percent = this.updates.percent
 

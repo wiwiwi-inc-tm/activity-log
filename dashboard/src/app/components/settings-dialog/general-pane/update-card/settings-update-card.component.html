@@ -7,16 +7,18 @@
         <p class="update-refusal" role="alert">{{ refusal.message }}</p>
       }
     </div>
-    <button
-      appButton
-      variant="secondary"
-      size="sm"
-      type="button"
-      [disabled]="!canCheck()"
-      (click)="check()"
-    >
-      Check for updates
-    </button>
+    @if (!uncertain()) {
+      <button
+        appButton
+        variant="secondary"
+        size="sm"
+        type="button"
+        [disabled]="!canCheck()"
+        (click)="check()"
+      >
+        Check for updates
+      </button>
+    }
   </div>
   @if (working()) {
     <div class="update-row">

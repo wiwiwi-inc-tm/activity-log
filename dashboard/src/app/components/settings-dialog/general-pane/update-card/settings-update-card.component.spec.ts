@@ -20,10 +20,28 @@ async function renderCard(state: UpdateState): Promise<MockBackendTransport> {
   const backend = new MockBackendTransport()
   backend.updateInfo = updateInfoOf(state)
   await render(SettingsUpdateCardComponent, { providers: [provideMockBackend(backend)] })
+  await screen.findByText('Activity Log 1.3.0')
   return backend
 }
 
 describe('SettingsUpdateCardComponent', () => {
+  it('announces an uncertain installation without an idle, progress or retry action', async () => {
+    const backend = await renderCard({ state: 'failed', failure: 'installUncertain', offer: null })
+    const status = await screen.findByText(
+      'The installer may still be running. Verify its status and the installed version. Further updates are blocked in this session.'
+    )
+    expect(status.getAttribute('aria-live')).toBe('polite')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(backend.updateCalls).toEqual([])
+  })
+
+  it('points an ordinary failed installation to Logs and keeps explicit retry', async () => {
+    await renderCard({ state: 'failed', failure: 'failed', offer: updateOffer })
+    expect(await screen.findByText(/Open Settings › Logs/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Try again…' })).toBeTruthy()
+  })
+
   it('says why a check failed offline, and offers to check again', async () => {
     const backend = await renderCard({ state: 'failed', failure: 'offline', offer: null })
 

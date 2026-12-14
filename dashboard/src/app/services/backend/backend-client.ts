@@ -18,7 +18,8 @@ import type {
   UpdateInfo,
 } from '../../generated/activity'
 import { BackendOperations, type ReadOperation } from './backend-contract'
-import { BackendTransport } from './backend-transport'
+import { BackendTransport, type UpdateStreamHandlers } from './backend-transport'
+import type { RuntimeStream } from './runtime-stream'
 
 /** Every backend operation, defined once over whichever transport the runtime picked. */
 @Service()
@@ -85,9 +86,12 @@ export class ActivityBackendClient {
     await this.transport.call(BackendOperations.openLocalFix, request)
   }
 
-  /** The desktop app's update state, then each change; the browser has none. */
-  followUpdates(sink: (info: UpdateInfo) => void): Promise<void> {
-    return this.transport.followUpdates(sink)
+  openUpdateStream(handlers: UpdateStreamHandlers): RuntimeStream | null {
+    return this.transport.openUpdateStream(handlers)
+  }
+
+  getUpdateState(): Promise<UpdateInfo> {
+    return this.transport.call(BackendOperations.getUpdateState, undefined)
   }
 
   /** Starts a check for an update; desktop only, as are the two below. */
