@@ -55,7 +55,7 @@
     "release:check": "python3 scripts/release.py check",
     "release:preview": "python3 scripts/release.py preview",
     "release:changelog": "python3 scripts/release.py changelog",
-    "workflows:check": "node --test scripts/workflow-pins.test.mjs scripts/verification.test.mjs",
+    "workflows:check": "node --test scripts/workflow-pins.test.mjs scripts/verification.test.mjs && python3 -B scripts/audit_report_test.py",
     "verify:preflight": "pnpm run workflows:check && pnpm run types:check && pnpm run format:check && pnpm run release:check --require-git-cliff",
     "verify:backend": "pnpm run rust:clippy && pnpm run rust:clippy:production && cargo test --locked --workspace --exclude activity-log-desktop",
     "verify:desktop": "cargo test --locked -p activity-log-desktop",

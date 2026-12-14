@@ -776,7 +776,13 @@ Release stages the Windows x64 setup, macOS arm64 DMG and app archive, and Linux
 
 Only `publish` requests write access. It rechecks the prepared commit and all seven hashes, pushes the commit and annotated tag atomically with ref leases, then creates or resumes a draft. The tag records the candidate ID and a hash of the verification inputs. Release checks remote sizes and digests before and after publication and downloads assets to hash them if a digest is missing. It never replaces existing assets. Apps see the update only after publication.
 
-If a push, upload or publication reply is lost, rerun **only the failed publish job** in the same run with the original candidate. If main advanced before the push, start from its new green head. If the tag exists and the candidate is lost, use a higher version after review. Never move or reuse the tag. On any mismatch, suspend publication, preserve the last verified release and investigate before repeating the chain from the changed input.
+If a push, upload or publication reply is lost, rerun **only the failed publish job** in the same run with the original verified candidate. It uploads missing files and checks existing ones. If main advanced before the push, start from its new green head.
+
+An interrupted upload can leave a draft asset in a state other than `uploaded`, such as `starter`. Publication stops and retries will keep failing while it remains. The workflow never deletes assets.
+
+1. Pause other writers. Confirm the release is still a draft and match its target, annotated tag, candidate ID and record hash to the original verified run. Compare completed assets with the candidate's sizes and SHA-256 hashes.
+2. Check the failed upload against the asset ID, name, state, size and timestamps. An authorized operator who confirms that the failed upload left an empty placeholder can remove just that placeholder by ID after rechecking the draft status. Never delete published or unverified assets.
+3. Rerun only the failed publish job with the same verified candidate. If anything is uncertain or mismatched, keep publication suspended, preserve the last verified release and investigate. If the tag exists and the candidate is lost or recovery is unsafe, use a higher version after review. Never move or reuse the tag.
 
 Before enabling releases, review who can write drafts, tags, main and workflows. Keep other writers out during publication. A draft can change between the last check and publication. Immutable releases protect assets only after publication. The workflow token is the default and its push skips CI. The optional `RELEASE_PAT` is referenced only in the final production publication step and its push triggers CI. A repository secret can also be requested by other workflows, including modified branch workflows. Review that exposure and any required ruleset bypass separately before authorizing a token.
 
