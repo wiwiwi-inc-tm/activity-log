@@ -336,6 +336,11 @@ fn the_dev_pairing_is_the_dev_scripts() {
     let api_dev = package["scripts"]["api:dev"].as_str().unwrap();
     assert!(api_dev.contains(&format!("PORT={DEV_API_PORT} ")));
     assert!(api_dev.contains("ACTIVITY_LOG_PROFILE=dev"));
+
+    // The proxy sends to the listener's own address: a name may resolve to another one.
+    let proxy = include_str!("../../../dashboard/proxy.conf.mjs");
+    let address = listener(DEV_API_PORT).address;
+    assert!(proxy.contains(&format!("target: 'http://{address}:{DEV_API_PORT}'")));
 }
 
 #[test]

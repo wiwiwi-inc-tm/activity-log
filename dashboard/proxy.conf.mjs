@@ -49,7 +49,10 @@ export function refusalOf(request) {
 
 export default {
   '/api': {
-    target: 'http://localhost:3001',
+    // The API's listener by its address (`listener` in `api/src/lib.rs`), not by name:
+    // `localhost` can resolve to `::1` first, where the API does not listen and another
+    // program may.
+    target: 'http://127.0.0.1:3001',
     secure: false,
     logLevel: 'info',
     // Vite sends a request on unless `bypass` answers a path, and then stops only if the

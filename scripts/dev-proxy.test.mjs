@@ -100,8 +100,19 @@ test('an answer of the API that ends as it should is left to end by itself', () 
   assert.equal(downstream.destroyed, 0)
 })
 
+test('the proxy sends /api to the address the dev API listens on, never to a name', () => {
+  const target = new URL(api.target)
+
+  // `localhost` may resolve to `::1` first, where the API does not listen.
+  assert.equal(target.protocol, 'http:')
+  assert.equal(target.hostname, '127.0.0.1')
+  assert.equal(target.pathname, '/')
+  const { scripts } = JSON.parse(repositoryFile('package.json'))
+  assert.match(scripts['api:dev'], new RegExp(`\\bPORT=${target.port}\\b`))
+})
+
 test('the proxy still sends /api to the dev API, as the browser sent it', () => {
-  assert.equal(api.target, 'http://localhost:3001')
+  assert.equal(api.target, 'http://127.0.0.1:3001')
   // The API judges the browser's own `Host` and `Origin`, and takes no forwarding header.
   assert.equal(api.changeOrigin, undefined)
   assert.equal(api.xfwd, undefined)
