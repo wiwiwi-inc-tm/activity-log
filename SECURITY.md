@@ -14,7 +14,7 @@ are made public.
 
 Report a leaked update signing key, or its password, the same way. There is one key: a new key
 means a new release that everyone installs by hand once
-([README › Update signing](README.md#update-signing)).
+([Release guide › Update signing](RELEASING.md#update-signing)).
 
 Security fixes go to the latest release and to `main`. Older releases are not patched; update to
 the latest one.

@@ -19,7 +19,7 @@ Path-specific rules for `desktop/`. Root [AGENTS.md](../AGENTS.md) applies too.
 - Downloading and installing each need the user's explicit step. A download takes only the offered version, an install only the `ready` one. Other commands are refused (`Off`, `Busy`, `Stale`). Installing may show a system password or elevation prompt
 - The bytes are verified against the one `plugins.updater.pubkey`, with `requireSignedVersion: true`, on download and again on install. No second key
 - `check-update-files` (`cli/src/bin/`) must pass against the staged files: exactly the five platforms, each URL under the release tag's asset prefix (`core/src/update/`) naming its own target's installer, each signature verifying for that version. Release workflow and checker edits keep this
-- Signing with the production key runs only on `main` in the `release` environment. Branch dry runs use a throwaway key ([README.md#update-signing](../README.md#update-signing))
+- Signing with the production key runs only on `main` in the `release` environment. Branch dry runs use a throwaway key ([RELEASING.md#update-signing](../RELEASING.md#update-signing))
 - Logs carry no addresses or signatures. Failures are mapped by variant, never by text
 
 ## Windows installer (`installer/`)

@@ -8,6 +8,7 @@ use tempfile::tempdir;
 
 #[path = "generate_ts_support.rs"]
 mod generate_ts_support;
+mod reference;
 
 use crate::results::{Effect, problem_terms};
 use crate::{Cli, Output, collect_options, range::RangePreset};

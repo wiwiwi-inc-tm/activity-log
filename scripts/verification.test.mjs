@@ -32,6 +32,19 @@ test('the required Linux check runs even on failure and covers every job', () =>
   }
 })
 
+test('preflight checks documentation without generating it', () => {
+  assert.equal(
+    scripts['verify:docs'],
+    'node --test scripts/docs.test.mjs && pnpm run cli:reference:check'
+  )
+  assert.equal(
+    scripts['cli:reference:check'],
+    'cargo test --locked -p cli --bin activity-log tests::reference::'
+  )
+  assert(scripts['verify:preflight'].split(' && ').includes('pnpm run verify:docs'))
+  assert(scripts.verify.startsWith('pnpm run verify:preflight && '))
+})
+
 test('the checked dashboard build uses production inputs without regeneration', () => {
   assert(scripts['verify:dashboard'].endsWith('pnpm run dashboard:build:checked'))
   assert.equal(scripts['dashboard:build:checked'], 'pnpm --dir dashboard run build:tauri')

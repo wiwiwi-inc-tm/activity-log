@@ -55,16 +55,17 @@ Domain words: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). The p
 ## Generated files
 
 - Run `pnpm types:generate` and commit its output after changing anything the generator reads: DTO types, `core/src/ts/` constants (`COLLECT_MAX_DAYS`, `BACKEND_ERROR_KINDS`, `SOURCES`), command and event names in `core/src/ipc/` and `core/src/menu/`, and `RuntimeMessage::EVENTS`. `pnpm types:check` compares only `dashboard/src/app/generated/activity.ts` and `index.ts`. Never hand-merge generated output
+- Run `pnpm cli:reference:generate` and commit `cli/reference.md` after changing public CLI help
 - `desktop/gen/` is Tauri output: never hand-edit it, and keep it ignored
 - A file a check compares byte for byte is pinned `eol=lf` in `.gitattributes`. Add each new one there
 
 ## Scripts, verification, CI
 
 - Use namespaced root scripts (`api:`, `cli:`, `core:`, `desktop:`, `dashboard:`, `release:`, `types:`, `verify`), never vague `start`, `build` or `collect`
-- Run `pnpm verify` before calling a change done. If you cannot, say so in the handoff. Groups and setup: [README.md#verification](README.md#verification)
+- Run `pnpm verify` before calling a change done. If you cannot, say so in the handoff. Groups and setup: [CONTRIBUTING.md#verification](CONTRIBUTING.md#verification)
 - Run `gh workflow run windows.yml --ref <branch>` before finishing changes to Windows-gated code, file and path handling, the desktop crate or the secret store. Run `macos.yml` for macOS or Keychain changes. `pnpm win:check` in `nix develop .#windows` compile-checks Windows locally
-- Pin every remote workflow action to a full commit with a same-line `# vX.Y.Z` comment, one commit per repository (`pnpm workflows:check`, which runs this and further workflow checks; see [README.md#verification](README.md#verification)). Checkout, Node, pnpm and artifact actions run on Node 24. Release artifact downloads fail on a digest mismatch. Rustup and both Nix shells read `rust-toolchain.toml`; keep the Windows cross target
-- `Cargo.toml` owns the version. Only the Release workflow creates release tags. The release procedure is in [README.md#releases](README.md#releases)
+- Pin every remote workflow action to a full commit with a same-line `# vX.Y.Z` comment, one commit per repository (`pnpm workflows:check`, which runs this and further workflow checks; see [CONTRIBUTING.md#verification](CONTRIBUTING.md#verification)). Checkout, Node, pnpm and artifact actions run on Node 24. Release artifact downloads fail on a digest mismatch. Rustup and both Nix shells read `rust-toolchain.toml`; keep the Windows cross target
+- `Cargo.toml` owns the version. Only the Release workflow creates release tags. The release procedure is in [RELEASING.md#releases](RELEASING.md#releases)
 
 ## Changes and docs
 
