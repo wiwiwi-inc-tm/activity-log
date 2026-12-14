@@ -14,10 +14,13 @@ use activity_log_core::runtime::{
 use rocket::{http::Status, local::asynchronous::Client};
 use tokio::sync::Notify;
 
-use crate::{build_rocket_with, spawner};
+use crate::{
+    spawner,
+    testing::{LOGS, local, served},
+};
 
 /// Settles every planned connection with no entries.
-async fn settle(plans: Vec<(ConnectionId, Plan)>) -> RunReport {
+pub(crate) async fn settle(plans: Vec<(ConnectionId, Plan)>) -> RunReport {
     let mut slots = Vec::new();
     for (id, plan) in plans {
         let slot = match plan {
@@ -35,7 +38,7 @@ async fn settle(plans: Vec<(ConnectionId, Plan)>) -> RunReport {
     RunReport { slots }
 }
 
-fn fixture_providers() -> Vec<ProviderInfo> {
+pub(crate) fn fixture_providers() -> Vec<ProviderInfo> {
     vec![
         ProviderInfo {
             connection: ConnectionId::new(Source::Git, "default"),
@@ -95,17 +98,14 @@ async fn client(collector: Collector) -> Client {
 
 async fn client_for(collector: Collector, surface: FixSurface, os: SupportedOs) -> Client {
     let host = Host::with_collector(collector, fixture_providers(), spawner(), surface, os);
-    Client::tracked(build_rocket_with(host, false))
-        .await
-        .unwrap()
+    Client::tracked(served(host)).await.unwrap()
 }
 
 async fn post_collect<'a>(
     client: &'a Client,
     body: &'a str,
 ) -> rocket::local::asynchronous::LocalResponse<'a> {
-    client
-        .post("/api/collect")
+    local(client.post("/api/collect"))
         .header(rocket::http::ContentType::JSON)
         .body(body)
         .dispatch()
@@ -124,7 +124,7 @@ async fn error_with_status(
 /// Asks for the activity until it answers `status`.
 async fn activity_with_status(client: &Client, status: Status) -> serde_json::Value {
     for _ in 0..50 {
-        let response = client.get("/api/activity").dispatch().await;
+        let response = local(client.get("/api/activity")).dispatch().await;
         if response.status() == status {
             return response.into_json().await.unwrap();
         }
@@ -137,7 +137,7 @@ async fn activity_with_status(client: &Client, status: Status) -> serde_json::Va
 async fn returns_503_without_cache() {
     let client = client(collector_ok()).await;
 
-    let response = client.get("/api/activity").dispatch().await;
+    let response = local(client.get("/api/activity")).dispatch().await;
     let error = error_with_status(response, Status::ServiceUnavailable).await;
     assert_eq!(error.kind, BackendErrorKind::NoData);
 }
@@ -154,9 +154,7 @@ async fn a_collect_with_nothing_to_show_has_no_data() {
         activity_log_core::provider::current_os(),
     );
     host.shutdown();
-    let client = Client::tracked(build_rocket_with(host, false))
-        .await
-        .unwrap();
+    let client = Client::tracked(served(host)).await.unwrap();
 
     let response = post_collect(&client, MARCH_FIRST_WEEK).await;
 
@@ -261,7 +259,7 @@ async fn answers_rocket_makes_itself_are_backend_errors() {
     let error = error_with_status(other_shape, Status::UnprocessableEntity).await;
     assert_eq!(error.kind, BackendErrorKind::InvalidRequest);
 
-    let unknown = client.get("/api/nothing-here").dispatch().await;
+    let unknown = local(client.get("/api/nothing-here")).dispatch().await;
     let error = error_with_status(unknown, Status::NotFound).await;
     assert_eq!(error.kind, BackendErrorKind::NotFound);
 }
@@ -295,7 +293,7 @@ async fn post_collect_passes_the_exact_range_to_the_collector() {
 async fn returns_provider_statuses() {
     let client = client(collector_ok()).await;
 
-    let response = client.get("/api/providers").dispatch().await;
+    let response = local(client.get("/api/providers")).dispatch().await;
     assert_eq!(response.status(), Status::Ok);
 
     let body: serde_json::Value =
@@ -311,6 +309,7 @@ async fn returns_provider_statuses() {
 
 #[rocket::async_test]
 async fn logs_can_be_read_and_cleared() {
+    let _logs = LOGS.lock().await;
     let client = client(collector_ok()).await;
     activity_log_core::diagnostics::warn("tests", "logs_can_be_read_and_cleared");
     // The log is shared with the tests running alongside, so only this test's line counts.
@@ -320,14 +319,13 @@ async fn logs_can_be_read_and_cleared() {
             .any(|entry| entry.message == "logs_can_be_read_and_cleared")
     };
 
-    let response = client.get("/api/logs").dispatch().await;
+    let response = local(client.get("/api/logs")).dispatch().await;
     assert_eq!(response.status(), Status::Ok);
     assert!(logged(response.into_json().await.expect("logs json")));
 
-    let response = client.delete("/api/logs").dispatch().await;
+    let response = local(client.delete("/api/logs")).dispatch().await;
     assert_eq!(response.status(), Status::NoContent);
-    let body: LogsResponse = client
-        .get("/api/logs")
+    let body: LogsResponse = local(client.get("/api/logs"))
         .dispatch()
         .await
         .into_json()
@@ -340,8 +338,7 @@ async fn post_export<'a>(
     client: &'a Client,
     body: &'a str,
 ) -> rocket::local::asynchronous::LocalResponse<'a> {
-    client
-        .post("/api/export")
+    local(client.post("/api/export"))
         .header(rocket::http::ContentType::JSON)
         .body(body)
         .dispatch()
@@ -521,15 +518,11 @@ async fn recheck_answers_with_the_connection_checking_and_404_for_an_unknown_one
         ConnectionLocation::Local,
         ConnectionValues::default(),
     );
-    let client = Client::tracked(build_rocket_with(
-        Host::fixed(&[calendar], spawner()),
-        false,
-    ))
-    .await
-    .unwrap();
+    let client = Client::tracked(served(Host::fixed(&[calendar], spawner())))
+        .await
+        .unwrap();
 
-    let response = client
-        .post("/api/connections/recheck")
+    let response = local(client.post("/api/connections/recheck"))
         .header(rocket::http::ContentType::JSON)
         .body(r#"{"source":"calendar","name":"team"}"#)
         .dispatch()
@@ -539,8 +532,7 @@ async fn recheck_answers_with_the_connection_checking_and_404_for_an_unknown_one
     assert_eq!(body["providers"][0]["status"], "checking");
     assert!(body["providers"][0].get("fixAction").is_none());
     // The answer as before, plus the stamp of the providers it installed.
-    let state: serde_json::Value = client
-        .get("/api/runtime-state")
+    let state: serde_json::Value = local(client.get("/api/runtime-state"))
         .dispatch()
         .await
         .into_json()
@@ -550,8 +542,7 @@ async fn recheck_answers_with_the_connection_checking_and_404_for_an_unknown_one
     assert_eq!(body["stamp"]["authority"], state["providers"]["authority"]);
     assert!(body["stamp"]["revision"].as_u64() <= state["providers"]["revision"].as_u64());
 
-    let response = client
-        .post("/api/connections/recheck")
+    let response = local(client.post("/api/connections/recheck"))
         .header(rocket::http::ContentType::JSON)
         .body(r#"{"source":"calendar","name":"other"}"#)
         .dispatch()
@@ -590,13 +581,10 @@ async fn a_request_sees_a_config_file_changed_since_the_last_one() {
         FixSurface::Web,
     )
     .unwrap();
-    let client = Client::tracked(build_rocket_with(host, false))
-        .await
-        .unwrap();
+    let client = Client::tracked(served(host)).await.unwrap();
 
     std::fs::write(&path, "[[calendar]]\nlabel = \"Team\"\n").unwrap();
-    let body: serde_json::Value = client
-        .get("/api/providers")
+    let body: serde_json::Value = local(client.get("/api/providers"))
         .dispatch()
         .await
         .into_json()
@@ -610,7 +598,7 @@ async fn a_request_sees_a_config_file_changed_since_the_last_one() {
 async fn the_runtime_state_answers_both_parts_of_one_host() {
     let client = client(collector_ok()).await;
 
-    let response = client.get("/api/runtime-state").dispatch().await;
+    let response = local(client.get("/api/runtime-state")).dispatch().await;
     assert_eq!(
         response.status(),
         Status::Ok,
@@ -639,8 +627,7 @@ async fn a_collect_answers_its_log_as_before_with_the_stamp_of_the_state_it_inst
         .into_json()
         .await
         .unwrap();
-    let state: serde_json::Value = client
-        .get("/api/runtime-state")
+    let state: serde_json::Value = local(client.get("/api/runtime-state"))
         .dispatch()
         .await
         .into_json()
@@ -669,12 +656,9 @@ async fn a_recheck_after_shutdown_is_internal_not_not_found() {
     );
     let host = Host::fixed(&[calendar], spawner());
     host.shutdown();
-    let client = Client::tracked(build_rocket_with(host, false))
-        .await
-        .unwrap();
+    let client = Client::tracked(served(host)).await.unwrap();
 
-    let response = client
-        .post("/api/connections/recheck")
+    let response = local(client.post("/api/connections/recheck"))
         .header(rocket::http::ContentType::JSON)
         .body(r#"{"source":"calendar","name":"team"}"#)
         .dispatch()
@@ -690,8 +674,7 @@ async fn a_recheck_after_shutdown_is_internal_not_not_found() {
 async fn a_collect_sent_as_plain_text_matches_no_route() {
     let client = client(collector_ok()).await;
 
-    let response = client
-        .post("/api/collect")
+    let response = local(client.post("/api/collect"))
         .header(rocket::http::ContentType::Plain)
         .body(MARCH_FIRST_WEEK)
         .dispatch()
@@ -718,7 +701,7 @@ struct Sent {
 
 impl<'a> Events<'a> {
     async fn open(client: &'a Client) -> Events<'a> {
-        let response = client.get("/api/events").dispatch().await;
+        let response = local(client.get("/api/events")).dispatch().await;
         assert_eq!(response.status(), Status::Ok);
         assert_eq!(
             response.content_type(),
@@ -841,15 +824,13 @@ async fn providers_and_events_only_publish_native_actions_for_a_desktop_host() {
         let mut fresh = Events::open(&client).await;
         let full = fresh.next().await.unwrap();
         assert_eq!(full.event, "state");
-        let base: serde_json::Value = client
-            .get("/api/providers")
+        let base: serde_json::Value = local(client.get("/api/providers"))
             .dispatch()
             .await
             .into_json()
             .await
             .unwrap();
-        let state: serde_json::Value = client
-            .get("/api/runtime-state")
+        let state: serde_json::Value = local(client.get("/api/runtime-state"))
             .dispatch()
             .await
             .into_json()
@@ -896,8 +877,7 @@ async fn the_event_stream_starts_with_both_parts_of_one_host_also_before_any_col
         state["activity"]["authority"],
         state["providers"]["authority"]
     );
-    let read: serde_json::Value = client
-        .get("/api/runtime-state")
+    let read: serde_json::Value = local(client.get("/api/runtime-state"))
         .dispatch()
         .await
         .into_json()
@@ -949,9 +929,7 @@ async fn client_at(path: &std::path::Path) -> Client {
         FixSurface::Web,
     )
     .unwrap();
-    Client::tracked(build_rocket_with(host, false))
-        .await
-        .unwrap()
+    Client::tracked(served(host)).await.unwrap()
 }
 
 /// A config reload changes the authority: an open stream gets one `state` with it, keeps

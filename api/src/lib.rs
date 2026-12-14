@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{net::Ipv4Addr, path::Path, sync::Arc};
 
 use activity_log_core::{
     diagnostics,
@@ -8,6 +8,7 @@ use activity_log_core::{
         CollectionFailedResponse, ConnectionId, ExportFile, ExportRequest, LogsResponse,
         ProvidersResponse, RecheckAnswer, RuntimeState, ShownActivity,
     },
+    profile::{self, Profile},
     runtime::{
         BadConfig, FixSurface, Forwarder, Host, PING_INTERVAL, RunSpawner, RuntimeMessage,
         answer_collect, answer_recheck,
@@ -16,7 +17,7 @@ use activity_log_core::{
     vault::{FrontEnd, Secrets},
 };
 use rocket::{
-    Build, Data, Request, Rocket, Shutdown, State, catch,
+    Build, Config, Data, Request, Rocket, Shutdown, State, catch,
     data::ByteUnit,
     delete,
     fairing::AdHoc,
@@ -29,6 +30,12 @@ use rocket::{
     },
     serde::json::Json,
 };
+
+use crate::local_caller::{LocalCaller, refusal_of};
+
+mod local_caller;
+#[cfg(test)]
+mod testing;
 
 /// A route's answer: its body with its status, or a `BackendError` with the status of its kind.
 /// Rocket serializes either; a body that would not serialize answers 500, never a panic.
@@ -49,6 +56,7 @@ fn status_of(kind: BackendErrorKind) -> Status {
         | BackendErrorKind::SecretStoreRefused => Status::ServiceUnavailable,
         BackendErrorKind::InvalidRequest => Status::BadRequest,
         BackendErrorKind::NotFound => Status::NotFound,
+        BackendErrorKind::Forbidden => Status::Forbidden,
         BackendErrorKind::AlreadyExists | BackendErrorKind::Conflict => Status::Conflict,
         BackendErrorKind::TooLarge => Status::PayloadTooLarge,
         BackendErrorKind::NoLocation
@@ -89,18 +97,18 @@ fn activity_response(state: ActivityState) -> Answer<ActivityBody> {
     }
 }
 
-// Each request first installs a config file changed since the last look, as the timer does
-// between requests.
+// Every route checks `LocalCaller` before decoding its payload or touching host state.
+// An accepted request then installs any config change, as the timer does between requests.
 
 #[get("/api/activity")]
-async fn get_activity(host: &State<Host>) -> Answer<ActivityBody> {
+async fn get_activity(_caller: LocalCaller, host: &State<Host>) -> Answer<ActivityBody> {
     host.reload_if_changed().await;
     activity_response(host.activity())
 }
 
 /// Both parts of the host's state as one coherent pair, with their stamps.
 #[get("/api/runtime-state")]
-async fn get_runtime_state(host: &State<Host>) -> Json<RuntimeState> {
+async fn get_runtime_state(_caller: LocalCaller, host: &State<Host>) -> Json<RuntimeState> {
     host.reload_if_changed().await;
     Json(host.runtime_state())
 }
@@ -111,7 +119,7 @@ async fn get_runtime_state(host: &State<Host>) -> Json<RuntimeState> {
 /// it gets the latest of each. The stream ends when the server or the host shuts down. It does
 /// not reload the config itself; the watcher does.
 #[get("/api/events")]
-fn get_events(host: &State<Host>, mut shutdown: Shutdown) -> EventStream![] {
+fn get_events(_caller: LocalCaller, host: &State<Host>, mut shutdown: Shutdown) -> EventStream![] {
     let mut feed = host.feed();
     let stream = EventStream! {
         let mut forwarder = Forwarder::default();
@@ -155,14 +163,18 @@ enum Next {
 }
 
 #[get("/api/providers")]
-async fn get_providers(host: &State<Host>) -> Json<ProvidersResponse> {
+async fn get_providers(_caller: LocalCaller, host: &State<Host>) -> Json<ProvidersResponse> {
     host.reload_if_changed().await;
     Json(host.providers_response())
 }
 
 /// Starts the collection and answers at once; `GET /api/activity` shows it filling up.
 #[post("/api/collect", format = "json", data = "<request>")]
-async fn post_collect(host: &State<Host>, request: Json<CollectRequest>) -> Answer<CollectAnswer> {
+async fn post_collect(
+    _caller: LocalCaller,
+    host: &State<Host>,
+    request: Json<CollectRequest>,
+) -> Answer<CollectAnswer> {
     host.reload_if_changed().await;
     match answer_collect(host, &request) {
         Ok(answer) => {
@@ -180,7 +192,11 @@ async fn post_collect(host: &State<Host>, request: Json<CollectRequest>) -> Answ
 /// Answers with the sources, this one checking, or 404 for a connection the server does not
 /// have.
 #[post("/api/connections/recheck", format = "json", data = "<request>")]
-async fn post_recheck(host: &State<Host>, request: Json<ConnectionId>) -> Answer<RecheckAnswer> {
+async fn post_recheck(
+    _caller: LocalCaller,
+    host: &State<Host>,
+    request: Json<ConnectionId>,
+) -> Answer<RecheckAnswer> {
     host.reload_if_changed().await;
     answer(Status::Ok, answer_recheck(host, &request))
 }
@@ -191,7 +207,7 @@ const EXPORT_LIMIT: ByteUnit = ByteUnit::Mebibyte(64);
 
 /// The entries the dashboard shows as a file for the browser to download.
 #[post("/api/export", format = "json", data = "<body>")]
-async fn post_export(body: Data<'_>) -> Answer<ExportFile> {
+async fn post_export(_caller: LocalCaller, body: Data<'_>) -> Answer<ExportFile> {
     let body = match body.open(EXPORT_LIMIT).into_bytes().await {
         Ok(body) if body.is_complete() => body.into_inner(),
         Ok(_) => {
@@ -221,29 +237,34 @@ async fn post_export(body: Data<'_>) -> Answer<ExportFile> {
 }
 
 #[get("/api/logs")]
-fn get_logs() -> Json<LogsResponse> {
+fn get_logs(_caller: LocalCaller) -> Json<LogsResponse> {
     Json(LogsResponse {
         entries: diagnostics::entries(),
     })
 }
 
 #[delete("/api/logs")]
-fn delete_logs() -> Status {
+fn delete_logs(_caller: LocalCaller) -> Status {
     diagnostics::clear();
     Status::NoContent
 }
 
-/// Every answer Rocket makes itself (an unknown route, a body that is no JSON or not the
-/// route's request, a panic) is a `BackendError` too, with Rocket's status.
+/// Every answer Rocket makes itself (a caller the guard refused, an unknown route, a body that
+/// is no JSON or not the route's request, a panic) is a `BackendError` too, with Rocket's
+/// status. A refusal says why in fixed words, never with anything the request sent.
 #[catch(default)]
-fn catch_default(status: Status, _request: &Request) -> status::Custom<Json<BackendError>> {
+fn catch_default(status: Status, request: &Request) -> status::Custom<Json<BackendError>> {
     let kind = match status.code {
+        403 => BackendErrorKind::Forbidden,
         404 => BackendErrorKind::NotFound,
         413 => BackendErrorKind::TooLarge,
         400 | 415 | 422 => BackendErrorKind::InvalidRequest,
         _ => BackendErrorKind::Internal,
     };
-    let message = format!("{} {}", status.code, status.reason_lossy());
+    let message = match refusal_of(request) {
+        Some(refusal) if status == Status::Forbidden => refusal.message().to_string(),
+        _ => format!("{} {}", status.code, status.reason_lossy()),
+    };
     status::Custom(status, Json(BackendError::new(kind, message)))
 }
 
@@ -263,7 +284,7 @@ pub async fn build_rocket(config: Option<&Path>) -> anyhow::Result<Rocket<Build>
     // The one place the server builds its stores of the key.
     let secrets = Secrets::api(path.as_deref());
     let host = Host::start(path, spawner(), BadConfig::Fail, secrets, FixSurface::Web)?;
-    Ok(build_rocket_with(host, true))
+    Ok(build_rocket_with(host, profile::current(), true))
 }
 
 /// Runs host work on Rocket's runtime.
@@ -273,9 +294,26 @@ pub fn spawner() -> RunSpawner {
     })
 }
 
-pub fn build_rocket_with(host: Host, start_initial_collection: bool) -> Rocket<Build> {
+/// The server's listener: this machine only, on `port`. No header stands in for the address a
+/// request came from.
+pub fn listener(port: u16) -> Config {
+    Config {
+        address: Ipv4Addr::LOCALHOST.into(),
+        port,
+        ip_header: None,
+        ..Config::default()
+    }
+}
+
+/// `profile` decides whether the dev dashboard's proxy may call (`local_caller`).
+pub fn build_rocket_with(
+    host: Host,
+    profile: Profile,
+    start_initial_collection: bool,
+) -> Rocket<Build> {
     rocket::build()
         .manage(host)
+        .manage(profile)
         .mount(
             "/",
             rocket::routes![

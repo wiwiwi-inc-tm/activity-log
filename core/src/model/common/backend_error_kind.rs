@@ -28,6 +28,10 @@ pub enum BackendErrorKind {
     BadConfig,
     /// The request is larger than the backend reads.
     TooLarge,
+    /// The API server answers only this machine's own requests, and this is none: it was sent
+    /// from elsewhere, addressed to another name or port, or by a page of another origin.
+    /// Sending it again fails the same way.
+    Forbidden,
     /// There is no secure store to seal a new secret with here (the desktop app without a
     /// keychain or keyring service); nothing was saved. Setting one up helps, trying again
     /// does not.

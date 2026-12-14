@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use activity_log_api::build_rocket;
+use activity_log_api::{build_rocket, listener};
 
 #[rocket::main]
 async fn main() -> anyhow::Result<()> {
@@ -17,10 +17,7 @@ async fn main() -> anyhow::Result<()> {
 
     build_rocket(config.as_deref())
         .await?
-        .configure(rocket::Config {
-            port,
-            ..rocket::Config::default()
-        })
+        .configure(listener(port))
         .launch()
         .await?;
 

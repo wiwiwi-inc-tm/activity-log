@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "ng serve",
-    "dev": "ng serve --port 3200",
+    "dev": "ng serve",
     "dev:tauri": "ng serve --port 3200 --host 0.0.0.0",
     "build": "ng build",
     "build:tauri": "ng build --configuration production",

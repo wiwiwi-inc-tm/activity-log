@@ -27,6 +27,8 @@ const CONNECT_AGAIN: Readonly<Record<BackendFailureKind, boolean>> = {
   busy: true,
   noData: true,
   invalidRequest: false,
+  // The API answers this machine's own requests only; asking again is refused the same way.
+  forbidden: false,
   notFound: false,
   unsupported: false,
   alreadyExists: false,

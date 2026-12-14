@@ -180,6 +180,16 @@ describe('PushStateSource', () => {
     expect(streams.opened).toHaveLength(1)
   })
 
+  it('gives up at once on a stream the API refuses this caller', () => {
+    const { streams, statuses } = setup()
+    const refused = new BackendFailure('forbidden', 'This server only answers this computer')
+
+    streams.latest().handlers.lost(refused)
+
+    expect(statuses.at(-1)).toMatchObject({ kind: 'failed', cause: { kind: 'refused' } })
+    expect(streams.opened).toHaveLength(1)
+  })
+
   it('counts a stream without its pair in time as lost', async () => {
     const { streams, statuses } = setup()
 

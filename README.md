@@ -614,6 +614,10 @@ activity-log config skip-import                   # give up importing 0.0.7's se
 
 Start the Rocket HTTP API alone with `cargo run --release -p api` (default port `3000`, override with `PORT`). For development, `pnpm api:start` runs it on the dev profile, and `pnpm dev` alongside the Angular dev server (API on `3001`, dashboard on `3200` with `/api` proxied and SSE streaming preserved). The API is local and collection-only; configuration edits stay in the desktop app and CLI.
 
+The API listens on `127.0.0.1` and accepts only local connections. Use `localhost`, `127.0.0.1` or `[::1]` in the `Host` header with the API's port. HTTP/2 clients must send `Host` alongside `:authority`. The dev API on `3001` also accepts the local dashboard proxy on `3200`.
+
+If a request supplies an `Origin`, it must match the addressed HTTP origin. Local programs such as `curl` can omit it. Changes without an origin are refused when browser metadata indicates another site. A rejected caller receives `403` (`forbidden`) on a matched route before the handler runs. These checks do not authenticate local programs. They apply to the headers Rocket exposes, which exclude non-UTF-8 values.
+
 | Method & Route                  | Description                                                                                                                    |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /api/events`               | Server-sent events (`text/event-stream`) pushing live host state; see below                                                    |
@@ -640,7 +644,7 @@ Clients follow collection progress and source changes through `GET /api/events` 
 
 ### Error responses
 
-Every API error returns `{ "kind", "error" }`, where `error` is human-readable and `kind` is one of the typed `BackendErrorKind` values (`noData`, `invalidRequest`, `notFound`, `alreadyExists`, `busy`, `conflict`, `noLocation`, `unprotectable`, `badConfig`, `tooLarge`, `secretStoreUnavailable`, `secretStoreRefused`, `internal`).
+Every API error returns `{ "kind", "error" }`, where `error` is human-readable and `kind` is one of the typed `BackendErrorKind` values (`noData`, `invalidRequest`, `notFound`, `alreadyExists`, `busy`, `conflict`, `noLocation`, `unprotectable`, `badConfig`, `tooLarge`, `forbidden`, `secretStoreUnavailable`, `secretStoreRefused`, `internal`).
 
 ## Development
 
