@@ -616,7 +616,11 @@ Start the Rocket HTTP API alone with `cargo run --release -p api` (default port 
 
 The API listens on `127.0.0.1` and accepts only local connections. Use `localhost`, `127.0.0.1` or `[::1]` in the `Host` header with the API's port. HTTP/2 clients must send `Host` alongside `:authority`. The dev API on `3001` also accepts the local dashboard proxy on `3200`, which forwards to `127.0.0.1:3001`.
 
-If a request supplies an `Origin`, it must match the addressed HTTP origin. Local programs such as `curl` can omit it. Changes without an origin are refused when browser metadata indicates another site. A rejected caller receives `403` (`forbidden`) on a matched route before the handler runs. These checks do not authenticate local programs. They apply to the headers Rocket exposes, which exclude non-UTF-8 values. A tunnel, port forward or reverse proxy that reconnects over loopback makes a remote request arrive as a local one; neither the API nor the dev proxy can tell such a request apart.
+The API checks the headers Rocket passes to it. A visible `Origin` must match the addressed HTTP origin. Local programs such as `curl` can omit it. Changes without an origin are refused when browser fetch metadata indicates another site. A rejected caller receives `403` (`forbidden`) on a matched route before the handler runs.
+
+**Direct loopback exception.** Rocket drops header values that are invalid UTF-8 before running the guard. This limits rejection of malformed and duplicate headers on the wire. For example, a second `Host` with invalid UTF-8 can go unnoticed. An unreadable `Origin` or `Sec-Fetch-Site` counts as absent. A local program can already omit those headers. Browser scripts cannot set these browser-controlled headers, and the development proxy checks the original `Host` and `Origin` values before forwarding.
+
+The API checks the actual socket peer. Avoid exposing it through tunnels, port forwards or reverse proxies. A relay that reconnects over loopback makes remote traffic look local. These checks do not authenticate local programs.
 
 | Method & Route                  | Description                                                                                                                    |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |

@@ -155,6 +155,10 @@ test('a request for another name or port is refused', () => {
     [' localhost:3200'],
     ['localhost:3200', 'localhost:3200'],
     ['localhost:3200', 'evil.example:3200'],
+    // Node hands on a value that is no UTF-8 as Latin-1 text: a second `Host` stays a second
+    // one here, where Rocket would drop it unseen.
+    ['localhost:3200', '\u00ff'],
+    ['\u00ff', 'localhost:3200'],
   ]) {
     assertRefused(asked({ host }), JSON.stringify(host))
   }
@@ -179,6 +183,10 @@ test('an Origin that is not one origin is refused here, typed, without a throw',
     ['http://localhost:3200ÿ'],
     ['http://localhost:3200', 'http://localhost:3200'],
     ['http://localhost:3200', 'http://evil.example'],
+    // An `Origin` that is no UTF-8, alone or beside this dev server's own: Rocket would not
+    // see it, so it is refused before it is sent on.
+    ['\u00ff'],
+    ['http://localhost:3200', '\u00ff'],
   ]) {
     assertRefused(asked({ origin }), JSON.stringify(origin))
   }

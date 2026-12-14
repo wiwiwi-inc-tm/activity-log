@@ -457,6 +457,13 @@ async fn a_refused_collect_starts_no_collection() {
     let response = collect().header(origin(ANOTHER_ORIGIN)).dispatch().await;
     refused(response, Refusal::Origin).await;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    // A browser that sends no `Origin` still says another site asked.
+    let response = collect()
+        .header(Header::new("Sec-Fetch-Site", "cross-site"))
+        .dispatch()
+        .await;
+    refused(response, Refusal::CrossSite).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let activity = local(client.get("/api/activity")).dispatch().await;
     assert_eq!(activity.status(), Status::ServiceUnavailable);
 
@@ -667,6 +674,10 @@ struct Listening {
 }
 
 async fn listening() -> Listening {
+    listening_to(Host::fixed(&[], spawner())).await
+}
+
+async fn listening_to(host: Host) -> Listening {
     let (sent, bound) = tokio::sync::oneshot::channel();
     let config = rocket::Config {
         shutdown: rocket::config::Shutdown {
@@ -677,7 +688,7 @@ async fn listening() -> Listening {
         // Any free port: the guard reads the one that was bound.
         ..listener(0)
     };
-    let rocket = served(Host::fixed(&[], spawner()))
+    let rocket = served(host)
         .configure(config)
         .attach(AdHoc::on_liftoff("bound port", move |rocket| {
             Box::pin(async move {
@@ -703,6 +714,22 @@ fn get(path: &str, version: &str, headers: &[Vec<u8>]) -> Vec<u8> {
         request.extend_from_slice(b"\r\n");
     }
     request.extend_from_slice(b"Connection: close\r\n\r\n");
+    request
+}
+
+/// A collect as its bytes, each header as written.
+fn post_collect(headers: &[Vec<u8>]) -> Vec<u8> {
+    let length = MARCH_FIRST_WEEK.len();
+    let mut request = b"POST /api/collect HTTP/1.1\r\n".to_vec();
+    for header in headers {
+        request.extend_from_slice(header);
+        request.extend_from_slice(b"\r\n");
+    }
+    request.extend_from_slice(
+        format!("Content-Type: application/json\r\nContent-Length: {length}\r\n").as_bytes(),
+    );
+    request.extend_from_slice(b"Connection: close\r\n\r\n");
+    request.extend_from_slice(MARCH_FIRST_WEEK.as_bytes());
     request
 }
 
@@ -800,6 +827,96 @@ async fn a_second_host_that_is_no_utf8_is_not_seen() {
     );
 
     assert_eq!(status(port, request).await, 200);
+    server.shutdown.notify();
+}
+
+/// Where the guard's promise ends on a direct connection: Rocket drops a header whose value is
+/// no UTF-8 before any guard runs, so the guard judges the request as if that header was not
+/// sent. What it does see it still judges, and a browser that says another site asked is
+/// refused without any `Origin`. No browser writes such a header, the dev proxy refuses one
+/// (`scripts/dev-proxy.test.mjs`), and a caller on another machine is refused by its peer
+/// before any header is read: what is left is a program on this machine, which the guard
+/// never kept out.
+#[rocket::async_test]
+async fn an_origin_that_is_no_utf8_is_judged_as_not_sent() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let collector: Collector = {
+        let (calls, started) = (calls.clone(), started.clone());
+        Arc::new(move |_options, plans, _progress| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            started.notify_one();
+            Box::pin(async move { settle(plans).await })
+        })
+    };
+    let server = listening_to(Host::with_collector(
+        collector,
+        fixture_providers(),
+        spawner(),
+        FixSurface::Web,
+        current_os(),
+    ))
+    .await;
+    let port = server.port;
+    let here = host(&format!("localhost:{port}"));
+    let own_page = format!("Origin: http://localhost:{port}").into_bytes();
+    let another_page = format!("Origin: {ANOTHER_ORIGIN}").into_bytes();
+    let unreadable = b"Origin: \xff".to_vec();
+    let another_site = b"Sec-Fetch-Site: cross-site".to_vec();
+    let providers = "/api/providers";
+
+    // A read: the unreadable `Origin` is not seen, alone or beside the server's own.
+    for headers in [
+        vec![here.clone(), unreadable.clone()],
+        vec![here.clone(), own_page.clone(), unreadable.clone()],
+        vec![here.clone(), unreadable.clone(), own_page.clone()],
+    ] {
+        let request = get(providers, "1.1", &headers);
+        assert_eq!(status(port, request).await, 200, "{headers:?}");
+    }
+    // The `Origin` that is seen is judged as ever, and so are two that are seen.
+    for headers in [
+        vec![here.clone(), another_page.clone(), unreadable.clone()],
+        vec![here.clone(), unreadable.clone(), another_page.clone()],
+        vec![
+            here.clone(),
+            own_page.clone(),
+            unreadable.clone(),
+            own_page.clone(),
+        ],
+    ] {
+        let request = get(providers, "1.1", &headers);
+        assert_eq!(status(port, request).await, 403, "{headers:?}");
+    }
+
+    // A change: refused, and nothing collected, where another page is seen or the browser says
+    // another site asked, whatever else is unreadable.
+    for headers in [
+        vec![here.clone(), another_page.clone(), unreadable.clone()],
+        vec![here.clone(), unreadable.clone(), another_site.clone()],
+        vec![here.clone(), another_site.clone()],
+    ] {
+        assert_eq!(
+            status(port, post_collect(&headers)).await,
+            403,
+            "{headers:?}"
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // The deviation: with nothing else to judge by, a change whose only `Origin` is unreadable
+    // is a program's on this machine, as one without `Origin` is, and is taken.
+    let taken = status(port, post_collect(&[here.clone(), unreadable.clone()])).await;
+    assert!(matches!(taken, 200 | 202));
+    tokio::time::timeout(Duration::from_secs(30), started.notified())
+        .await
+        .expect("the collection starts");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // Fetch metadata that is unreadable is not seen either.
+    let unreadable_site = b"Sec-Fetch-Site: \xff".to_vec();
+    let taken = status(port, post_collect(&[here, unreadable_site])).await;
+    assert!(matches!(taken, 200 | 202));
+
     server.shutdown.notify();
 }
 
