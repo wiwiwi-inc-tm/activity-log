@@ -636,6 +636,8 @@ mod linux {
             folder.read_owner_only("config.toml").unwrap(),
             Some(OwnerOnly::Exposed)
         ));
+        // Give CI a separate record after the assertions, even when libtest prefixes the test name.
+        println!("\nlinux_acl_euid={}", rustix::process::geteuid().as_raw());
     }
 
     fn mode(path: &std::path::Path) -> u32 {
