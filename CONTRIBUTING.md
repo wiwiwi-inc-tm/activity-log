@@ -13,9 +13,10 @@ scarce part: a focused change with evidence gets in much faster than a large one
 
 ## The rules live in AGENTS.md
 
-[`AGENTS.md`](AGENTS.md) (also `CLAUDE.md`) is the one place for the architecture and the code
-rules, for people and coding agents alike: where each piece lives, the Rust and Angular rules, and
-the code quality bar a review holds every change to. Read the parts your change touches. In short:
+[`AGENTS.md`](AGENTS.md) (also `CLAUDE.md`) holds the code rules for people and coding agents
+alike: the Rust rules and the code quality bar a review holds every change to. `core/`, `desktop/`
+and `dashboard/` each have their own `AGENTS.md`. Read the root and the file for each folder your
+change touches. In short:
 the backend contract is owned by Rust and generated for the dashboard, cases are told apart by types
 and never by text, and a change updates the docs it makes wrong. Domain words are in
 [`CONTEXT.md`](CONTEXT.md).
