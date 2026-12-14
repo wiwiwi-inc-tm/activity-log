@@ -5,11 +5,7 @@ use activity_log_core::{
     model::{BackendError, BackendErrorKind},
     settings::{ConfigFile, Precondition},
 };
-use tauri::{
-    ipc::{CallbackFn, InvokeBody},
-    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
-    webview::InvokeRequest,
-};
+use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 
 use super::{update_config, web_url, write_export};
 use crate::app_state::AppState;
@@ -160,19 +156,7 @@ fn invoke(
         tauri::WebviewWindowBuilder::<MockRuntime, _>::new(&app, "main", Default::default())
             .build()
             .unwrap();
-    get_ipc_response(
-        &webview,
-        InvokeRequest {
-            cmd: command.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: webview.url().unwrap(),
-            body: InvokeBody::Json(body),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        },
-    )
-    .map(|answer| answer.deserialize().unwrap())
+    crate::tests::invoke_json(&webview, command, body).map(|answer| answer.deserialize().unwrap())
 }
 
 fn refusal(state: AppState, command: &str, request: serde_json::Value) -> BackendError {

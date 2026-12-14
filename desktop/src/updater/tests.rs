@@ -10,15 +10,14 @@ use activity_log_core::{
     vault::Secrets,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::Duration as WallDuration;
 use minisign::KeyPair;
 use semver::Version;
 use serde_json::{Value, json};
 use tauri::{
     App, Listener, WebviewWindow, WebviewWindowBuilder,
-    ipc::{CallbackFn, InvokeBody},
-    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
+    test::{MockRuntime, mock_builder, mock_context, noop_assets},
     utils::config::BundleType,
-    webview::InvokeRequest,
 };
 use tauri_plugin_updater::Error;
 use tokio::{
@@ -310,22 +309,10 @@ impl Fixture {
 
     async fn ipc(&self, command: &'static str, body: Value) -> Result<UpdateInfo, BackendError> {
         let main = self.main.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            get_ipc_response(
-                &main,
-                InvokeRequest {
-                    cmd: command.into(),
-                    callback: CallbackFn(0),
-                    error: CallbackFn(1),
-                    url: main.url().unwrap(),
-                    body: InvokeBody::Json(body),
-                    headers: Default::default(),
-                    invoke_key: INVOKE_KEY.into(),
-                },
-            )
-        })
-        .await
-        .unwrap();
+        let result =
+            tokio::task::spawn_blocking(move || crate::tests::invoke_json(&main, command, body))
+                .await
+                .unwrap();
         result
             .map(|value| value.deserialize().unwrap())
             .map_err(|error| serde_json::from_value(error).unwrap())
@@ -413,10 +400,9 @@ impl Fixture {
         assert!(matches!(state, UpdateState::Ready { .. }), "{state:?}");
     }
 
-    /// The poll reads `Utc::now()`, which paused Tokio time does not move.
-    fn last_checked_ago(&self, age: Duration) {
-        self.updates.snapshot().last_check.as_mut().unwrap().at =
-            (Utc::now() - chrono::Duration::from_std(age).unwrap()).into();
+    /// Move only the UTC completion timestamp. Tokio keeps the original completion instant.
+    fn set_wall_elapsed(&self, elapsed: WallDuration) {
+        self.updates.snapshot().last_check.as_mut().unwrap().at = (Utc::now() - elapsed).into();
     }
 
     /// The next poll, a day after the last check: it starts a check at once, so a
@@ -424,8 +410,7 @@ impl Fixture {
     async fn poll_overdue(&self) {
         let before = self.updates.info().revision;
         self.backdate_last_check();
-        advance(CHECK_POLL).await;
-        run_woken_tasks().await;
+        advance_and_yield(CHECK_POLL).await;
         assert!(
             self.updates.info().revision > before,
             "the overdue poll did not check"
@@ -434,7 +419,7 @@ impl Fixture {
 
     fn backdate_last_check(&self) {
         // Just past a day, written out rather than read from the constant it checks.
-        self.last_checked_ago(Duration::from_secs(24 * 60 * 60 + 60));
+        self.set_wall_elapsed(WallDuration::minutes(24 * 60 + 1));
     }
 }
 
@@ -444,8 +429,9 @@ async fn closed_address() -> std::net::SocketAddr {
     listener.local_addr().unwrap()
 }
 
-/// Lets the tasks a paused-clock `advance` woke run as far as they can without I/O.
-async fn run_woken_tasks() {
+/// Advance paused Tokio time and let the tasks it woke run without waiting for I/O.
+async fn advance_and_yield(duration: Duration) {
+    advance(duration).await;
     for _ in 0..5 {
         tokio::task::yield_now().await;
     }
@@ -558,13 +544,11 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
     // and the offer stays.
     fixture.serve("1.4.0", Signed::For("1.4.0"), None);
     let shown = fixture.updates.info();
-    advance(CHECK_POLL).await;
-    run_woken_tasks().await;
+    advance_and_yield(CHECK_POLL).await;
     assert_eq!(fixture.updates.info(), shown);
     // The rule is a day, written out here rather than read from the constant it checks.
-    fixture.last_checked_ago(Duration::from_secs(24 * 60 * 60 - 60));
-    advance(CHECK_POLL).await;
-    run_woken_tasks().await;
+    fixture.set_wall_elapsed(WallDuration::minutes(24 * 60 - 1));
+    advance_and_yield(CHECK_POLL).await;
     assert_eq!(fixture.updates.info(), shown);
     assert_eq!(fixture.server.count("/latest.json"), 1);
 
@@ -605,8 +589,7 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
     );
     let shown = fixture.updates.info();
     let checks = fixture.server.count("/latest.json");
-    advance(Duration::from_secs(60 * 60)).await;
-    run_woken_tasks().await;
+    advance_and_yield(Duration::from_secs(60 * 60)).await;
     assert_eq!(fixture.updates.info(), shown);
     assert_eq!(fixture.server.count("/latest.json"), checks);
 
@@ -645,8 +628,7 @@ async fn offline_retries_an_hour_after_each_completion_then_returns_to_daily() {
             Some((UpdateFailure::Offline, None))
         );
         let before = fixture.updates.info();
-        advance(Duration::from_secs(59 * 60)).await;
-        run_woken_tasks().await;
+        advance_and_yield(Duration::from_secs(59 * 60)).await;
         assert_eq!(fixture.updates.info(), before);
         assert_eq!(fixture.server.count("/latest.json"), count);
         if count == 2 {
@@ -661,11 +643,9 @@ async fn offline_retries_an_hour_after_each_completion_then_returns_to_daily() {
     assert_eq!(fixture.server.count("/latest.json"), 3);
 
     // Correct UTC backwards. Monotonic time still makes the next check due at 24 h.
-    fixture.updates.snapshot().last_check.as_mut().unwrap().at =
-        (Utc::now() + chrono::Duration::days(2)).into();
+    fixture.set_wall_elapsed(-WallDuration::days(2));
     let before = fixture.updates.info();
-    advance(Duration::from_secs(24 * 3600 - 60)).await;
-    run_woken_tasks().await;
+    advance_and_yield(Duration::from_secs(24 * 3600 - 60)).await;
     assert_eq!(fixture.updates.info(), before);
     advance(Duration::from_secs(60)).await;
     assert!(matches!(
@@ -693,7 +673,7 @@ async fn suspend_past_an_offline_deadline_checks_once_without_advancing_an_hour(
         Some((UpdateFailure::Offline, None))
     );
     fixture.serve_next();
-    fixture.last_checked_ago(Duration::from_secs(3601));
+    fixture.set_wall_elapsed(WallDuration::seconds(3601));
     let first = Instant::now() + Duration::from_secs(60);
     let task = tokio::spawn(fixture.updates.clone().schedule(app.clone(), first));
     advance(Duration::from_secs(60)).await;
@@ -727,18 +707,16 @@ async fn manual_completion_resets_startup_and_overdue_polls_reserve_once() {
     fixture.updates.check(&app).unwrap();
     fixture.settled().await;
     let shown = fixture.updates.info();
-    advance(FIRST_CHECK).await;
-    run_woken_tasks().await;
+    advance_and_yield(FIRST_CHECK).await;
     assert_eq!(fixture.updates.info(), shown);
 
     // Suspend past several UTC deadlines with only one monotonic poll elapsed.
-    fixture.last_checked_ago(Duration::from_secs(7 * 24 * 3600));
+    fixture.set_wall_elapsed(WallDuration::days(7));
     let gate = Arc::new(Notify::new());
     fixture
         .server
         .route("/latest.json", Reply::status(204).after(&gate));
-    advance(Duration::from_secs(60)).await;
-    run_woken_tasks().await;
+    advance_and_yield(Duration::from_secs(60)).await;
     assert!(matches!(
         fixture.updates.check(&app),
         Err(UpdateCommandError::Busy)
@@ -1064,6 +1042,8 @@ async fn a_download_stalled_after_a_redirect_times_out_without_logging_a_query()
 
 #[tokio::test]
 async fn failures_map_by_variant_and_transport_kind() {
+    use UpdateFailure::{BadSignature, Failed, NotWritable, PackageManagerRefused, Unavailable};
+
     let _log = DIAGNOSTICS.lock().await;
     let reqwest_error = |client: reqwest::Client, url: String| async move {
         Error::Reqwest(client.get(url).send().await.unwrap_err())
@@ -1099,56 +1079,41 @@ async fn failures_map_by_variant_and_transport_kind() {
 
     let serialization = Error::Serialization(serde_json::from_str::<Value>("{").unwrap_err());
     for (error, failure) in [
-        (serialization, UpdateFailure::Unavailable),
-        (Error::ReleaseNotFound, UpdateFailure::Unavailable),
-        (Error::Network("404".into()), UpdateFailure::Unavailable),
-        (Error::TargetsNotFound(vec![]), UpdateFailure::Unavailable),
+        (serialization, Unavailable),
+        (Error::ReleaseNotFound, Unavailable),
+        (Error::Network("404".into()), Unavailable),
+        (Error::TargetsNotFound(vec![]), Unavailable),
         (
             Error::Minisign(minisign_verify::Error::InvalidSignature),
-            UpdateFailure::BadSignature,
+            BadSignature,
         ),
         (
             Error::Base64(base64::DecodeError::InvalidLength(1)),
-            UpdateFailure::BadSignature,
+            BadSignature,
         ),
-        (
-            Error::SignatureUtf8("x".into()),
-            UpdateFailure::BadSignature,
-        ),
+        (Error::SignatureUtf8("x".into()), BadSignature),
         (
             Error::SignedVersionMismatch {
                 signed: "1.2.0".into(),
                 announced: NEXT.into(),
             },
-            UpdateFailure::BadSignature,
+            BadSignature,
         ),
-        (Error::MissingSignedVersion, UpdateFailure::BadSignature),
-        (
-            Error::TempDirNotOnSameMountPoint,
-            UpdateFailure::NotWritable,
-        ),
+        (Error::MissingSignedVersion, BadSignature),
+        (Error::TempDirNotOnSameMountPoint, NotWritable),
         (
             Error::Io(std::io::ErrorKind::ReadOnlyFilesystem.into()),
-            UpdateFailure::NotWritable,
+            NotWritable,
         ),
-        (
-            Error::PackageInstallFailed,
-            UpdateFailure::PackageManagerRefused,
-        ),
-        (
-            Error::DebInstallFailed,
-            UpdateFailure::PackageManagerRefused,
-        ),
-        (
-            Error::AuthenticationFailed,
-            UpdateFailure::PackageManagerRefused,
-        ),
-        (io_error(), UpdateFailure::Failed),
+        (Error::PackageInstallFailed, PackageManagerRefused),
+        (Error::DebInstallFailed, PackageManagerRefused),
+        (Error::AuthenticationFailed, PackageManagerRefused),
+        (io_error(), Failed),
         (
             Error::PreviousAppNotRestored(PathBuf::from("/tmp/old")),
-            UpdateFailure::Failed,
+            Failed,
         ),
-        (Error::InvalidUpdaterFormat, UpdateFailure::Failed),
+        (Error::InvalidUpdaterFormat, Failed),
     ] {
         assert_eq!(failure_of(&error), failure, "{error:?}");
     }
