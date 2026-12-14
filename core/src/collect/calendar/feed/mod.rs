@@ -6,6 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{ClientBuilder, StatusCode, Url};
 
 use crate::provider::{
+    backoff::{Issued, Receipt, Refusal},
     fix_action::calendar::service_for,
     http_client_builder,
     remote_error::{ApiError, RemoteFailure},
@@ -108,25 +109,32 @@ async fn request_feed(url: Url, builder: ClientBuilder) -> Result<(String, reqwe
         service: host.clone().into(),
         error,
     };
+    let issued = Issued::current();
     let client = builder
         .referer(false)
-        .redirect(redirect::policy(host.clone()))
+        .redirect(redirect::policy(host.clone(), issued.clone()))
         .build()
         .map_err(|err| anyhow!("HTTP client setup failed: {}", err.without_url()))?;
+    if let Some(issued) = &issued {
+        issued.admit()?;
+    }
     let response = client.get(url).send().await.map_err(|err| {
         if let Some(refusal) = redirect::InsecureRedirect::from_transport(&err) {
+            anyhow::Error::new(refusal)
+        } else if let Some(refusal) = Refusal::from_transport(&err) {
             anyhow::Error::new(refusal)
         } else {
             anyhow::Error::new(failed(ApiError::from_transport(&err)))
         }
     })?;
     let status = response.status();
+    let receipt = Receipt::headers(issued.as_ref(), status, response.headers());
     if status.is_success() {
         return Ok((host, response));
     }
     // Keep the status and busy evidence. Feed failure bodies can echo the link, and OAuth
     // challenges do not describe access to an ICS link.
-    let error = ApiError::status_without_body(status, response.headers(), chrono::Utc::now());
+    let error = ApiError::status_without_body(status, response.headers(), receipt.wall);
     let unavailable = !error.is_busy()
         && matches!(
             status,

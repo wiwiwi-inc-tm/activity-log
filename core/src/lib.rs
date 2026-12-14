@@ -233,6 +233,9 @@ async fn collect_connection(
     };
     let elapsed = started.elapsed().as_millis();
     match &result {
+        _ if runtime.superseded() => {
+            diagnostics::info(runtime.id().to_string(), "Collection superseded")
+        }
         Ok(entries) => diagnostics::info(
             runtime.id().to_string(),
             format!("Collected {} entries in {elapsed} ms", entries.len()),

@@ -13,6 +13,11 @@ use std::{
 
 use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
 
+tokio::task_local! {
+    /// Advance paused time between receipt of the headers and reading the body.
+    pub(crate) static BODY_DELAY: Duration;
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Request {
     pub method: String,

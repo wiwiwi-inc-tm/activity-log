@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod denial;
+mod retry_after;
 
 pub(super) fn march() -> CollectOptions {
     CollectOptions {
@@ -78,6 +79,9 @@ fn http_error(status: reqwest::StatusCode, refusal: Option<OAuthRefusal>) -> Api
 /// gate is set for it.
 #[derive(Default)]
 struct World {
+    identity_url: Option<String>,
+    cached: Mutex<Option<crate::cache::CachePolicy>>,
+    annotation_calls: AtomicUsize,
     identities: Mutex<BTreeMap<ConnectionId, IdentityEvidence>>,
     check_outcomes:
         Mutex<BTreeMap<ConnectionId, crate::provider::provider_check_result::CheckOutcome>>,
@@ -180,12 +184,19 @@ impl ProviderAdapter for Fake {
         &[SupportedOs::Windows, SupportedOs::Macos, SupportedOs::Linux]
     }
 
+    fn cache_policy(&self) -> Option<crate::cache::CachePolicy> {
+        *self.world.cached.lock().unwrap()
+    }
+
     fn startup_check(&self, context: ProviderContext) -> BoxFuture<'_, ProviderCheckResult> {
         let id = context.connection().unwrap().id.clone();
         Box::pin(async move {
             self.world.checks.fetch_add(1, Ordering::SeqCst);
             let gate = self.world.check_gates.lock().unwrap().get(&id).cloned();
             pass(gate).await;
+            if let Some(url) = &self.world.identity_url {
+                return retry_after::identity(url).await;
+            }
             let identity = self
                 .world
                 .identities
@@ -228,9 +239,14 @@ impl ProviderAdapter for Fake {
             if let Some(entries) = self.world.entries.lock().unwrap().get(&id) {
                 return Ok(entries.clone());
             }
-            let account = match self.world.identities.lock().unwrap().get(&id) {
-                Some(IdentityEvidence::Verified(identity)) => identity.id.clone(),
-                _ => "nobody".to_string(),
+            let account = match context.identity() {
+                IdentityEvidence::Verified(identity) if self.world.identity_url.is_some() => {
+                    identity.id.clone()
+                }
+                _ => match self.world.identities.lock().unwrap().get(&id) {
+                    Some(IdentityEvidence::Verified(identity)) => identity.id.clone(),
+                    _ => "nobody".to_string(),
+                },
             };
             Ok(vec![entry(&format!("{} as {account}", id.name))])
         })
@@ -243,6 +259,7 @@ impl ProviderAdapter for Fake {
     ) -> BoxFuture<'a, ()> {
         let id = context.connection().unwrap().id.clone();
         Box::pin(async move {
+            self.world.annotation_calls.fetch_add(1, Ordering::SeqCst);
             let Some(gate) = self.world.annotate_gates.lock().unwrap().get(&id).cloned() else {
                 return;
             };

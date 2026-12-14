@@ -560,6 +560,14 @@ GitLab, GitHub, Jira, and Figma results are cached on disk by UTC calendar day u
 - **Account-scoped and private:** Each cache file is keyed by connection settings and the authenticated principal from the startup check (Jira `/myself`, GitLab and GitHub `/user`, and Figma `/v1/me`), so switching tokens to another account never serves the previous account's cache. Connections without a verified identity—or with a query or fragment in their URL—run uncached (URLs containing a username or password are rejected). Cache files are owner-only; if the cache directory cannot enforce privacy, Activity Log collects uncached and logs a warning once.
 - **Safe across processes:** The desktop app, API server, and CLI can share one cache directory. Each process fetches without holding a lock, then locks the file, merges only the days it fetched (keeping newer timestamps), and writes atomically.
 
+### When a server asks Activity Log to wait
+
+A busy server can send a `Retry-After` delay or date. Activity Log pauses requests for that connection and account, including **Check again**. An eligible API request can retry once after a wait of up to 10 seconds. A busy response without a usable delay starts no new wait.
+
+If an account check still ends busy after a positive wait, the app may show fresh cached days or keep entries already on screen for the same account and settings. It skips new downloads and project or stack lookups for that run. After the wait ends, request a collection or choose **Check again** to verify the account. Activity Log schedules no background retry. If verification finds another account or the server refuses the credentials, the app drops the previous account's entries.
+
+Waits are separate for each connection and process. A replacement token can be checked, but verifying the same account preserves its wait. **Check again** cannot shorten even a very long wait. A delay too large to represent has no automatic expiry. For a verified account, the wait is forgotten when the app or API server restarts, the connection is removed, or the effective server address or Calendar link changes. Editing a label keeps the wait if the connection ID stays the same. In a hand-written table without a `name`, Activity Log derives the name from the label, so renaming it can create a new connection. Each CLI invocation starts fresh. Local calendar files are unaffected.
+
 ## CLI
 
 Run collections and manage `config.toml` without building the dashboard.

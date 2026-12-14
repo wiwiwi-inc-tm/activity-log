@@ -142,9 +142,29 @@ impl Host {
             for (id, slot) in &report.slots {
                 match slot {
                     Slot::Settled(Outcome::Failed { failure, .. }) => {
-                        state.failures.insert(id.clone(), failure.clone());
+                        // An offline check already owns the failure. A second
+                        // copy would mask recovery after a label-only install.
+                        if failure.problem() != crate::model::ProviderProblem::Throttled
+                            || !state
+                                .checks
+                                .iter()
+                                .any(|check| check.id() == id && check.recheck_after_wait)
+                        {
+                            state.failures.insert(id.clone(), failure.clone());
+                        }
                     }
                     Slot::Kept(_) => {}
+                    // Fresh days can be served before the server allows a new
+                    // request. They do not prove that the throttle is over.
+                    Slot::Settled(Outcome::Collected(_))
+                        if state.failures.get(id).is_some_and(|failure| {
+                            failure.problem() == crate::model::ProviderProblem::Throttled
+                        }) && state.checks.iter().any(|check| {
+                            check.id() == id
+                                && check
+                                    .usable_fallback()
+                                    .is_some_and(|checked| checked.runtime.waiting())
+                        }) => {}
                     _ => {
                         state.failures.remove(id);
                     }
@@ -200,6 +220,7 @@ fn record_collection_denial(
         return;
     }
     checked.key = key;
+    check.recheck_after_wait = false;
     checked.runtime.record_check_result(ProviderCheckResult {
         outcome: CheckOutcome::Unavailable {
             problem: failure.classification(),
@@ -207,6 +228,7 @@ fn record_collection_denial(
         },
         identity: identity.clone(),
     });
+    checked.runtime.accept_identity(&check.issued);
     state.failures.remove(id);
     state.new_authority |= change == KeyChange::Replaced;
     state.log(
@@ -265,6 +287,14 @@ pub(super) fn start_run(
                 running.end.to_rfc3339()
             );
             state.log(LogLevel::Info, "runtime", message);
+        }
+    }
+    // Only the next selected run can start recovery. A running check is
+    // already shared by every run that joins it.
+    for index in 0..state.checks.len() {
+        let check = &state.checks[index];
+        if check.recheck_after_wait && scope.collects(check.connection.source()) {
+            super::check::restart_check(inner, state, index);
         }
     }
     let candidates = state
