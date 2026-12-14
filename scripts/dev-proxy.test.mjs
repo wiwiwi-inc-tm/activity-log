@@ -192,19 +192,75 @@ test('an Origin that is not one origin is refused here, typed, without a throw',
   }
 })
 
-test('the dev server’s port is one fact: Angular’s, Tauri’s and the proxy’s', () => {
+/** The dashboard's Angular targets and its scripts. */
+function dashboard() {
   const angular = JSON.parse(repositoryFile('dashboard/angular.json'))
-  const serve = angular.projects.dashboard.architect.serve
+  const { scripts } = JSON.parse(repositoryFile('dashboard/package.json'))
+  return { targets: angular.projects.dashboard.architect, scripts }
+}
+
+test('the web dev server is the one the proxy and the dev API pair with', () => {
+  const { targets, scripts } = dashboard()
+  const { serve } = targets
+
+  assert.equal(serve.builder, '@angular/build:dev-server')
   assert.equal(serve.options.port, DASHBOARD_PORT)
   assert.equal(serve.options.proxyConfig, 'proxy.conf.mjs')
-
-  const tauri = JSON.parse(repositoryFile('desktop/tauri.conf.json'))
-  assert.equal(new URL(tauri.build.devUrl).port, String(DASHBOARD_PORT))
-
-  // The browser's dev server keeps Angular's own host, this machine.
-  const { scripts } = JSON.parse(repositoryFile('dashboard/package.json'))
+  // It keeps Angular's own host, this machine by name: no target option and no flag names another.
+  assert.equal(serve.options.host, undefined)
   for (const name of ['start', 'dev']) {
-    assert.doesNotMatch(scripts[name], /--host|--port/, name)
+    assert.doesNotMatch(scripts[name], /--host|--port|--proxy-config/, name)
+  }
+})
+
+test('the desktop dev server is a target of its own: one loopback address, its own port, no proxy', () => {
+  const { targets, scripts } = dashboard()
+  const desktop = targets['serve-tauri']
+
+  // Every option it has: no proxy file, and no configuration to inherit one from.
+  assert.equal(desktop.builder, '@angular/build:dev-server')
+  assert.deepEqual(desktop.options, {
+    buildTarget: 'dashboard:build:development',
+    host: '127.0.0.1',
+    port: 3201,
+  })
+  assert.equal(desktop.configurations, undefined)
+  // Its own port, so the web dev server and the API's pairing with it stay as they are.
+  assert.notEqual(desktop.options.port, DASHBOARD_PORT)
+  assert.notEqual(desktop.options.port, targets.serve.options.port)
+
+  // The script starts that target and nothing else. An ambient `PORT` would move the server
+  // and Angular would offer another port for a taken one: neither, on every path that runs it.
+  assert.equal(
+    scripts['dev:tauri'],
+    'cross-env PORT= NG_FORCE_TTY=false ng run dashboard:serve-tauri'
+  )
+  // `cross-env` is the workspace root's, which pnpm puts on a package script's path.
+  const root = JSON.parse(repositoryFile('package.json'))
+  assert.equal(typeof root.devDependencies['cross-env'], 'string')
+})
+
+test('Tauri loads the desktop dev server’s address, started by its hook', () => {
+  const { targets } = dashboard()
+  const { host, port } = targets['serve-tauri'].options
+  const { build } = JSON.parse(repositoryFile('desktop/tauri.conf.json'))
+
+  // Tauri gives its IPC to the page it loads from here: an address, never a name.
+  assert.equal(build.devUrl, 'http://127.0.0.1:3201')
+  const devUrl = new URL(build.devUrl)
+  assert.equal(devUrl.hostname, host)
+  assert.equal(devUrl.port, String(port))
+  assert.equal(devUrl.pathname, '/')
+  assert.equal(build.beforeDevCommand, 'pnpm --dir ../dashboard run dev:tauri')
+  // No platform or release file names another address.
+  for (const file of [
+    'tauri.macos.conf.json',
+    'tauri.windows.conf.json',
+    'tauri.release.conf.json',
+  ]) {
+    const config = JSON.parse(repositoryFile(`desktop/${file}`))
+    assert.equal(config.build?.devUrl, undefined, file)
+    assert.equal(config.build?.beforeDevCommand, undefined, file)
   }
 })
 

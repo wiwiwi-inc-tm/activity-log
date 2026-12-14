@@ -678,6 +678,14 @@ Each process says once which profile it uses (`Using the dev profile: …`), and
 
 To work with your real connections, copy the installed `config.toml` into `activity-log-dev/`. Tokens the installed app sealed with the keychain do not open in the dev profile, deliberately: enter them again there (`activity-log sources set gitlab/work token`).
 
+### Desktop dev server
+
+`pnpm desktop:dev` starts the `serve-tauri` target at `http://127.0.0.1:3201`. It listens only on that loopback address. The window uses IPC to talk to Rust. This server has no API proxy. The web dashboard still uses port `3200` and proxies `/api`.
+
+Tauri trusts the page it loads from `devUrl` for IPC. If another program serves that page on `127.0.0.1:3201`, it gets the same IPC privileges. The dashboard script ignores `PORT` and fails if the port is taken. This does not prevent Tauri from loading another listener. Use `pnpm desktop:dev` for the dev profile. Bare `tauri dev` uses the installed profile when `ACTIVITY_LOG_PROFILE` is unset or empty, so IPC commands can affect your real settings and saved credentials.
+
+The theme, single-key shortcuts and calendar zoom start at their defaults on the new origin. The dashboard leaves the values stored at `http://localhost:3200` in place without migrating them.
+
 ### Verification
 
 [Set up Chromium for the layout tests](#chromium-for-layout-tests). Run the repository verification gate before considering any change complete.
