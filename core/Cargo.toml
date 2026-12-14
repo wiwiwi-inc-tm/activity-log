@@ -47,6 +47,12 @@ toml_edit = "0.25.21"
 url = "2.5.9"
 zeroize = "1.9.2"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.6", features = ["time"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2.191"
 objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace"] }
@@ -54,7 +60,6 @@ objc2-foundation = { version = "0.3.2", features = ["NSString", "NSURL"] }
 security-framework = "3.7.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2.191"
 # The Secret Service over D-Bus, used directly (`oo7::dbus`), never through the Flatpak portal.
 oo7 = "=0.7.3"
 

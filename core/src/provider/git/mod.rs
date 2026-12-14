@@ -193,7 +193,7 @@ pub(crate) fn check_local_repos(config: &GitConfig) -> anyhow::Result<()> {
 fn unreadable_root(root: &std::path::Path, _error: &std::io::Error) -> SourceFailure {
     let message = format!("Not allowed to read {}", root.display());
     #[cfg(target_os = "macos")]
-    if _error.raw_os_error() == Some(libc::EPERM) {
+    if rustix::io::Errno::from_io_error(_error) == Some(rustix::io::Errno::PERM) {
         return SourceFailure::caused(
             crate::provider::source_failure::FixCause::FolderDenied,
             format!(
