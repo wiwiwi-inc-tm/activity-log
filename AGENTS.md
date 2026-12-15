@@ -74,6 +74,7 @@ Routes:
 
 ### Desktop
 
+- Keep the [packaged content policy and native checks](README.md#desktop-content-security-policy) in sync with Tauri IPC and Angular. Use component stylesheets for static styles. Angular writes static host styles as inline attributes, which a style nonce cannot authorize.
 - `desktop/build.rs` embeds `desktop/app.manifest` through the Windows MSVC linker for both the app and the test binaries. Common Controls v6 must be active before the process starts. Tauri still supplies the icon and version resources and builds the NSIS installer.
 - `desktop/src/app_state/`: the desktop's `Host` (`BadConfig::StartEmpty`: a file that does not parse is logged and the app opens without sources), its spawner (`tauri::async_runtime::spawn`); `lib.rs` starts the first collection and the config watcher and calls `Host::shutdown` on `RunEvent::Exit`
 - `desktop/src/fix_action/`: `open_local_fix` reads an `OpenLocalFixRequest` carrying a connection and a typed target. It requires the main desktop window, macOS, and the exact local action the host currently publishes for that connection. The macOS implementation waits asynchronously for `/usr/bin/open` with constant arguments for Automation, Files & Folders or Outlook’s bundle ID. The app capability grants no shell or opener commands to the webview. Source health shows an explicit action button on the desktop and keeps rechecking manual.

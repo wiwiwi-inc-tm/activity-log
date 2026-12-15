@@ -1,6 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "app": {
+    "security": {
+      "csp": {
+        "connect-src": ["http://ipc.localhost"]
+      }
+    },
     "windows": [
       {
         "title": "Activity Log",

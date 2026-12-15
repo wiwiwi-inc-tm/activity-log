@@ -1,5 +1,9 @@
 @use '../dashboard-shared' as ui;
 
+:host {
+  display: contents;
+}
+
 // A row: the number, then the title, which wraps rather than clip.
 .change {
   display: flex;

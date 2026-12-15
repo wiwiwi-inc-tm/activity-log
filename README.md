@@ -123,6 +123,7 @@ The Tauri desktop app runs on macOS, Windows, and Linux using the same Angular i
 - **macOS menu bar:** The app's commands (Collect, Export, Filter Activity, the views, Back, Settings, and Keyboard Shortcuts) sit in the menu bar with their shortcuts, next to the standard macOS items; items grey out when they do not apply, and the current view is checked.
 - **Notification when a long collection ends:** When a collection that took 20 seconds or more finishes or fails while the window is in the background, the desktop app shows a system notification. Stopped collections show none.
 - **Live updates without polling:** Both the desktop app (via Tauri events) and the web dashboard (via server-sent events on `GET /api/events`) receive source status and collection updates as they happen, including edits made to `config.toml` outside the app.
+- **Meeting images** never load automatically in the desktop app. For Outlook and Calendar descriptions, the app shows the alternative text or “Image” and offers **Open image in browser** for HTTPS images without embedded credentials. Opening one can contact the image host. The web dashboard still loads eligible images inline as you scroll.
 
 ### Four views
 
@@ -732,6 +733,18 @@ chrome=$(cd dashboard && node -p "require('playwright').chromium.executablePath(
 ```
 
 **macOS and Windows** use the headless shell. Install it with `pnpm dashboard:browsers`.
+
+#### Desktop content security policy
+
+Tauri serves the packaged dashboard with a default-deny Content Security Policy (CSP). It permits bundled scripts, styles, fonts and images, and limits connections to Tauri IPC. Tauri hashes the inline startup scripts and replaces the `ngCspNonce` placeholder on `app-root` so Angular can add component styles. Desktop development loads Angular's `devUrl` without the packaged policy. The same meeting image rules apply in both modes.
+
+Before adopting a policy or transport change, test the exact candidate packages offline with isolated profiles and synthetic data on Linux WebKitGTK, macOS WKWebView and Windows WebView2. Record the effective response policy and console output from startup through reload on each platform.
+
+- Check that the hashes cover both inline scripts, each Angular `<style>` element has a permitted nonce, and the root nonce changes on reload. Verify the splash, themes, overlays, icons, fonts, keyboard navigation and deep links.
+- Exercise settings, export, events and updater state. Confirm IPC requests use `ipc://localhost` on Linux and macOS and `http://ipc.localhost` on Windows. Reject any `IPC custom protocol failed` warning. Tauri can retry via `postMessage` and make a blocked command appear to work.
+- Verify that an unauthorized connection, script and frame are blocked. Only these deliberate probes may cause CSP violations. Check that viewing a meeting makes no remote image request and that only explicit activation hands an eligible URL to the browser. Repeat the image check and verify hot reload in desktop development.
+
+Block shipment if evidence is missing, a check fails or an exception is unexplained. Keep the last verified build until the fix passes on all three platforms.
 
 ### Common tasks
 

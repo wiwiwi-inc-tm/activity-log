@@ -154,8 +154,9 @@ fn bracketed(body: &str) -> Option<Line> {
         if !token {
             return None;
         }
-        if let Some(src) = image_src(inner).filter(|src| is_image_file(src)) {
-            return Some(Line::image(Some(src), None));
+        if lower.starts_with("https://") && is_image_file(inner) {
+            // A refused image must not fall through to an ordinary link.
+            return Some(Line::image(image_src(inner), None));
         }
         let href = web_link(inner)?;
         return Some(Line {
@@ -179,7 +180,7 @@ fn bracketed(body: &str) -> Option<Line> {
     is_alt.then(|| Line::image(None, Some(inner.to_string())))
 }
 
-/// `raw` as an image's source: an absolute `https://` link with a host, as written.
+/// An image source must be an absolute `https://` link with a host and no credentials.
 pub(super) fn image_src(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if !raw
@@ -192,6 +193,7 @@ pub(super) fn image_src(raw: &str) -> Option<String> {
         .ok()
         .filter(|url| url.scheme() == "https")
         .filter(|url| url.host_str().is_some_and(|host| !host.is_empty()))
+        .filter(|url| url.username().is_empty() && url.password().is_none())
         .map(|url| url.to_string())
 }
 
