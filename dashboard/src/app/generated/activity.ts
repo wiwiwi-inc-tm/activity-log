@@ -515,7 +515,9 @@ mergedCount: number, };
 
 export type ActivityLog = { meta: ActivityLogMeta, summary: CollectedActivitySummary, entries: Array<ActivityEntry>, };
 
-export type CollectRequest = { start: string, end: string, };
+export type CollectMode = "normal" | "force";
+
+export type CollectRequest = { start: string, end: string, mode?: CollectMode, };
 
 export type CollectionFailedResponse = { start: string, end: string, error: string, };
 

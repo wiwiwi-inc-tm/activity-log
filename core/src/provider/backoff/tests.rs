@@ -392,7 +392,10 @@ async fn stale_checks_make_no_initial_send_after_any_edit_or_retirement() {
 #[tokio::test(start_paused = true)]
 async fn cli_checks_are_independent_but_each_shares_waits_with_collection_and_annotation() {
     use crate::{
-        model::CollectOptions, provider::start_check, runtime::CollectFailure, vault::Secrets,
+        model::{CollectMode, CollectOptions},
+        provider::start_check,
+        runtime::CollectFailure,
+        vault::Secrets,
     };
     let start = Utc::now()
         .date_naive()
@@ -428,20 +431,24 @@ async fn cli_checks_are_independent_but_each_shares_waits_with_collection_and_an
         let runtime = frozen(check).await;
         assert!(runtime.usable());
         let dir = tempfile::tempdir().unwrap();
-        let mut entries = frozen(runtime.collect_in(dir.path(), options, None))
-            .await
-            .unwrap()
-            .entries;
+        let mut entries =
+            frozen(runtime.collect_in(dir.path(), options, CollectMode::Normal, None))
+                .await
+                .unwrap()
+                .entries;
         assert_eq!(entries.len(), 1);
         frozen(runtime.annotate(&mut entries)).await;
         assert!(runtime.waiting());
-        let mut warm = frozen(runtime.collect_in(dir.path(), options, None))
-            .await
-            .unwrap()
-            .entries;
-        frozen(runtime.annotate(&mut warm)).await;
+        for mode in [CollectMode::Normal, CollectMode::Force] {
+            let mut warm = frozen(runtime.collect_in(dir.path(), options, mode, None))
+                .await
+                .unwrap()
+                .entries;
+            assert_eq!(warm.len(), 1);
+            frozen(runtime.annotate(&mut warm)).await;
+        }
         let bypass = tempfile::tempdir().unwrap();
-        let err = frozen(runtime.collect_in(bypass.path(), options, None))
+        let err = frozen(runtime.collect_in(bypass.path(), options, CollectMode::Normal, None))
             .await
             .unwrap_err();
         assert_eq!(

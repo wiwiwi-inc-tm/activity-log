@@ -49,16 +49,19 @@ describe('TauriBackendTransport', () => {
     expect(invocations).toEqual([{ command: 'get_logs', args: {} }])
   })
 
-  it('passes the request as { request }', async () => {
-    const invocations = mockInvoke(() => incompleteAnswer)
-    const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z' }
+  it.each([{}, { mode: 'force' }] as const)(
+    'passes the request as { request } (%j)',
+    async policy => {
+      const invocations = mockInvoke(() => incompleteAnswer)
+      const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z', ...policy }
 
-    await expect(setup().call(BackendOperations.collect, request)).resolves.toEqual(
-      incompleteAnswer
-    )
+      await expect(setup().call(BackendOperations.collect, request)).resolves.toEqual(
+        incompleteAnswer
+      )
 
-    expect(invocations).toEqual([{ command: 'collect', args: { request } }])
-  })
+      expect(invocations).toStrictEqual([{ command: 'collect', args: { request } }])
+    }
+  )
 
   it('rejects malformed incomplete results before returning a Collect answer', async () => {
     mockInvoke(() => ({

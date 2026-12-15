@@ -14,9 +14,9 @@ use crate::{
         change_stacks,
     },
     model::{
-        ActivityEntry, ChangeStackAbove, ChangeStackBottom, ChangeStackEnd, CollectOptions,
-        ConnectionId, ConnectionName, GitLabEntry, GitLabTag, GitLabType, LogLevel, Source,
-        StackedChange, SystemEntry, SystemEntryType, SystemTag,
+        ActivityEntry, ChangeStackAbove, ChangeStackBottom, ChangeStackEnd, CollectMode,
+        CollectOptions, ConnectionId, ConnectionName, GitLabEntry, GitLabTag, GitLabType, LogLevel,
+        Source, StackedChange, SystemEntry, SystemEntryType, SystemTag,
     },
     provider::{
         ProviderRuntime,
@@ -1059,13 +1059,13 @@ async fn annotations_are_not_cached_and_cached_days_get_them() {
     };
 
     let mut first = runtime
-        .collect_in(cache.path(), march(), None)
+        .collect_in(cache.path(), march(), CollectMode::Normal, None)
         .await
         .unwrap()
         .entries;
     runtime.annotate(&mut first).await;
     let mut cached = runtime
-        .collect_in(cache.path(), march(), None)
+        .collect_in(cache.path(), march(), CollectMode::Normal, None)
         .await
         .unwrap()
         .entries;

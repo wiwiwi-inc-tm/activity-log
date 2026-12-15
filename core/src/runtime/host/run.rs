@@ -19,8 +19,8 @@ use super::{
 use crate::{
     collect_planned,
     model::{
-        ActivityState, CollectOptions, CollectionFailedResponse, ConnectionId, IdentityEvidence,
-        LogLevel, RunEnd, RunId, RunOutcome, Source,
+        ActivityState, CollectMode, CollectOptions, CollectionFailedResponse, ConnectionId,
+        IdentityEvidence, LogLevel, RunEnd, RunId, RunOutcome, Source,
     },
     provider::provider_check_result::{CheckOutcome, ProviderCheckResult},
     runtime::{
@@ -52,13 +52,22 @@ impl Host {
     /// items. A call into Outlook that does not return holds Outlook until it does; the next
     /// collection waits for it.
     pub fn collect(&self, options: CollectOptions) -> Answered<ActivityState> {
+        self.collect_with_mode(options, CollectMode::Normal)
+    }
+
+    pub(in crate::runtime) fn collect_with_mode(
+        &self,
+        options: CollectOptions,
+        mode: CollectMode,
+    ) -> Answered<ActivityState> {
         let applied = self.apply(|inner, state| {
             let joins = matches!(
                 &state.shown,
-                Shown::Running { options: running, .. } if *running == options
+                Shown::Running { options: running, mode: active, .. }
+                    if *running == options && (mode == CollectMode::Normal || *active == CollectMode::Force)
             );
             if !joins {
-                start_run(inner, state, options, Scope::All);
+                start_run(inner, state, options, Scope::All, mode);
             }
             (*state.activity).clone()
         });
@@ -258,7 +267,7 @@ pub(super) fn collect_again(inner: &Arc<HostInner>, state: &mut HostState, sourc
         )),
     };
     if let Some((options, scope)) = run {
-        start_run(inner, state, options, scope);
+        start_run(inner, state, options, scope, CollectMode::Normal);
     }
 }
 
@@ -269,6 +278,7 @@ pub(super) fn start_run(
     state: &mut HostState,
     options: CollectOptions,
     scope: Scope,
+    mut mode: CollectMode,
 ) {
     if state.shut_down {
         return;
@@ -276,6 +286,7 @@ pub(super) fn start_run(
     if let Shown::Running {
         abort,
         options: running,
+        mode: active,
         ..
     } = &state.shown
     {
@@ -287,6 +298,9 @@ pub(super) fn start_run(
                 running.end.to_rfc3339()
             );
             state.log(LogLevel::Info, "runtime", message);
+        } else if *active == CollectMode::Force {
+            // A recheck or config install restarts the entire active refresh.
+            mode = CollectMode::Force;
         }
     }
     // Only the next selected run can start recovery. A running check is
@@ -331,6 +345,7 @@ pub(super) fn start_run(
                 plans.push((
                     id.clone(),
                     Plan::Collect {
+                        mode,
                         check,
                         carried: carried.clone(),
                     },
@@ -351,6 +366,7 @@ pub(super) fn start_run(
         Shown::Running {
             run,
             options,
+            mode,
             abort,
             collects,
             store,

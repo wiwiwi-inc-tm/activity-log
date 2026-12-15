@@ -8,8 +8,8 @@ use futures::future::BoxFuture;
 use crate::{
     aggregator::{carried_for, collect_activity_from_results},
     model::{
-        CollectOptions, CollectedActivity, CollectedBatch, ConnectionId, IdentityEvidence,
-        IncompleteConnection, ProviderProblem,
+        CollectMode, CollectOptions, CollectedActivity, CollectedBatch, ConnectionId,
+        IdentityEvidence, IncompleteConnection, ProviderProblem,
     },
     provider::{
         ProviderRuntime,
@@ -225,6 +225,7 @@ impl RunReport {
 pub enum Plan {
     /// Collect it once its recorded check yields a usable runtime.
     Collect {
+        mode: CollectMode,
         check: BoxFuture<'static, Result<Checked, Superseded>>,
         carried: Option<Stored>,
     },

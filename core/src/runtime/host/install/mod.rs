@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{Host, check::new_check, run::start_run, state::Shown, transition::Applied};
 use crate::{
-    model::{ConnectionId, ProvidersResponse, Source},
+    model::{CollectMode, ConnectionId, ProvidersResponse, Source},
     provider::connection::Connection,
     runtime::result_store::{ResultStore, Scope},
     settings::ContentId,
@@ -80,7 +80,7 @@ impl Host {
                 Shown::Ready { .. } | Shown::Empty => None,
             };
             if let Some((options, scope)) = run {
-                start_run(inner, state, options, scope);
+                start_run(inner, state, options, scope, CollectMode::Normal);
             }
             InstallOutcome::Shown(state.providers_response())
         })

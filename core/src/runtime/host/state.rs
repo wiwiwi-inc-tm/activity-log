@@ -15,8 +15,8 @@ use futures::{
 use super::{HostWork, RunSpawner, config::ReadFailure};
 use crate::{
     model::{
-        ActivityState, CollectOptions, ConnectionId, LogLevel, ProviderInfo, ProvidersResponse,
-        RunId, SecretStoreInfo, SupportedOs,
+        ActivityState, CollectMode, CollectOptions, ConnectionId, LogLevel, ProviderInfo,
+        ProvidersResponse, RunId, SecretStoreInfo, SupportedOs,
     },
     provider::{
         backoff::Issued,
@@ -126,6 +126,7 @@ pub(super) enum Shown {
     Running {
         run: RunId,
         options: CollectOptions,
+        mode: CollectMode,
         abort: AbortHandle,
         /// The connections it collects; the others it keeps.
         collects: BTreeSet<ConnectionId>,

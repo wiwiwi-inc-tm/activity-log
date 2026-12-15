@@ -1,7 +1,7 @@
 //! Per-day disk cache for providers that call remote APIs.
 //!
-//! A provider opts in by declaring a [`CachePolicy`]; the provider runtime then serves days it
-//! already has and asks only for missing or stale days, in bounded chunks from newest to oldest.
+//! A provider opts in by declaring a [`CachePolicy`]. Normal runs fetch missing or stale days.
+//! Forced runs fetch every requested day. Both use bounded chunks from newest to oldest.
 //! One file per connection and principal (the scope); a connection whose check named no
 //! principal is not cached. Writers fetch without a lock, then merge only the days they
 //! fetched into the file as it is under its lock, and publish it as a new owner-only file.
@@ -26,7 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     diagnostics,
-    model::{ActivityEntry, CollectOptions, CollectedBatch, ConnectionId, IncompleteReason},
+    model::{
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, IncompleteReason,
+    },
     platform::private_file::{Folder, create_private_folder, open_folder},
 };
 
@@ -115,8 +117,8 @@ impl Uncached {
     }
 }
 
-/// Collects `options` for a connection, reusing cached days in `dir` and fetching only the
-/// stale ones.
+/// Collects `options` for a connection. A forced refresh fetches every requested day
+/// through the same chunking and write path as stale days.
 ///
 /// `scope` separates caches of different principals and settings behind the same connection
 /// name. On a miss, `prepare` receives every span to fetch, newest first, as inclusive UTC
@@ -127,6 +129,7 @@ pub(crate) async fn collect_with_day_cache<F, Fut>(
     connection: &ConnectionId,
     scope: u64,
     options: &CollectOptions,
+    mode: CollectMode,
     policy: CachePolicy,
     prepare: impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F,
 ) -> Result<CollectedBatch>
@@ -135,7 +138,7 @@ where
     Fut: Future<Output = Result<CollectedBatch>>,
 {
     let path = dir.join(file_name(connection, scope));
-    collect_with_day_cache_at(&path, connection, options, policy, Utc::now, prepare).await
+    collect_with_day_cache_at(&path, connection, options, mode, policy, Utc::now, prepare).await
 }
 
 pub(crate) fn file_name(connection: &ConnectionId, scope: u64) -> String {
@@ -152,6 +155,7 @@ pub(crate) async fn collect_with_day_cache_at<C, F, Fut>(
     path: &Path,
     connection: &ConnectionId,
     options: &CollectOptions,
+    mode: CollectMode,
     policy: CachePolicy,
     clock: C,
     prepare: impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F,
@@ -178,7 +182,7 @@ where
     let (first_day, last_day) = options.utc_days();
     let requested: Vec<NaiveDate> = days(first_day, last_day).collect();
     let chunks: Vec<_> = requested
-        .rsplit(|day| file.is_fresh(*day, policy, now))
+        .rsplit(|day| mode == CollectMode::Normal && file.is_fresh(*day, policy, now))
         .flat_map(|run| {
             let size = policy
                 .max_run_days

@@ -10,8 +10,8 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
 use super::{CachePolicy, collect_with_day_cache_at, recent_ttl};
 use crate::model::{
-    ActivityEntry, CollectOptions, CollectedBatch, ConnectionId, IncompleteReason, Source,
-    SystemEntry, SystemEntryType,
+    ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, IncompleteReason,
+    Source, SystemEntry, SystemEntryType,
 };
 
 const POLICY: CachePolicy = CachePolicy {
@@ -78,6 +78,7 @@ async fn collect(
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         POLICY,
         move || now,
         per_span(|span| async move {
@@ -154,6 +155,7 @@ async fn cached_omissions_survive_restart_and_only_transient_days_retry_early() 
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &request,
+        CollectMode::Normal,
         POLICY,
         || started,
         per_span(|span| async move {
@@ -243,6 +245,7 @@ async fn jira_fetches_one_run_while_gitlab_chunks_the_same_range() {
             &path,
             &connection,
             &options,
+            CollectMode::Normal,
             policy,
             || now,
             per_span(|span| {
@@ -257,6 +260,45 @@ async fn jira_fetches_one_run_while_gitlab_chunks_the_same_range() {
         .unwrap();
         assert_eq!(*calls.borrow(), expected, "{connection}");
     }
+}
+
+#[tokio::test]
+async fn force_fetches_whole_requested_days_and_only_replaces_those_days() {
+    let (_dir, path) = cache_path();
+    let now = at(20, 9);
+    collect_tagged_with(&path, range(10, 14), POLICY, now, "old")
+        .await
+        .unwrap();
+    let request = CollectOptions {
+        start: at(11, 13),
+        end: at(14, 0),
+    };
+    let calls = RefCell::new(Vec::new());
+    // Judge freshness at age zero. Start each fetch later so it wins the merge.
+    let clock = Cell::new(now);
+    let batch = collect_with_day_cache_at(
+        &path,
+        &ConnectionId::new(Source::Jira, "default"),
+        &request,
+        CollectMode::Force,
+        CachePolicy {
+            max_run_days: std::num::NonZeroUsize::new(2),
+            ..POLICY
+        },
+        || clock.replace(now + Duration::from_millis(1)),
+        per_span(|span| {
+            calls.borrow_mut().push(span);
+            async move { Ok(tagged(span, "new")) }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*calls.borrow(), [range(12, 13), range(11, 11)]);
+    assert_eq!(labels(&batch), ["new 12", "new 13"]);
+    assert_eq!(
+        stored(&path, range(10, 14)).await,
+        ["old 10", "new 11", "new 12", "new 13", "old 14"]
+    );
 }
 
 #[tokio::test]
@@ -436,6 +478,7 @@ async fn propagates_fetch_errors() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 10),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
         per_span(|_| async { Err(anyhow::anyhow!("offline")) }),
@@ -532,6 +575,7 @@ async fn collect_tagged_with(
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         policy,
         move || now,
         per_span(|span| async move { Ok(tagged(span, tag)) }),
@@ -546,6 +590,7 @@ async fn stored(path: &Path, options: CollectOptions) -> Vec<String> {
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         CachePolicy {
             recent_ttl: Duration::MAX,
             settled_ttl: Duration::MAX,
@@ -589,6 +634,7 @@ async fn a_fresh_middle_day_is_neither_fetched_nor_rewritten() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 14),
+        CollectMode::Normal,
         short,
         move || later,
         per_span(|span| {
@@ -627,6 +673,7 @@ async fn parallel_writers_keep_both_days_and_the_later_started_fetch_wins() {
         &path,
         &connection,
         &a_range,
+        CollectMode::Normal,
         POLICY,
         move || early,
         per_span(|span| {
@@ -698,6 +745,7 @@ async fn a_failed_later_run_still_writes_the_earlier_one() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 14),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
         per_span(|span| async move {
@@ -736,6 +784,7 @@ async fn cancelled_collection_keeps_its_finished_newest_chunk() {
             &path,
             &connection,
             &options,
+            CollectMode::Normal,
             policy,
             || now,
             per_span(|span| {
@@ -822,6 +871,7 @@ async fn each_run_is_dated_by_the_start_of_its_own_fetch() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 14),
+        CollectMode::Normal,
         POLICY,
         || a_clock.lock().unwrap().pop().unwrap(),
         per_span(|span| async move {
@@ -853,6 +903,7 @@ async fn a_tie_keeps_the_stored_day() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 10),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
         per_span(|span| async move {
@@ -961,6 +1012,7 @@ async fn a_file_that_does_not_decode_under_the_lock_is_left_as_it_is() {
             &path,
             &ConnectionId::new(Source::Jira, "default"),
             &range(10, 10),
+            CollectMode::Normal,
             POLICY,
             || at(20, 9),
             per_span(|span| {
@@ -1001,6 +1053,7 @@ async fn a_later_version_file_is_reported_once_per_collection() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 10),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
         per_span(|_| async { Err(anyhow::anyhow!("offline")) }),
@@ -1017,6 +1070,7 @@ async fn a_later_version_file_is_reported_once_per_collection() {
         path_ref,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
         per_span(|span| {
@@ -1038,7 +1092,10 @@ mod unix {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
     use super::{at, cache_path, collect_tagged, labels, per_span, range, stored, tagged};
-    use crate::{diagnostics, model::CollectOptions};
+    use crate::{
+        diagnostics,
+        model::{CollectMode, CollectOptions},
+    };
 
     fn set_mode(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -1064,6 +1121,7 @@ mod unix {
             &path,
             &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
             &range(10, 11),
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
             per_span(|span: CollectOptions| {
@@ -1098,6 +1156,7 @@ mod unix {
             &shared.join("jira-default.json"),
             &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
             &request,
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
             |chunks| {
@@ -1204,6 +1263,7 @@ mod unix {
             &path,
             &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
             &range(10, 10),
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
             per_span(|span: CollectOptions| {
@@ -1248,6 +1308,7 @@ mod unix {
             &path,
             &connection,
             &options,
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
             per_span(|span: CollectOptions| {

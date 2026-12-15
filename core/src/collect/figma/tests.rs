@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use crate::{
     cache::{CachePolicy, collect_with_day_cache_at},
     model::{
-        ActivityEntry, ConnectionId, IntoActivityEntries, LogLevel, ProviderProblem, RemoteIdentity,
+        ActivityEntry, CollectMode, ConnectionId, IntoActivityEntries, LogLevel, ProviderProblem,
+        RemoteIdentity,
     },
     provider::{
         remote_api::test_server::{Reply, TestServer},
@@ -17,6 +18,7 @@ use crate::{
 
 use super::*;
 use crate::provider::figma::api::EXTRA_VERSION_PAGES;
+use CollectMode::{Force, Normal};
 
 const START: &str = "2020-11-23T08:00:00Z";
 const END: &str = "2020-11-23T10:00:00Z";
@@ -86,6 +88,7 @@ async fn cached_team(
     dir: &Path,
     server: &TestServer,
     request: CollectOptions,
+    mode: CollectMode,
     now: DateTime<Utc>,
     calls: &RefCell<Vec<(CollectOptions, usize)>>,
 ) -> Result<Vec<ActivityEntry>> {
@@ -103,6 +106,7 @@ async fn cached_team(
         &dir.join("days.json"),
         &id,
         &request,
+        mode,
         policy,
         || now,
         |chunks| {
@@ -137,7 +141,7 @@ async fn a_future_first_chunk_does_not_hide_a_new_file_on_a_recent_day() {
     let split = start + TimeDelta::days(2);
     let request = CollectOptions { start, end };
     let calls = RefCell::new(Vec::new());
-    let entries = cached_team(dir.path(), &server, request, now, &calls)
+    let entries = cached_team(dir.path(), &server, request, Normal, now, &calls)
         .await
         .unwrap();
     assert_eq!(
@@ -174,6 +178,7 @@ async fn a_future_first_chunk_does_not_hide_a_new_file_on_a_recent_day() {
         dir.path(),
         &server,
         request,
+        Normal,
         now + TimeDelta::seconds(1),
         &calls,
     )
@@ -183,6 +188,27 @@ async fn a_future_first_chunk_does_not_hide_a_new_file_on_a_recent_day() {
     assert_eq!(server.requests().len(), 4);
     assert_eq!(warm.len(), 1);
     assert_eq!(warm[0].id(), entries[0].id());
+
+    let refreshed = cached_team(
+        dir.path(),
+        &server,
+        request,
+        Force,
+        now + TimeDelta::seconds(2),
+        &calls,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refreshed[0].id(), entries[0].id());
+    assert_eq!(calls.borrow().len(), 2);
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.path() == "/v2/folders/200001/files")
+            .count(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -208,7 +234,7 @@ async fn warm_recent_days_between_misses_do_not_refresh_a_known_folder() {
         (range(-2, 1), 2),
         (range(-3, 3), 2),
     ] {
-        cached_team(dir.path(), &server, request, now, &calls)
+        cached_team(dir.path(), &server, request, Normal, now, &calls)
             .await
             .unwrap();
         assert_eq!(server.requests().len(), expected);
@@ -247,7 +273,7 @@ async fn a_paged_first_listing_keeps_the_book_and_leaves_the_range_retryable() {
         end: start + TimeDelta::days(94),
     };
     let calls = RefCell::new(Vec::new());
-    let error = cached_team(dir.path(), &server, request, now, &calls)
+    let error = cached_team(dir.path(), &server, request, Normal, now, &calls)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -260,9 +286,16 @@ async fn a_paged_first_listing_keeps_the_book_and_leaves_the_range_retryable() {
     assert_eq!(server.requests().len(), 1);
     assert_eq!(std::fs::read(&book).unwrap(), before);
     assert!(!dir.path().join("days.json").exists());
-    let retry = cached_team(dir.path(), &team_server(start), request, now, &calls)
-        .await
-        .unwrap();
+    let retry = cached_team(
+        dir.path(),
+        &team_server(start),
+        request,
+        Normal,
+        now,
+        &calls,
+    )
+    .await
+    .unwrap();
     assert_eq!(calls.borrow().len(), 2);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id(), "NewFile:version:13");

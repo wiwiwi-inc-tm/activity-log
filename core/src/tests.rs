@@ -523,7 +523,14 @@ fn collect_plan(runtime: &ProviderRuntime, carried: Option<Stored>) -> (Connecti
         key: CollectionKey::UNKEYED,
     }))
     .boxed();
-    (runtime.id().clone(), Plan::Collect { check, carried })
+    (
+        runtime.id().clone(),
+        Plan::Collect {
+            mode: Default::default(),
+            check,
+            carried,
+        },
+    )
 }
 
 #[tokio::test]

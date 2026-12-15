@@ -9,7 +9,7 @@ use futures::{
 use crate::{
     diagnostics,
     model::{
-        ActivityEntry, CollectOptions, CollectedBatch, ConnectionId, ConnectionStamp,
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, ConnectionStamp,
         IdentityEvidence, LogLevel, ProviderInfo, ProviderProblem, ProviderStatus, Source,
         SupportedOs,
     },
@@ -231,9 +231,10 @@ impl ProviderRuntime {
     pub async fn collect(
         &self,
         options: CollectOptions,
+        mode: CollectMode,
         state: Option<CollectionState>,
     ) -> anyhow::Result<CollectedBatch> {
-        self.collect_in(&crate::cache::cache_dir(), options, state)
+        self.collect_in(&crate::cache::cache_dir(), options, mode, state)
             .await
     }
 
@@ -242,6 +243,7 @@ impl ProviderRuntime {
         &self,
         cache_dir: &Path,
         options: CollectOptions,
+        mode: CollectMode,
         state: Option<CollectionState>,
     ) -> anyhow::Result<CollectedBatch> {
         // Collectors know no connection: their entries are stamped here, before the day cache
@@ -281,11 +283,19 @@ impl ProviderRuntime {
             };
             match cache {
                 Some((policy, scope)) => {
+                    // A blocked refresh can still read fresh days for this account.
+                    let mode = match mode {
+                        CollectMode::Force if self.offline() || self.waiting() => {
+                            CollectMode::Normal
+                        }
+                        mode => mode,
+                    };
                     crate::cache::collect_with_day_cache(
                         cache_dir,
                         self.id(),
                         scope,
                         &options,
+                        mode,
                         policy,
                         prepare,
                     )

@@ -1,12 +1,9 @@
 @use '../dashboard-shared' as ui;
 
-/// The narrowest middle of the header that holds both dates and Collect with its label.
-$collect-label-room: 460px;
+/// Room for the date fields and both labelled actions.
+$action-label-room: 580px;
 
-// Shrinks before anything beside it: the header's brand and actions keep their size. What it
-// holds never shrinks below its contents: where the row has no room for both dates beside Collect,
-// the To date goes below the From date, and only where one date and Collect do not fit, Collect
-// goes to a row of its own.
+// The dates wrap first. The header's brand and export actions keep their size.
 :host {
   display: flex;
   min-width: 0;
@@ -21,8 +18,7 @@ $collect-label-room: 460px;
   min-width: 0;
 }
 
-// Takes the room Collect leaves (from none: `flex-basis: 0`), so Collect stays beside the dates
-// while one date fits beside it, and never less than one date (`min-width: min-content`).
+// Take the room the actions leave, keeping at least one date field whole.
 .range {
   display: flex;
   flex: 1 1 0;
@@ -67,7 +63,7 @@ $collect-label-room: 460px;
 
 // Never narrower than the date it holds, `dd/mm/yyyy`, at whatever size the field's text is: its
 // width is in `em`, 92 px at 14 px (the date's figures and slashes in Inter, and the field's own
-// padding). What the header lacks in room, Collect gives up (below).
+// padding). The action labels give up space first.
 .range-input {
   flex: none;
   inline-size: 6.6em;
@@ -101,8 +97,12 @@ $collect-label-room: 460px;
   margin: 0 2px;
 }
 
-.btn-collect {
+.btn-collect,
+.btn-refresh {
   flex-shrink: 0;
+}
+
+.btn-collect {
   min-width: 112px;
 }
 
@@ -130,18 +130,22 @@ $collect-label-room: 460px;
   }
 }
 
-// Where the header's middle has no room for Collect's label beside the dates (a phone on its
-// side, whose safe area takes the width the viewport reports), Collect shows its icon alone.
-@container header-center (max-width: #{$collect-label-room}) {
-  .btn-collect {
+@mixin compact-actions {
+  .btn-collect,
+  .btn-refresh {
     width: 40px;
     min-width: 0;
     padding: 0;
   }
 
-  .btn-collect-label {
+  .btn-collect-label,
+  .btn-refresh-label {
     @include ui.visually-hidden;
   }
+}
+
+@container header-center (max-width: #{$action-label-room}) {
+  @include compact-actions;
 }
 
 // A row of its own under the header's first: the whole width, its own space above.
@@ -165,14 +169,7 @@ $collect-label-room: 460px;
     @include ui.field-text(13px);
   }
 
-  .btn-collect {
-    width: 40px;
-    padding: 0;
-  }
-
-  .btn-collect-label {
-    @include ui.visually-hidden;
-  }
+  @include compact-actions;
 }
 
 @include ui.down('phone-narrow') {

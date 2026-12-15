@@ -12,9 +12,11 @@ async function setup(): Promise<{
   dateFrom: ReturnType<typeof signal<DayKey | null>>
   dateTo: ReturnType<typeof signal<DayKey | null>>
   collect: ReturnType<typeof vi.fn<(since: string, until: string) => Promise<void>>>
+  refresh: ReturnType<typeof vi.fn>
   editing: ReturnType<typeof signal<boolean>>
 }> {
   const editing$ = signal(false)
+  const refresh = vi.fn(() => Promise.resolve())
   const dateFrom = signal<DayKey | null>('2026-05-17')
   const dateTo = signal<DayKey | null>('2026-05-18')
   const collect = vi.fn<(since: string, until: string) => Promise<void>>(() => Promise.resolve())
@@ -38,13 +40,15 @@ async function setup(): Promise<{
             return from !== null && to !== null ? collect(from, to) : null
           },
           isLoading: signal(false),
+          refreshableRange: signal({ from: dateFrom(), to: dateTo() }),
+          forceCollectShownRange: refresh,
         },
       },
       // The app's own providers: the date adapter is the one the app starts with.
       ...appConfig.providers,
     ],
   })
-  return { dateFrom, dateTo, collect, editing: editing$ }
+  return { dateFrom, dateTo, collect, refresh, editing: editing$ }
 }
 
 describe('RangeFormComponent', () => {
@@ -141,6 +145,30 @@ describe('RangeFormComponent', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Collect activity' }))
 
     expect(collect).toHaveBeenCalledWith('2026-05-17', '2026-05-18')
+  })
+
+  it('explains refresh limits and never submits the ordinary Collect form on refresh', async () => {
+    const { collect, refresh } = await setup()
+    const button = await screen.findByRole('button', {
+      name: 'Refresh visible range',
+      description: /Access limits.*retry delays.*missing Figma files.*busy servers/,
+    })
+    await userEvent.click(button)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(collect).not.toHaveBeenCalled()
+  })
+
+  it('does not apply an uncommitted date edit when Refresh is activated', async () => {
+    const { dateFrom, refresh } = await setup()
+    const from = screen.getByLabelText('From date')
+    await userEvent.clear(from)
+    await userEvent.type(from, '12/05/2026')
+
+    // Activate without moving focus, so the field itself has not committed the date.
+    screen.getByRole('button', { name: 'Refresh visible range' }).click()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(dateFrom()).toBe('2026-05-17')
+    expect(from).toHaveProperty('value', '12/05/2026')
   })
 
   it('collects with Enter in a date field', async () => {

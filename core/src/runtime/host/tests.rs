@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod denial;
+mod refresh;
 mod retry_after;
 
 pub(super) fn march() -> CollectOptions {
@@ -414,6 +415,10 @@ fn web_host_with_collector(
 
 fn host_of(world: &Arc<World>, connections: &[Connection]) -> (Host, Spawned) {
     let (spawner, spawned) = spawner();
+    (host_with_spawner(world, connections, spawner), spawned)
+}
+
+fn host_with_spawner(world: &Arc<World>, connections: &[Connection], spawner: RunSpawner) -> Host {
     let host = Host::build_with(
         None,
         crate::vault::Secrets::none(),
@@ -424,7 +429,7 @@ fn host_of(world: &Arc<World>, connections: &[Connection]) -> (Host, Spawned) {
         current_os(),
     );
     host.install(connections.to_vec(), None);
-    (host, spawned)
+    host
 }
 
 #[tokio::test]
