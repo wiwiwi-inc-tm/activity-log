@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectingLog, exportRequest } from '../../testing/activity-fixtures'
+import { exportRequest, incompleteAnswer } from '../../testing/activity-fixtures'
 import { BackendOperations } from './backend-contract'
 import { BackendFailure } from './backend-failure'
 import { HttpBackendTransport } from './http-backend-transport'
@@ -56,9 +56,21 @@ describe('HttpBackendTransport', () => {
     const req = http.expectOne('/api/collect')
     expect(req.request.method).toBe('POST')
     expect(req.request.body).toEqual(request)
-    req.flush(collectingLog)
+    req.flush(incompleteAnswer)
 
-    await expect(result).resolves.toEqual(collectingLog)
+    await expect(result).resolves.toEqual(incompleteAnswer)
+  })
+
+  it('rejects malformed incomplete results before returning a Collect answer', async () => {
+    const { transport, http } = setup()
+    const { start, end } = incompleteAnswer.meta
+    const result = transport.call(BackendOperations.collect, { start, end })
+    http.expectOne('/api/collect').flush({
+      ...incompleteAnswer,
+      meta: { ...incompleteAnswer.meta, incomplete: null },
+    })
+
+    await expect(result).rejects.toMatchObject({ kind: 'internal' })
   })
 
   it('clears logs over DELETE /api/logs', async () => {

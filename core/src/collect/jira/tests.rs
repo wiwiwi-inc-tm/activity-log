@@ -63,6 +63,27 @@ fn issue(created: &str, updated: &str, history: &str) -> JiraIssue {
 }
 
 #[test]
+fn unreadable_issue_times_are_distinct_from_out_of_range_times() {
+    use crate::model::IncompleteReason;
+    let start = "2026-03-30T12:00:00Z";
+    let end = "2026-03-31T12:00:00Z";
+    for row in [
+        issue("bad", end, start),
+        issue(start, "bad", end),
+        issue(start, end, "bad"),
+    ] {
+        let (entries, omissions) = map_jira_issues(&[row], &march());
+        assert!(!entries.is_empty());
+        assert_eq!(
+            omissions.0[&march().utc_days().1],
+            [IncompleteReason::Unreadable].into()
+        );
+    }
+    let (_, omissions) = map_jira_issues(&[issue("2026-04-01T00:00:00Z", "bad", "bad")], &march());
+    assert!(omissions.0.is_empty());
+}
+
+#[test]
 fn maps_jira_issues() {
     let issues = vec![issue(
         "2026-03-05T08:00:00Z",
@@ -70,7 +91,7 @@ fn maps_jira_issues() {
         "2026-03-05T09:00:00Z",
     )];
 
-    let entries = map_jira_issues(&issues, &march());
+    let (entries, _) = map_jira_issues(&issues, &march());
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].key, "ABC-123");
     assert_eq!(entries[0].entry_type, JiraEntryType::IssueCreated);
@@ -94,7 +115,7 @@ fn reads_jira_offsets_and_cuts_at_the_exact_range() {
         "2026-03-01T01:30:00.000+0100",
     )];
 
-    let entries = map_jira_issues(&issues, &march());
+    let (entries, _) = map_jira_issues(&issues, &march());
 
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].entry_type, JiraEntryType::StatusChanged);
@@ -125,8 +146,8 @@ fn a_status_change_is_named_by_its_changelog_entry() {
         "2026-02-06T09:00:00Z",
     );
 
-    let changed = map_jira_issues(&[with_id], &march());
-    let updated = map_jira_issues(&[without_change], &march());
+    let (changed, _) = map_jira_issues(&[with_id], &march());
+    let (updated, _) = map_jira_issues(&[without_change], &march());
 
     assert_eq!(changed[0].id, "ABC-123:status:10042");
     assert_eq!(updated[0].entry_type, JiraEntryType::IssueUpdated);
@@ -160,16 +181,18 @@ async fn cached(
         |_| {
             move |span| async move {
                 let issue = issue("2026-02-01T08:00:00Z", updated, "2026-02-01T08:00:00Z");
-                let mut entries = map_jira_issues(&[issue], &span).into_activity_entries();
+                let (entries, omissions) = map_jira_issues(&[issue], &span);
+                let mut entries = entries.into_activity_entries();
                 for entry in &mut entries {
                     entry.set_connection(&"default".into());
                 }
-                Ok(entries)
+                Ok(crate::model::CollectedBatch { entries, omissions })
             }
         },
     )
     .await
     .unwrap()
+    .entries
 }
 
 /// An issue updated on Monday, its day cached and settled, then updated again on Wednesday: both
@@ -303,8 +326,10 @@ async fn an_anonymous_search_is_refused_even_when_the_page_has_no_issues_field()
 #[tokio::test]
 async fn an_empty_search_page_without_an_identity_header_succeeds() {
     let server = TestServer::start(|_| Reply::json(200, r#"{"issues":[]}"#));
-    let entries = collect_jira(&march(), &context(&server.url)).await.unwrap();
-
+    let (entries, omissions) = super::collect_with_omissions(&march(), &context(&server.url))
+        .await
+        .unwrap();
+    assert!(omissions.0.is_empty());
     assert!(entries.is_empty());
     assert_eq!(server.requests().len(), 1);
 }
@@ -317,6 +342,21 @@ async fn an_empty_search_page_with_a_named_account_header_succeeds() {
     let entries = collect_jira(&march(), &context(&server.url)).await.unwrap();
 
     assert!(entries.is_empty());
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_page_while_more_issues_are_reported_marks_the_range() {
+    let server = TestServer::start(|_| Reply::json(200, r#"{"total":2,"issues":[]}"#));
+    let (entries, omissions) = super::collect_with_omissions(&march(), &context(&server.url))
+        .await
+        .unwrap();
+    assert!(entries.is_empty());
+    assert_eq!(omissions.0.len(), 31);
+    assert_eq!(
+        omissions.0[&march().start.date_naive()],
+        [crate::model::IncompleteReason::PartialResponse].into()
+    );
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -459,7 +499,18 @@ async fn a_partial_changelog_is_reported() {
         Reply::json(200, json!({ "total": 1, "issues": [issue] }).to_string())
     });
 
-    collect_jira(&march(), &context(&server.url)).await.unwrap();
+    let (_, omissions) = super::collect_with_omissions(&march(), &context(&server.url))
+        .await
+        .unwrap();
+    assert_eq!(omissions.0.len(), 1);
+    let day = Utc
+        .with_ymd_and_hms(2026, 3, 5, 0, 0, 0)
+        .unwrap()
+        .date_naive();
+    assert_eq!(
+        omissions.0[&day],
+        [crate::model::IncompleteReason::SourceLimit].into()
+    );
 
     assert!(crate::diagnostics::entries().iter().any(|entry| {
         entry.message
@@ -502,6 +553,7 @@ fn a_later_edit_shows_beside_an_earlier_status_change_in_any_partition() {
     };
     let kinds = |options: &CollectOptions| {
         map_jira_issues(std::slice::from_ref(&monday_status_tuesday_edit), options)
+            .0
             .into_iter()
             .map(|entry| (entry.entry_type, entry.timestamp.to_string()))
             .collect::<Vec<_>>()
@@ -536,7 +588,7 @@ fn a_later_edit_shows_beside_an_earlier_status_change_in_any_partition() {
             "2026-03-03T10:00:00.000+0000",
             history,
         );
-        let entries = map_jira_issues(&[status_is_latest], &march());
+        let (entries, _) = map_jira_issues(&[status_is_latest], &march());
         assert_eq!(entries.len(), 1, "{history}");
         assert_eq!(entries[0].entry_type, JiraEntryType::StatusChanged);
     }
@@ -570,7 +622,7 @@ fn an_edit_right_after_a_status_change_is_its_own_entry() {
         end: Utc.with_ymd_and_hms(2026, 3, 4, 0, 0, 0).unwrap(),
     };
 
-    let entries = map_jira_issues(&[issue], &tuesday);
+    let (entries, _) = map_jira_issues(&[issue], &tuesday);
 
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].entry_type, JiraEntryType::IssueUpdated);
@@ -602,7 +654,9 @@ async fn cloud_collect(
         crate::provider::remote_api::test_server::tls_client_builder(),
     )
     .unwrap();
-    let result = super::collect_with(&api, &march(), &verified(ACCOUNT)).await;
+    let result = super::collect_with(&api, &march(), &verified(ACCOUNT))
+        .await
+        .map(|(entries, _)| entries);
     (result, server)
 }
 

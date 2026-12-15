@@ -11,8 +11,9 @@ use tokio::sync::Notify;
 use crate::{
     collect_planned, collect_progressively, collect_runtimes,
     model::{
-        ActivityEntry, ActivityLog, CollectOptions, ConnectionCount, ConnectionId, LogLevel,
-        Source, SupportedOs, SystemEntry, SystemEntryType,
+        ActivityEntry, ActivityLog, CollectOptions, CollectedBatch, ConnectionCount, ConnectionId,
+        IncompleteConnection, IncompleteReason, LogLevel, Source, SupportedOs, SystemEntry,
+        SystemEntryType,
     },
     provider::{
         ProviderRuntime,
@@ -264,9 +265,9 @@ impl ProviderAdapter for FakeSource {
 
     fn collect(
         &self,
-        _options: CollectOptions,
+        options: CollectOptions,
         context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         let name = context.connection().unwrap().id.name.clone();
         Box::pin(async move {
             let day = match name.as_str() {
@@ -278,7 +279,7 @@ impl ProviderAdapter for FakeSource {
                 "stuck" => std::future::pending().await,
                 _ => 5,
             };
-            let copies = if name == "twice" { 2 } else { 1 };
+            let twice = name == "twice";
             let entry = ActivityEntry::System(SystemEntry {
                 source: crate::model::SystemTag,
                 connection: crate::model::ConnectionName::unstamped(),
@@ -287,7 +288,14 @@ impl ProviderAdapter for FakeSource {
                 timestamp: format!("2026-03-0{day}T09:00:00+00:00").into(),
                 label: name,
             });
-            Ok(vec![entry; copies])
+            let mut batch = CollectedBatch::from(vec![entry]);
+            if twice {
+                batch.entries.push(batch.entries[0].clone());
+                batch
+                    .omissions
+                    .record(&options, IncompleteReason::SourceLimit);
+            }
+            Ok(batch)
         })
     }
 
@@ -505,7 +513,7 @@ fn carried_entry(name: &str) -> ActivityEntry {
 fn stored(entries: Vec<ActivityEntry>) -> Stored {
     Stored {
         key: CollectionKey::UNKEYED,
-        entries: entries.into(),
+        batch: Arc::new(entries.into()),
     }
 }
 
@@ -591,6 +599,14 @@ async fn entries_a_source_repeats_get_ids_of_their_own_and_one_warning() {
             ("twice".to_string(), "twice#2".to_string()),
         ]
     );
+    assert_eq!(
+        collected.log.meta.incomplete,
+        [IncompleteConnection {
+            connection: fake_id("twice"),
+            reasons: vec![IncompleteReason::SourceLimit],
+        }]
+    );
+    assert_eq!(counts(&collected.log), [("twice", 2), ("fast", 1)]);
     let warnings = crate::diagnostics::entries()
         .into_iter()
         .filter(|entry| entry.scope == "system/twice" && entry.message.contains("Numbered"))
@@ -737,7 +753,7 @@ async fn an_annotation_that_never_ends_costs_no_entries() {
 
     match &report.slots[0].1 {
         Slot::Settled(Outcome::Collected(stored)) => {
-            assert_eq!(stored.entries.len(), 1);
+            assert_eq!(stored.batch.entries.len(), 1);
         }
         other => panic!("expected the entries, got {other:?}"),
     }

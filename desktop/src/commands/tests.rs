@@ -460,6 +460,91 @@ fn the_runtime_state_read_is_the_state_event_of_the_same_value() {
     );
 }
 
+#[test]
+fn incomplete_activity_matches_across_ipc_and_events() {
+    use activity_log_core::{
+        model::{
+            CollectedBatch, ConnectionId, IncompleteReason, ProviderInfo, ProviderStatus, Source,
+            SupportedOs,
+        },
+        runtime::{FixSurface, Host, Outcome, Plan, RunReport, RuntimeMessage, Slot, Stored},
+    };
+    use futures::FutureExt;
+    use std::sync::Arc;
+
+    let provider = ProviderInfo {
+        connection: ConnectionId::new(Source::Git, "default"),
+        label: "Git".into(),
+        wsl_distro: None,
+        status: ProviderStatus::Available,
+        usable: true,
+        supported_os: vec![SupportedOs::Linux],
+        reason: None,
+        problem: None,
+        recheckable: false,
+        checked_at: "2026-03-01T00:00:00Z".into(),
+        fix_action: None,
+    };
+    let host = Host::with_collector(
+        Arc::new(|options, mut plans, _| {
+            Box::pin(async move {
+                let (id, Plan::Collect { check, .. }) = plans.pop().unwrap() else {
+                    panic!("expected a collection");
+                };
+                let mut batch = CollectedBatch::default();
+                batch
+                    .omissions
+                    .record(&options, IncompleteReason::AccessRestricted);
+                batch
+                    .omissions
+                    .record(&options, IncompleteReason::PartialResponse);
+                let stored = Stored {
+                    key: check.await.unwrap().key,
+                    batch: batch.into(),
+                };
+                RunReport {
+                    slots: vec![(id, Slot::Settled(Outcome::Collected(stored)))],
+                }
+            })
+        }),
+        vec![provider],
+        Arc::new(|work| {
+            assert!(
+                work.now_or_never().flatten().is_some(),
+                "a recorded check is ready"
+            );
+        }),
+        FixSurface::Desktop,
+        SupportedOs::Linux,
+    );
+    let state = AppState {
+        host,
+        snapshots: Default::default(),
+    };
+    invoke(
+        state.clone(),
+        "collect",
+        serde_json::json!({
+            "request": {"start": "2026-03-01T00:00:00Z", "end":"2026-03-06T00:00:00Z"}
+        }),
+    )
+    .unwrap();
+    let published = state.host.subscribe().borrow().clone();
+    let read = invoke(state, "get_runtime_state", serde_json::json!({})).unwrap();
+    assert_eq!(
+        read["activity"]["state"]["log"]["meta"]["incomplete"],
+        serde_json::json!([{
+            "connection": {"source":"git", "name":"default"},
+            "reasons": ["partialResponse", "accessRestricted"]
+        }])
+    );
+    let event = RuntimeMessage::activity(&published);
+    assert_eq!(
+        read["activity"],
+        serde_json::from_str::<serde_json::Value>(&event.to_json()).unwrap()
+    );
+}
+
 /// The pane's check answers each issue at its field, without saving.
 #[test]
 fn a_settings_check_answers_the_issues_at_their_fields() {

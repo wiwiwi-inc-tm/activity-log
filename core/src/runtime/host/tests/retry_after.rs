@@ -252,6 +252,11 @@ async fn fallback_stays_offline_after_expiry_even_for_cache_miss_or_bypass() {
         start: today,
         end: today + chrono::Duration::days(1),
     };
+    let mut batch = CollectedBatch::default();
+    batch
+        .omissions
+        .record(&options, crate::model::IncompleteReason::PartialResponse);
+    world.batches.lock().unwrap().insert(jira(), batch.clone());
     online.collect_in(dir.path(), options, None).await.unwrap();
     let path = dir.path().join(crate::cache::file_name(
         &jira(),
@@ -279,7 +284,7 @@ async fn fallback_stays_offline_after_expiry_even_for_cache_miss_or_bypass() {
     assert!(futures::poll!(&mut read).is_pending());
     tokio::time::advance(Duration::from_secs(60)).await;
     gate.add_permits(1);
-    read.await.unwrap();
+    assert_eq!(read.await.unwrap().omissions, batch.omissions);
     offline.annotate(&mut []).await;
     let missing = CollectOptions {
         start: today - chrono::Duration::days(1),
@@ -380,7 +385,7 @@ async fn a_warm_result_keeps_a_live_collection_throttle_visible_until_recovery()
             jira(),
             Slot::Settled(Outcome::Collected(Stored {
                 key,
-                entries: Arc::from([]),
+                batch: Default::default(),
             })),
         )],
     };

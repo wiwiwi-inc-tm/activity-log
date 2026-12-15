@@ -5,6 +5,7 @@ use reqwest::StatusCode;
 use super::*;
 use crate::{
     diagnostics,
+    model::{IncompleteConnection, IncompleteReason},
     provider::source_failure::CollectionIdentityError,
     runtime::{CollectFailure, CollectionKey},
 };
@@ -16,6 +17,11 @@ async fn a_collection_refusal_publishes_with_eviction_once_and_recheck_recovers(
     let sibling = gitlab();
     let world = World::shared();
     world.name(&id, "ada");
+    let mut batch = CollectedBatch::from(vec![entry("denial-pair as ada")]);
+    batch
+        .omissions
+        .record(&march(), IncompleteReason::AccessRestricted);
+    world.batches.lock().unwrap().insert(id.clone(), batch);
     let (host, mut spawned) = host_of(&world, &[connection(&id, &[]), connection(&sibling, &[])]);
     host.collect(march());
     spawned.end().await;
@@ -23,6 +29,8 @@ async fn a_collection_refusal_publishes_with_eviction_once_and_recheck_recovers(
         labels(&host.activity()),
         ["denial-pair as ada", "work as nobody"]
     );
+    assert_eq!(shown_log(&host.activity()).meta.incomplete.len(), 1);
+    world.batches.lock().unwrap().remove(&id);
     let verified = host.lock().keys.key(&id).unwrap();
 
     let gate = world.hold_collections(&sibling);
@@ -48,6 +56,7 @@ async fn a_collection_refusal_publishes_with_eviction_once_and_recheck_recovers(
     assert_eq!(info.problem, Some(ProviderProblem::Refused));
     assert!(!info.usable && info.recheckable);
     assert_eq!(labels(&denied.activity.value), ["work as nobody"]);
+    assert!(shown_log(&denied.activity.value).meta.incomplete.is_empty());
     assert_eq!(denied.authority, before.authority + 1);
     assert_eq!(denied.activity.revision, denied.providers.revision);
     let refused_key = host.lock().keys.key(&id).unwrap();
@@ -77,6 +86,12 @@ async fn a_collection_refusal_publishes_with_eviction_once_and_recheck_recovers(
     let recovered = host.subscribe().borrow().clone();
     assert_eq!(recovered.authority, settled.authority + 1);
     assert_eq!(status(&host, &id), ProviderStatus::Available);
+    assert!(
+        shown_log(&recovered.activity.value)
+            .meta
+            .incomplete
+            .is_empty()
+    );
     let restored = host.lock().keys.key(&id).unwrap();
     assert_ne!(restored, refused_key);
     assert_ne!(restored, verified);
@@ -289,6 +304,15 @@ async fn an_expired_collection_deadline_keeps_entries_under_the_same_key() {
 async fn a_failed_refresh_carries_only_until_the_account_changes() {
     let id = jira();
     let world = World::shared();
+    let mut batch = CollectedBatch::from(vec![entry("work as ada")]);
+    batch
+        .omissions
+        .record(&march(), IncompleteReason::PartialResponse);
+    world.batches.lock().unwrap().insert(id.clone(), batch);
+    let expected = [IncompleteConnection {
+        connection: id.clone(),
+        reasons: vec![IncompleteReason::PartialResponse],
+    }];
     world.name(&id, "ada");
     let (host, mut spawned) = host_of(&world, &[connection(&id, &[])]);
     host.collect(march());
@@ -304,6 +328,7 @@ async fn a_failed_refresh_carries_only_until_the_account_changes() {
     spawned.end().await;
     let failed = host.subscribe().borrow().clone();
     assert_eq!(labels(&failed.activity.value), ["work as ada"]);
+    assert_eq!(shown_log(&failed.activity.value).meta.incomplete, expected);
     assert_eq!(
         failed.providers.value.providers[0].problem,
         Some(ProviderProblem::Unreachable)
@@ -336,6 +361,7 @@ async fn a_failed_refresh_carries_only_until_the_account_changes() {
     assert_ne!(run, superseded);
     let pending = host.subscribe().borrow().clone();
     assert_eq!(labels(&pending.activity.value), ["work as ada"]);
+    assert_eq!(shown_log(&pending.activity.value).meta.incomplete, expected);
     host.progress(superseded, march(), stale.clone());
     assert_eq!(host.subscribe().borrow().revision(), pending.revision());
     assert_eq!(
@@ -350,6 +376,12 @@ async fn a_failed_refresh_carries_only_until_the_account_changes() {
     assert_ne!(host.lock().keys.key(&id).unwrap(), key);
     assert_eq!(evicted.authority, failed.authority + 1);
     assert!(labels(&evicted.activity.value).is_empty());
+    assert!(
+        shown_log(&evicted.activity.value)
+            .meta
+            .incomplete
+            .is_empty()
+    );
 
     // The current run can still settle, but neither report may restore Ada's rows or failure.
     host.progress(run, march(), stale.clone());
@@ -357,6 +389,12 @@ async fn a_failed_refresh_carries_only_until_the_account_changes() {
     assert!(running(&progress));
     assert!(progress.activity.revision > evicted.activity.revision);
     assert!(labels(&progress.activity.value).is_empty());
+    assert!(
+        shown_log(&progress.activity.value)
+            .meta
+            .incomplete
+            .is_empty()
+    );
     assert_eq!(progress.authority, evicted.authority);
     assert_eq!(status(&host, &id), ProviderStatus::Available);
 
@@ -368,6 +406,12 @@ async fn a_failed_refresh_carries_only_until_the_account_changes() {
     assert!(ready(&settled));
     assert!(settled.activity.revision > progress.activity.revision);
     assert!(labels(&settled.activity.value).is_empty());
+    assert!(
+        shown_log(&settled.activity.value)
+            .meta
+            .incomplete
+            .is_empty()
+    );
     assert_eq!(settled.authority, evicted.authority);
     assert_eq!(status(&host, &id), ProviderStatus::Available);
 

@@ -24,7 +24,7 @@ async fn settle(plans: Vec<(ConnectionId, Plan)>) -> RunReport {
             Plan::Collect { check, .. } => match check.await {
                 Ok(checked) => Slot::Settled(Outcome::Collected(Stored {
                     key: checked.key,
-                    entries: Vec::new().into(),
+                    batch: Default::default(),
                 })),
                 Err(Superseded) => Slot::Skipped,
             },
@@ -185,6 +185,7 @@ async fn a_running_collection_answers_202_with_its_pending_connections() {
     release.notify_one();
     let done = activity_with_status(&client, Status::Ok).await;
     assert!(done["meta"].get("pending").is_none());
+    assert!(done["meta"].get("incomplete").is_none());
 }
 
 #[rocket::async_test]
@@ -904,6 +905,56 @@ async fn the_event_stream_starts_with_both_parts_of_one_host_also_before_any_col
         .await
         .unwrap();
     assert_eq!(*state, read, "the pair a plain read answers");
+}
+
+#[rocket::async_test]
+async fn incomplete_activity_matches_across_http_and_the_event_stream() {
+    use activity_log_core::model::IncompleteReason;
+
+    let collector: Collector = Arc::new(|options, plans, _| {
+        Box::pin(async move {
+            let mut report = settle(plans).await;
+            let Slot::Settled(Outcome::Collected(stored)) = &mut report.slots[0].1 else {
+                panic!("expected the Git connection to settle");
+            };
+            let omissions = &mut Arc::make_mut(&mut stored.batch).omissions;
+            omissions.record(&options, IncompleteReason::AccessRestricted);
+            omissions.record(&options, IncompleteReason::PartialResponse);
+            report
+        })
+    });
+    let client = client(collector).await;
+    let mut events = Events::open(&client).await;
+    assert_eq!(events.next().await.unwrap().event, "state");
+    post_collect(&client, MARCH_FIRST_WEEK).await;
+    let seen = events
+        .until("a ready activity part", |sent| {
+            sent.event == "activity" && sent.data["state"]["kind"] == "ready"
+        })
+        .await;
+    let done = activity_with_status(&client, Status::Ok).await;
+    assert_eq!(
+        done["meta"]["incomplete"],
+        serde_json::json!([{
+            "connection": {"source":"git", "name":"default"},
+            "reasons": ["partialResponse", "accessRestricted"]
+        }])
+    );
+    assert_eq!(
+        seen.last().unwrap().data["state"]["log"]["meta"],
+        done["meta"]
+    );
+    let state: serde_json::Value = client
+        .get("/api/runtime-state")
+        .dispatch()
+        .await
+        .into_json()
+        .await
+        .unwrap();
+    assert_eq!(state["activity"], seen.last().unwrap().data);
+    let pair = Events::open(&client).await.next().await.unwrap();
+    assert_eq!(pair.event, "state");
+    assert_eq!(pair.data, state);
 }
 
 #[rocket::async_test]

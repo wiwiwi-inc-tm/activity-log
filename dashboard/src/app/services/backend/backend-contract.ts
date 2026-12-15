@@ -21,7 +21,9 @@ import {
   type UpdateInfo,
   type UpdateRequest,
 } from '../../generated/activity'
+import { BackendFailure } from './backend-failure'
 import { hasSavedSettings, isSettingsCheck, isSettingsSnapshot } from './provider-config-response'
+import { isCollectAnswer } from './runtime-message'
 import { isUpdateInfo } from './update-info'
 
 /** A command the desktop app registers (`core::ipc`). */
@@ -48,6 +50,20 @@ export interface BackendOperation<Req, Res> {
   readonly request?: Req
   readonly response?: Res
   readonly validate?: (response: unknown) => boolean
+}
+
+export function checkedResponse<Req, Res>(
+  operation: BackendOperation<Req, Res>,
+  response: Res,
+  sender: 'backend' | 'desktop app'
+): Res {
+  if (operation.validate && !operation.validate(response)) {
+    throw new BackendFailure(
+      'internal',
+      `The ${sender} sent an unreadable response for ${operation.label}`
+    )
+  }
+  return response
 }
 
 /** An operation without a request, served by `GET`; usable as a signal resource. */
@@ -99,6 +115,7 @@ export const BackendOperations = {
   collect: command<CollectRequest, CollectAnswer>({
     label: 'Collect',
     tauri: DESKTOP_COMMANDS.collect,
+    validate: isCollectAnswer,
     http: { method: 'POST', url: '/api/collect' },
   }),
   saveProviderConfig: command<ProviderConfigSaveRequestDto, ProviderConfigSaveResponseDto>({

@@ -21,9 +21,13 @@ pub use activity::{
     activity_log_meta::ActivityLogMeta,
     collected_activity::CollectedActivity,
     collected_activity_summary::CollectedActivitySummary,
+    collected_batch::CollectedBatch,
     connection_count::ConnectionCount,
     connection_name::ConnectionName,
     connection_stamp::ConnectionStamp,
+    incomplete_connection::IncompleteConnection,
+    incomplete_reason::IncompleteReason,
+    omissions::Omissions,
     source_tag::{
         CalendarTag, FigmaTag, GitHubTag, GitLabTag, GitTag, JiraTag, OutlookTag, SystemTag,
     },

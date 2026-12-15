@@ -95,6 +95,7 @@ pub fn collect_activity_from_results(
                 start: options.start.to_rfc3339(),
                 end: options.end.to_rfc3339(),
                 pending,
+                incomplete: Vec::new(),
             },
             summary,
             entries,

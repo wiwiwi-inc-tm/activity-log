@@ -1,27 +1,52 @@
 @use '../dashboard-shared' as ui;
 
-// Overlay layer inside `.main-content`; takes no space in the layout.
 :host {
-  position: absolute;
-  inset: 0;
+  position: relative;
   z-index: 20;
   pointer-events: none;
 }
 
-// The pill and the toast are centred without a transform: AutoAnimate's enter and leave
-// animations set one of their own.
-.live-region {
+.incomplete {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  max-height: min(8rem, 24vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: auto;
+  @include ui.status-tone($mix: 10%);
+
+  &:focus-visible {
+    @include ui.focus-ring;
+  }
+
+  > div {
+    color: var(--text-primary);
+  }
+
+  mat-icon {
+    --icon-size: 18px;
+    flex-shrink: 0;
+  }
+}
+
+// The controls float above the footer, which is empty when there is no warning.
+.sync-pill,
+.range-pill,
+.toast {
   position: absolute;
-  inset: 0;
+  bottom: calc(100% + 16px);
+  left: 0;
+  right: 0;
 }
 
 // ── Collecting (the window-level top loader draws the progress line) ─────────
 
 .sync-pill {
-  position: absolute;
-  bottom: 16px;
-  left: 0;
-  right: 0;
   display: flex;
   width: fit-content;
   margin-inline: auto;
@@ -65,10 +90,6 @@
 // ── Another range on screen ─────────────────────────────────────────────────
 
 .range-pill {
-  position: absolute;
-  bottom: 16px;
-  left: 0;
-  right: 0;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -96,10 +117,6 @@
 // ── Timed out / failed ───────────────────────────────────────────────────────
 
 .toast {
-  position: absolute;
-  bottom: 16px;
-  left: 0;
-  right: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -145,7 +162,7 @@
   .sync-pill,
   .range-pill,
   .toast {
-    bottom: 12px;
+    bottom: calc(100% + 12px);
   }
 
   .toast {

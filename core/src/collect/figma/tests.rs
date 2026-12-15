@@ -109,19 +109,20 @@ async fn cached_team(
             let recent = prepare(chunks).fetches_recent_days().unwrap();
             let (api, config, run, tabs) = (&api, &config, &run, &tabs);
             move |span: CollectOptions| async move {
-                let mut entries =
+                let (entries, omissions) =
                     collect_files(&span, api, FigmaScope::of(config)?, MINE, run, tabs, recent)
-                        .await?
-                        .into_activity_entries();
+                        .await?;
+                let mut entries = entries.into_activity_entries();
                 calls.borrow_mut().push((span, server.requests().len()));
                 for entry in &mut entries {
                     entry.set_connection(&"design".into());
                 }
-                Ok(entries)
+                Ok(crate::model::CollectedBatch { entries, omissions })
             }
         },
     )
     .await
+    .map(|batch| batch.entries)
 }
 
 #[tokio::test]
@@ -292,7 +293,7 @@ async fn two_connections_share_tabs_but_list_the_same_folder_for_their_own_accou
         seed_folder(&run).await;
         let server = team_server(start);
         let api = FigmaApi::at(&server.url, &config).unwrap();
-        let entries = collect_files(
+        let (entries, _) = collect_files(
             &request,
             &api,
             FigmaScope::of(&config).unwrap(),
@@ -394,7 +395,7 @@ async fn historical_ranges_discover_missing_teams_and_recent_runs_skip_unchanged
 
     let historical = options();
     assert_eq!(
-        fetch(&historical, &run, false).await.unwrap()[0].id,
+        fetch(&historical, &run, false).await.unwrap().0[0].id,
         "TeamFile:comment:50"
     );
     let historical_run = state.run(None, Some(&path));
@@ -402,13 +403,17 @@ async fn historical_ranges_discover_missing_teams_and_recent_runs_skip_unchanged
         fetch(&historical, &historical_run, false)
             .await
             .unwrap()
+            .0
             .len(),
         1
     );
 
     let recent_run = state.run(None, Some(&path));
-    assert!(fetch(&recent, &recent_run, true).await.unwrap().is_empty());
-    assert!(fetch(&recent, &recent_run, true).await.unwrap().is_empty());
+    for _ in 0..2 {
+        let (entries, omissions) = fetch(&recent, &recent_run, true).await.unwrap();
+        assert!(entries.is_empty());
+        assert!(omissions.0.is_empty());
+    }
     let requests = server.requests();
     let listing_paths: Vec<_> = requests
         .iter()
@@ -654,13 +659,14 @@ async fn a_duplicate_team_link_warns_and_lists_the_team_once() {
     let state = FigmaCollection::default();
     let id = ConnectionId::new(Source::Figma, "duplicate-team-link");
     let run = state.run(Some(&id), None);
-    let entries = diagnostics::in_connection(
+    let (entries, omissions) = diagnostics::in_connection(
         id.clone(),
         collect_files(&options(), &api, scope, MINE, &run, &tabs_for(&[]), false),
     )
     .await
     .unwrap();
     assert!(entries.is_empty());
+    assert!(omissions.0.is_empty());
     assert_eq!(server.requests().len(), 1);
     let warnings: Vec<_> = diagnostics::entries()
         .into_iter()
@@ -700,12 +706,16 @@ async fn invalid_team_file_keys_are_skipped_with_one_warning() {
     let state = FigmaCollection::default();
     let id = ConnectionId::new(Source::Figma, "invalid-team-file-keys");
     let run = state.run(Some(&id), None);
-    let entries = diagnostics::in_connection(
+    let (entries, omissions) = diagnostics::in_connection(
         id.clone(),
         collect_files(&options(), &api, scope, MINE, &run, &tabs_for(&[]), false),
     )
     .await
     .unwrap();
+    assert_eq!(
+        omissions.0[&options().start.date_naive()],
+        [IncompleteReason::Unreadable].into()
+    );
     assert_eq!(entries[0].id, "TeamFile:comment:50");
     let warnings: Vec<_> = diagnostics::entries()
         .into_iter()
@@ -780,7 +790,9 @@ async fn collect(server: &TestServer, files: &[&str]) -> Result<Vec<FigmaEntry>>
         outcome: local_tabs::Outcome::Absent,
         seen_at: Utc::now(),
     };
-    collect_files(&options(), &api, scope, MINE, &run, &tabs, false).await
+    collect_files(&options(), &api, scope, MINE, &run, &tabs, false)
+        .await
+        .map(|(entries, _)| entries)
 }
 
 fn reply(body: Value) -> Reply {
@@ -1141,7 +1153,7 @@ async fn discovered_denials_share_one_identity_check_and_one_warning() {
         let run = state.run(Some(&connection), None);
         let tabs = tabs_for(&["First", "Second", "Gone"]);
         for _ in 0..2 {
-            let entries = collect_files(
+            let (entries, omissions) = collect_files(
                 &options(),
                 &api,
                 FigmaScope::of(&config).unwrap(),
@@ -1153,6 +1165,10 @@ async fn discovered_denials_share_one_identity_check_and_one_warning() {
             .await
             .unwrap();
             assert!(entries.is_empty());
+            assert_eq!(
+                omissions.0[&options().start.date_naive()],
+                [IncompleteReason::AccessRestricted].into()
+            );
         }
         let requests = server.requests();
         assert_eq!(
@@ -1330,7 +1346,7 @@ async fn sightings_are_saved_before_a_request_and_contributions_before_returning
     let api = FigmaApi::at(&server.url, &config).unwrap();
     let state = FigmaCollection::default();
     let run = state.run(None, Some(&path));
-    let entries = collect_files(
+    let (entries, _) = collect_files(
         &options(),
         &api,
         FigmaScope::of(&config).unwrap(),
@@ -1426,6 +1442,7 @@ async fn run_starts_in(
     )
     .await
     .unwrap()
+    .0
     .into_iter()
     .map(|entry| match entry.activity {
         FigmaActivity::Edited {

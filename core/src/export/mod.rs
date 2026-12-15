@@ -74,6 +74,7 @@ pub fn render_export_request(request: ExportRequest) -> Result<ExportFile, Expor
             start: options.start.to_rfc3339(),
             end: options.end.to_rfc3339(),
             pending: Vec::new(),
+            incomplete: Vec::new(),
         },
         summary: summary_of(&entries),
         entries,

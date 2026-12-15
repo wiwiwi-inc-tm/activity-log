@@ -16,7 +16,7 @@ use crate::{
     diagnostics,
     model::{
         CollectOptions, FigmaActivity, FigmaEditor, FigmaEntry, FigmaRunStart, IdentityEvidence,
-        Source, Timestamp,
+        IncompleteReason, Omissions, Source, Timestamp,
         figma::{FigmaComment, FigmaVersion},
     },
     provider::{
@@ -95,7 +95,7 @@ impl fmt::Display for FilePlace {
 pub(crate) async fn collect_figma(
     options: &CollectOptions,
     context: &ProviderContext,
-) -> Result<Vec<FigmaEntry>> {
+) -> Result<(Vec<FigmaEntry>, Omissions)> {
     let IdentityEvidence::Verified(principal) = context.identity() else {
         return Err(FigmaCollectError::NoIdentity.into());
     };
@@ -135,19 +135,29 @@ async fn collect_files(
     run: &ConnectionRun,
     tabs: &TabSnapshot,
     fetches_recent_days: bool,
-) -> Result<Vec<FigmaEntry>> {
+) -> Result<(Vec<FigmaEntry>, Omissions)> {
     let FigmaScope {
         files,
         teams,
         duplicate_files,
         duplicate_teams,
     } = scope;
+    let mut omissions = Omissions::default();
     if !teams.is_empty() {
-        run.team_listing
+        let latest_invalid = run
+            .team_listing
             .get_or_try_init(|| {
                 team_discovery::refresh(api, run, principal, &teams, fetches_recent_days)
             })
             .await?;
+        if latest_invalid.is_some() {
+            crate::collect::record_through(
+                &mut omissions,
+                options,
+                *latest_invalid,
+                IncompleteReason::Unreadable,
+            );
+        }
     }
     let pasted = files.iter().map(|(_, file)| file.clone()).collect();
     let configured_teams = teams.into_iter().map(|(_, team)| team).collect();
@@ -164,6 +174,7 @@ async fn collect_files(
             Utc::now(),
         )
         .await?;
+    let mut lost = !from_book.lost.is_empty();
     run.record_lost(from_book.lost);
 
     let files = files
@@ -223,6 +234,7 @@ async fn collect_files(
 
     while let Some(result) = reads.next().await {
         let Some((selected, file)) = result? else {
+            lost = true;
             continue;
         };
         if let SelectedFile::Discovered(selected) = selected {
@@ -295,7 +307,10 @@ async fn collect_files(
         }
         diagnostics::warn(source, message);
     }
-    Ok(entries)
+    if lost {
+        omissions.record(options, IncompleteReason::AccessRestricted);
+    }
+    Ok((entries, omissions))
 }
 
 enum SelectedFile {

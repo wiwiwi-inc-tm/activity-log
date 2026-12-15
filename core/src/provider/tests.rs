@@ -16,8 +16,8 @@ use crate::{
     },
     diagnostics,
     model::{
-        ActivityEntry, CollectOptions, ConnectionId, GitEntry, IdentityEvidence, ProviderProblem,
-        RemoteIdentity, Source, SupportedOs,
+        ActivityEntry, CollectOptions, CollectedBatch, ConnectionId, GitEntry, IdentityEvidence,
+        IncompleteReason, ProviderProblem, RemoteIdentity, Source, SupportedOs,
     },
     provider::{
         connection::{Connection, ConnectionLocation, ConnectionValues},
@@ -146,7 +146,7 @@ impl ProviderAdapter for TestProvider {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         Box::pin(async { unreachable!("collect is not exercised in provider runtime tests") })
     }
 }
@@ -365,7 +365,7 @@ impl ProviderAdapter for TypedTestProvider {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         Box::pin(async { unreachable!() })
     }
 }
@@ -877,7 +877,7 @@ impl ProviderAdapter for CachedTestProvider {
         &self,
         options: CollectOptions,
         context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         assert_eq!(context.identity(), &self.identity);
         if let Some(log) = context.collection_state::<FetchLog>() {
             log.lock()
@@ -894,7 +894,11 @@ impl ProviderAdapter for CachedTestProvider {
             timestamp: (options.start + chrono::Duration::days(3)).into(),
             label: "Unlocked".to_string(),
         });
-        Box::pin(async move { Ok(vec![entry]) })
+        let mut batch = CollectedBatch::from(vec![entry]);
+        batch
+            .omissions
+            .record_day(options.start.date_naive(), IncompleteReason::SourceLimit);
+        Box::pin(async move { Ok(batch) })
     }
 
     fn annotate<'a>(
@@ -1050,11 +1054,13 @@ async fn collectors_receive_the_startup_checks_identity_evidence() {
         let dir = tempdir().unwrap();
         let (runtime, fetches) =
             cached_runtime("work", "https://jira.example", "token-1", identity).await;
-        runtime
-            .collect_in(dir.path(), last_week(), None)
-            .await
-            .unwrap();
+        let request = last_week();
+        let batch = runtime.collect_in(dir.path(), request, None).await.unwrap();
         assert!(fetches.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            batch.omissions.0[&request.start.date_naive()],
+            [IncompleteReason::SourceLimit].into()
+        );
     }
 }
 
@@ -1171,7 +1177,8 @@ async fn entries_are_stamped_before_the_cache_stores_them() {
     let entries = runtime
         .collect_in(dir.path(), last_week(), None)
         .await
-        .unwrap();
+        .unwrap()
+        .entries;
 
     assert!(!entries.is_empty());
     assert!(
@@ -1346,7 +1353,7 @@ fn record_email(collection: &GitCollection, email: &str) {
             email: Some(email.to_string()),
             entries: Vec::new(),
         }],
-        identities: Vec::new(),
+        ..RepoCommits::default()
     });
 }
 
@@ -1775,8 +1782,8 @@ impl ProviderAdapter for OpenedTokenCheck {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
+        Box::pin(async { Ok(CollectedBatch::default()) })
     }
 }
 

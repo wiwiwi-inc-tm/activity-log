@@ -11,7 +11,7 @@ use crate::{
         GitCollection, collect_git, denied_root, keep_own, open_repo_strict, report_identities,
         visit_git_repos,
     },
-    model::{ActivityEntry, IntoActivityEntries, Source, SupportedOs},
+    model::{ActivityEntry, CollectedBatch, IntoActivityEntries, Source, SupportedOs},
     provider::{
         connection::{ConnectionLocation, Instances},
         provider_adapter::{CollectionState, ConnectionEntries},
@@ -81,11 +81,10 @@ crate::provider! {
             if let Some(collection) = context.collection_state::<GitCollection>() {
                 collection.record(&commits);
             }
-            Ok(commits
-                .repos
-                .into_iter()
-                .flat_map(|repo| repo.entries)
-                .into_activity_entries())
+            Ok(CollectedBatch {
+                entries: commits.repos.into_iter().flat_map(|repo| repo.entries).into_activity_entries(),
+                omissions: commits.omissions,
+            })
         }
 
         fn description(&self) -> &'static str {

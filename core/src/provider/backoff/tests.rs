@@ -430,13 +430,15 @@ async fn cli_checks_are_independent_but_each_shares_waits_with_collection_and_an
         let dir = tempfile::tempdir().unwrap();
         let mut entries = frozen(runtime.collect_in(dir.path(), options, None))
             .await
-            .unwrap();
+            .unwrap()
+            .entries;
         assert_eq!(entries.len(), 1);
         frozen(runtime.annotate(&mut entries)).await;
         assert!(runtime.waiting());
         let mut warm = frozen(runtime.collect_in(dir.path(), options, None))
             .await
-            .unwrap();
+            .unwrap()
+            .entries;
         frozen(runtime.annotate(&mut warm)).await;
         let bypass = tempfile::tempdir().unwrap();
         let err = frozen(runtime.collect_in(bypass.path(), options, None))

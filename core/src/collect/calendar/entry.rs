@@ -28,6 +28,12 @@ fn is_all_day(component: &ICalendarComponent) -> bool {
         .is_some_and(|start| !start.has_time())
 }
 
+pub(super) fn is_shown(component: &ICalendarComponent) -> bool {
+    component.component_type == ICalendarComponentType::VEvent
+        && component.status() != Some(&ICalendarStatus::Cancelled)
+        && !is_all_day(component)
+}
+
 /// What all occurrences of one event share, read once.
 pub(super) struct Prepared {
     uid: Option<String>,
@@ -41,10 +47,7 @@ pub(super) struct Prepared {
 impl Prepared {
     /// `None` for what is not shown: no VEVENT, cancelled or all day.
     pub(super) fn of(component: &ICalendarComponent) -> Option<Self> {
-        if component.component_type != ICalendarComponentType::VEvent
-            || component.status() == Some(&ICalendarStatus::Cancelled)
-            || is_all_day(component)
-        {
+        if !is_shown(component) {
             return None;
         }
         // Outlook adds the description as HTML (`X-ALT-DESC;FMTTYPE=text/html`) besides the text.

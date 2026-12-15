@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fmt::Write as _,
 };
 
@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     diagnostics,
     model::{
-        CollectOptions, Timestamp,
+        CollectOptions, IncompleteReason, Timestamp,
         github::{GitHubAction, ReleaseRef},
     },
     provider::github::api::{
@@ -68,6 +68,7 @@ struct ReleaseAuthor {
 struct ReleasePage {
     oldest: Option<DateTime<Utc>>,
     rows: Vec<Release>,
+    reasons: BTreeSet<IncompleteReason>,
 }
 
 struct ReleaseHistory {
@@ -91,10 +92,21 @@ impl ReleaseHistory {
             .next::<_, PageError>(async |_| Ok(page), |row: &Release| &row.id)
             .await?
             .ok_or(PageError::MissingNextCursor)?;
-        let unreadable = batch.rows.is_empty() && (batch.skipped > 0 || refused > 0);
+        let mut reasons = BTreeSet::new();
+        if batch.skipped > 0 {
+            reasons.insert(IncompleteReason::Unreadable);
+        }
+        if refused > 0 {
+            reasons.insert(IncompleteReason::AccessRestricted);
+        }
+        if batch.rows.is_empty() && reasons.is_empty() && self.pager.has_next() {
+            reasons.insert(IncompleteReason::PartialResponse);
+        }
+        let unreadable = batch.rows.is_empty() && !reasons.is_empty();
         self.pages.push(ReleasePage {
             oldest: batch.rows.iter().map(|row| row.created_at.utc()).min(),
             rows: batch.rows,
+            reasons,
         });
         Ok((batch.skipped, unreadable))
     }
@@ -105,11 +117,9 @@ impl ReleaseHistory {
             .position(|page| page.oldest.is_none_or(|date| date < start))
     }
 
-    fn rows_for(&self, start: DateTime<Utc>) -> impl Iterator<Item = &Release> {
-        let pages = self
-            .last_page_for(start)
-            .map_or(self.pages.as_slice(), |end| &self.pages[..=end]);
-        pages.iter().flat_map(|page| &page.rows)
+    fn pages_for(&self, start: DateTime<Utc>) -> &[ReleasePage] {
+        self.last_page_for(start)
+            .map_or(self.pages.as_slice(), |end| &self.pages[..=end])
     }
 }
 
@@ -241,9 +251,25 @@ impl Collection<'_> {
         }
         for id in ids {
             let Some(history) = scan.repositories.get(id) else {
+                self.omissions
+                    .record(&options, IncompleteReason::AccessRestricted);
                 continue;
             };
-            for row in history.rows_for(options.start) {
+            // A later refusal or budget cut matters only when this window
+            // needed the continuation. Earlier pages remain reusable.
+            if history.last_page_for(options.start).is_none() && history.pager.has_next() {
+                let reason = if scan.unreadable.contains(id) {
+                    IncompleteReason::AccessRestricted
+                } else {
+                    IncompleteReason::SourceLimit
+                };
+                self.omissions.record(&options, reason);
+            }
+            let pages = history.pages_for(options.start);
+            for &reason in pages.iter().flat_map(|page| &page.reasons) {
+                self.omissions.record(&options, reason);
+            }
+            for row in pages.iter().flat_map(|page| &page.rows) {
                 if row.is_draft
                     || row
                         .author
