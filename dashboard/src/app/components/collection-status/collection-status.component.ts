@@ -16,10 +16,19 @@ import { interval } from '@signality/core/scheduling/interval'
 import { AutoAnimateDirective } from '../auto-animate/auto-animate.directive'
 import { ButtonComponent } from '../button/button.component'
 import { IconButtonComponent } from '../button/icon-button.component'
+import type { IncompleteReason } from '../../generated/activity'
+import { connectionKey } from '../../providers/connection'
 import { ActivityDataService } from '../../services/activity-data.service'
 import { ActivitySelection } from '../../services/activity-selection.service'
 import { retryable } from '../../services/collection-failure'
 import { dayRangeLabel } from '../../utils/local-day'
+
+const REASON_LABELS: Readonly<Record<IncompleteReason, string>> = {
+  partialResponse: 'partial response',
+  accessRestricted: 'restricted access',
+  sourceLimit: 'source limit reached',
+  unreadable: 'unreadable records',
+}
 
 type BannerTone = 'info' | 'warn' | 'error'
 
@@ -27,8 +36,8 @@ type BannerTone = 'info' | 'warn' | 'error'
 const STALE_AFTER_MS = 5000
 
 /**
- * How far up from the bottom of the window the pill or the card on screen reaches, which the
- * notices keep clear of (`styles.scss`), so neither covers the other.
+ * How far the warning and any floating status reach from the bottom of the window.
+ * Notices keep clear of both (`styles.scss`).
  */
 export const STATUS_CLEARANCE = '--collection-status-clearance'
 
@@ -55,11 +64,26 @@ export class CollectionStatusComponent {
   private readonly selection = inject(ActivitySelection)
   private readonly now = signal(Date.now())
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
+  private readonly footerSize = elementSize(this.host)
   /** The pill or the card on screen, if any. */
   private readonly shown = viewChild<ElementRef<HTMLElement>>('shown')
   /** Its size, which changes with what it says, the window and the font coming in. */
   private readonly shownSize = elementSize(this.shown)
   private readonly viewport = windowSize()
+
+  protected readonly incomplete = computed(() => {
+    const incomplete = this.data.meta()?.incomplete
+    if (!incomplete?.length) return null
+    const labels = new Map(
+      this.data.providerInfo().map(info => [connectionKey(info.connection), info.label])
+    )
+    return incomplete
+      .map(({ connection, reasons }) => {
+        const key = connectionKey(connection)
+        return `${labels.get(key) ?? key} (${reasons.map(reason => REASON_LABELS[reason]).join(', ')})`
+      })
+      .join(' · ')
+  })
 
   protected readonly elapsedSeconds = computed(() => {
     const status = this.data.collectionStatus()
@@ -122,10 +146,11 @@ export class CollectionStatusComponent {
       earlyRead: () => {
         const shown = this.shown()?.nativeElement
         this.shownSize()
+        this.footerSize()
         this.viewport.width()
-        if (!shown) return null
+        if (!shown && !this.incomplete()) return null
         // The layout's place, not the drawn one: entering, the pill or card is still moving.
-        const top = this.host.nativeElement.getBoundingClientRect().top + shown.offsetTop
+        const top = this.host.nativeElement.getBoundingClientRect().top + (shown?.offsetTop ?? 0)
         return Math.max(0, Math.ceil(this.viewport.height() - top))
       },
       write: clearance => {

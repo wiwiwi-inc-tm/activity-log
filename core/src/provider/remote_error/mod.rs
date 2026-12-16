@@ -11,7 +11,9 @@ use serde_json::Value;
 use crate::model::ProviderProblem;
 
 mod query;
+#[cfg(test)]
 pub(crate) use query::query_data;
+
 pub use query::{QueryAnswer, QueryError, QueryErrorKind, QueryPathSegment, QueryRefusal};
 
 /// How long a cleaned remote message may be, in characters.
@@ -22,8 +24,8 @@ const REDACTED: &str = "[redacted]";
 pub enum ApiError {
     /// The server answered, but not with success. `message` is the server's own explanation,
     /// already cleaned by `remote_message` (empty when it gave none), for people only.
-    /// `retry_after` holds its `Retry-After` in seconds. `quota` holds its remaining requests
-    /// and `refusal` the OAuth error code it named.
+    /// `retry_after` holds a representable delay in seconds. `quota` keeps remaining
+    /// requests and evidence of an overflowing delay. `refusal` is the OAuth error code.
     Status {
         status: StatusCode,
         message: String,
@@ -72,11 +74,12 @@ impl ApiError {
         message: String,
         refusal: Option<OAuthRefusal>,
     ) -> Self {
+        let delay = Delay::read(headers, now);
         Self::Status {
             status,
             message,
-            retry_after: retry_after(headers, now),
-            quota: Quota::from_headers(headers),
+            retry_after: delay.and_then(Delay::seconds),
+            quota: Quota::from_headers(headers, delay),
             refusal,
         }
     }
@@ -85,7 +88,9 @@ impl ApiError {
     /// its query, so only the kind of failure is kept; a body that breaks off is never `Decode`
     /// (reqwest reports it as a decode error).
     pub(crate) fn from_transport(err: &reqwest::Error) -> Self {
-        if err.is_timeout() {
+        if let Some(refusal) = super::backoff::Refusal::from_transport(err) {
+            refusal.into_error()
+        } else if err.is_timeout() {
             Self::Timeout
         } else {
             Self::Unreachable
@@ -145,12 +150,34 @@ impl ApiError {
         }
     }
 
+    /// Keep the prior response's typed evidence across the adapter boundary,
+    /// without presenting it as an answer to a request we did not send.
+    pub(crate) fn previous_limit(mut self) -> Self {
+        if let Self::Status { quota, .. } = &mut self {
+            quota
+                .get_or_insert(Quota {
+                    remaining: None,
+                    unbounded: false,
+                    previous: false,
+                })
+                .previous = true;
+        }
+        self
+    }
+
     /// The message for a person; `service` names the remote ("Jira").
     pub fn message(&self, service: &str) -> String {
         if self.problem() == Some(ProviderProblem::ScopeMissing) {
             return format!("{service} token is missing a required permission");
         }
         match self {
+            Self::Status {
+                quota: Some(Quota { previous: true, .. }),
+                ..
+            }
+            | Self::Query(QueryRefusal { previous: true, .. }) => {
+                format!("Request to {service} not sent. The server asked Activity Log to wait.")
+            }
             Self::Status { status, .. } if status.is_redirection() => {
                 format!("{service} redirected to another address; set the URL it redirects to")
             }
@@ -165,38 +192,49 @@ impl ApiError {
                 None => format!("{service} refused the query"),
             },
             Self::Timeout => format!("{service} did not answer within 30 s"),
+            Self::Unreachable
+                if super::backoff::Issued::current().is_some_and(|issued| issued.superseded()) =>
+            {
+                "Connection check superseded".to_owned()
+            }
             Self::Unreachable => format!("Could not reach {service}"),
             Self::Decode => format!("{service} sent an answer Activity Log could not read"),
         }
     }
 }
 
-/// The server's remaining requests in `X-RateLimit-Remaining`.
+/// Rate-limit headers. A delay too large for the public seconds field still
+/// establishes a busy response, even without a remaining-request count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quota {
-    remaining: u64,
+    remaining: Option<u64>,
+    unbounded: bool,
+    previous: bool,
 }
 
 impl Quota {
-    pub(crate) fn from_headers(headers: &HeaderMap) -> Option<Self> {
+    fn from_headers(headers: &HeaderMap, delay: Option<Delay>) -> Option<Self> {
         let remaining = headers
-            .get("x-ratelimit-remaining")?
-            .to_str()
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
-        Some(Self { remaining })
+            .get("x-ratelimit-remaining")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse().ok());
+        let unbounded = delay == Some(Delay::Unbounded);
+        (remaining.is_some() || unbounded).then_some(Self {
+            remaining,
+            unbounded,
+            previous: false,
+        })
     }
 }
 
 /// A busy answer says nothing about the token, even when it carries an OAuth refusal code.
 pub(crate) fn busy(status: StatusCode, retry_after: Option<u64>, quota: Option<Quota>) -> bool {
+    let named_wait = retry_after.is_some() || quota.is_some_and(|q| q.unbounded);
     match status {
         StatusCode::TOO_MANY_REQUESTS => true,
-        StatusCode::SERVICE_UNAVAILABLE => retry_after.is_some(),
+        StatusCode::SERVICE_UNAVAILABLE => named_wait,
         StatusCode::FORBIDDEN => {
-            retry_after.is_some() || quota.is_some_and(|quota| quota.remaining == 0)
+            named_wait || quota.is_some_and(|quota| quota.remaining == Some(0))
         }
         _ => false,
     }
@@ -205,20 +243,45 @@ pub(crate) fn busy(status: StatusCode, retry_after: Option<u64>, quota: Option<Q
 /// `Retry-After` as seconds from `now`: a number of seconds or an HTTP date (RFC 9110
 /// §10.2.3, all three date forms); a date in the past is 0.
 pub(crate) fn retry_after(headers: &HeaderMap, now: DateTime<Utc>) -> Option<u64> {
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
-    if let Ok(seconds) = value.parse() {
-        return Some(seconds);
+    Delay::read(headers, now)?.seconds()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delay {
+    Seconds(u64),
+    Unbounded,
+}
+
+impl Delay {
+    fn seconds(self) -> Option<u64> {
+        match self {
+            Self::Seconds(n) => Some(n),
+            Self::Unbounded => None,
+        }
     }
-    let date = [
-        "%a, %d %b %Y %H:%M:%S GMT",
-        "%A, %d-%b-%y %H:%M:%S GMT",
-        "%a %b %e %H:%M:%S %Y",
-    ]
-    .iter()
-    .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())?
-    .and_utc();
-    let wait = date - now;
-    Some(u64::try_from(wait.num_seconds()).unwrap_or(0) + u64::from(wait.subsec_nanos() > 0))
+
+    pub(crate) fn read(headers: &HeaderMap, now: DateTime<Utc>) -> Option<Self> {
+        let value = headers
+            .get(RETRY_AFTER)?
+            .to_str()
+            .ok()?
+            .trim_matches([' ', '\t']);
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(value.parse().map_or(Self::Unbounded, Self::Seconds));
+        }
+        let date = [
+            "%a, %d %b %Y %H:%M:%S GMT",
+            "%A, %d-%b-%y %H:%M:%S GMT",
+            "%a %b %e %H:%M:%S %Y",
+        ]
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())?
+        .and_utc();
+        let wait = date - now;
+        Some(Self::Seconds(
+            u64::try_from(wait.num_seconds()).unwrap_or(0) + u64::from(wait.subsec_nanos() > 0),
+        ))
+    }
 }
 
 /// The error code of an OAuth 2.0 bearer token refusal (RFC 6750 §3.1), a protocol code like a

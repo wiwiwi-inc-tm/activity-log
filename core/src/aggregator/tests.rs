@@ -4,8 +4,9 @@ use super::{
     carried_for, collect_activity_from_results, fold_hosted_commits, make_ids_unique, within,
 };
 use crate::model::{
-    ActivityEntry, CalendarEntry, CollectOptions, ConnectionId, GitEntry, GitLabEntry, GitLabType,
-    MeetingWeight, Source,
+    ActivityEntry, ActivityLog, CalendarEntry, CollectOptions, CollectedBatch, ConnectionId,
+    GitEntry, GitLabEntry, GitLabType, IncompleteConnection, IncompleteReason, MeetingWeight,
+    Source,
 };
 
 fn push(commit_to: &str) -> ActivityEntry {
@@ -495,19 +496,30 @@ fn push_in(connection: &str, commit_to: &str, timestamp: &str) -> ActivityEntry 
     entry
 }
 
+fn stored_batch(
+    entries: Vec<ActivityEntry>,
+    reason: Option<IncompleteReason>,
+) -> crate::runtime::Stored {
+    let mut batch = CollectedBatch::from(entries);
+    if let Some(reason) = reason {
+        batch.omissions.record(&march(), reason);
+    }
+    crate::runtime::Stored {
+        key: crate::runtime::CollectionKey::UNKEYED,
+        batch: batch.into(),
+    }
+}
+
 /// A run with every kind of slot: repeated ids, ties in time (one written with an offset, two
 /// unfolded pushes of two connections),
 /// carried entries (one a finished connection has too), a push folded into a carried commit, a
 /// second push of a folded commit, a failed, a skipped and a kept connection.
-fn projected_fixture() -> String {
-    use crate::runtime::report::{CollectFailure, CollectionKey, Outcome, RunReport, Slot, Stored};
+fn projected_fixture(reason: Option<IncompleteReason>) -> ActivityLog {
+    use crate::runtime::report::{CollectFailure, CollectionKey, Outcome, RunReport, Slot};
 
     let stored = |mut entries: Vec<ActivityEntry>| {
         make_ids_unique(&mut entries);
-        Stored {
-            key: CollectionKey::UNKEYED,
-            entries: entries.into(),
-        }
+        stored_batch(entries, reason)
     };
     let report = RunReport {
         slots: vec![
@@ -582,13 +594,21 @@ fn projected_fixture() -> String {
     };
     let mut log = report.project(march()).log;
     log.meta.generated = "generated".to_string();
-    serde_json::to_string_pretty(&log).unwrap() + "\n"
+    log
 }
 
 /// The projection's bytes, entry order included, as they were before its rework (step 12).
 #[test]
 fn a_projection_keeps_its_bytes_and_its_order() {
-    assert_eq!(projected_fixture(), include_str!("projection.golden.json"));
+    let golden = include_str!("projection.golden.json");
+    let bytes = |log: &ActivityLog| serde_json::to_string_pretty(log).unwrap() + "\n";
+    assert_eq!(bytes(&projected_fixture(None)), golden);
+
+    let mut partial = projected_fixture(Some(IncompleteReason::SourceLimit));
+    // Five collected or kept and two pending. The failed and skipped slots have no carry.
+    assert_eq!(partial.meta.incomplete.len(), 7);
+    partial.meta.incomplete.clear();
+    assert_eq!(bytes(&partial), golden);
 }
 
 /// `make_ids_unique` as it was before it kept a counter per id (step 12): the oracle the
@@ -659,142 +679,13 @@ fn numbering_by_counter_agrees_with_searching_from_two() {
     }
 }
 
-/// Times the projection every command answer and read waits on under the host's state lock, and
-/// numbering a connection's repeated ids:
-/// `cargo test --release -p core --lib benchmark_projection -- --ignored --nocapture`.
+mod projection;
+
+/// Run with `cargo test --release -p core --lib benchmark_projection -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn benchmark_projection() {
-    use std::{hint::black_box, time::Instant};
-
-    use crate::{
-        model::{CalendarTag, GitLabTag, MeetingBody, Timestamp},
-        runtime::report::{CollectionKey, Outcome, RunReport, Slot, Stored},
-    };
-
-    fn timestamp(i: usize) -> Timestamp {
-        Utc.timestamp_opt(1_777_000_000 + (i * 71 % 53_999) as i64, 0)
-            .unwrap()
-            .into()
-    }
-    fn meeting(i: usize, connection: &str) -> ActivityEntry {
-        ActivityEntry::Calendar(CalendarEntry {
-            source: CalendarTag,
-            connection: connection.into(),
-            id: i.to_string(),
-            timestamp: timestamp(i),
-            title: Some("Planning and review".into()),
-            location: None,
-            organizer: None,
-            meeting: MeetingBody {
-                duration_minutes: 30,
-                busy_status: None,
-                meeting_weight: MeetingWeight::Busy,
-                description: Some(
-                    "A recurring planning meeting with participants and agenda".repeat(4),
-                ),
-                description_blocks: vec![],
-                join_url: None,
-            },
-        })
-    }
-    fn commit(i: usize) -> ActivityEntry {
-        let mut entry = GitEntry::new(
-            "repo".into(),
-            i.to_string(),
-            "A commit subject".into(),
-            "dev@example.org".into(),
-            Some("main".into()),
-            timestamp(i),
-        );
-        entry.connection = "git".into();
-        ActivityEntry::Git(entry)
-    }
-    fn push(i: usize) -> ActivityEntry {
-        ActivityEntry::GitLab(GitLabEntry {
-            source: GitLabTag,
-            connection: "gitlab".into(),
-            id: i.to_string(),
-            title: Some("repo".into()),
-            entry_type: GitLabType::PushedTo,
-            timestamp: timestamp(i + 1),
-            target_type: Some("Project".into()),
-            project_id: None,
-            project: None,
-            web_url: None,
-            mr_iid: None,
-            issue_iid: None,
-            branch: Some("main".into()),
-            commit_count: Some(1),
-            note_body: None,
-            note_file: None,
-            note_resolved: None,
-            pushed_commit: Some((i * 2).to_string()),
-            change_stack: None,
-        })
-    }
-    fn stored(entries: Vec<ActivityEntry>) -> Stored {
-        Stored {
-            key: CollectionKey::UNKEYED,
-            entries: entries.into(),
-        }
-    }
-    fn median(label: &str, mut run: impl FnMut() -> u128) {
-        let mut samples = (0..19).map(|_| run()).collect::<Vec<_>>();
-        samples.drain(..2);
-        samples.sort_unstable();
-        println!(
-            "{label}: median {} µs (min {} µs, max {} µs)",
-            samples[8], samples[0], samples[16]
-        );
-    }
-
-    let mut slots = vec![
-        (
-            id(Source::Git, "git"),
-            Slot::Settled(Outcome::Collected(stored(
-                (0..10_000).map(commit).collect(),
-            ))),
-        ),
-        (
-            id(Source::Gitlab, "gitlab"),
-            Slot::Settled(Outcome::Collected(stored((0..8_000).map(push).collect()))),
-        ),
-    ];
-    for n in 0..26 {
-        let name = format!("team-{n}");
-        let stored = stored((0..1_000).map(|i| meeting(i + 1000 * n, &name)).collect());
-        let slot = if n < 22 {
-            Slot::Settled(Outcome::Collected(stored))
-        } else {
-            Slot::Pending {
-                carried: Some(stored),
-            }
-        };
-        slots.push((id(Source::Calendar, &name), slot));
-    }
-    let report = RunReport { slots };
-    let options = CollectOptions {
-        start: Utc.timestamp_opt(1_776_000_000, 0).unwrap(),
-        end: Utc.timestamp_opt(1_778_000_000, 0).unwrap(),
-    };
-    median("44k entries of 28 connections, 4 pending", || {
-        let started = Instant::now();
-        let log = black_box(report.project(options));
-        let elapsed = started.elapsed().as_micros();
-        assert_eq!(log.log.entries.len(), 39_000);
-        elapsed
-    });
-    let mut repeated = vec![meeting(0, "same"); 3_000];
-    *repeated[1].id_mut() = "0#2".into();
-    median("3k entries with one id", || {
-        let mut entries = repeated.clone();
-        let started = Instant::now();
-        let renamed = black_box(make_ids_unique(&mut entries));
-        let elapsed = started.elapsed().as_micros();
-        assert_eq!(renamed, 2_998);
-        elapsed
-    });
+    projection::benchmark();
 }
 
 const MIRROR_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1002,6 +893,57 @@ fn mirrors_fold_one_event_per_host_into_one_row_and_count_once() {
         let exported: crate::model::ActivityLog = serde_json::from_str(&file.content).unwrap();
         assert_eq!(exported.summary.merged_count, 1);
     }
+}
+
+#[test]
+fn folded_host_events_keep_each_connections_warning_in_plan_order() {
+    use crate::runtime::{Outcome, RunReport, Slot};
+    use IncompleteReason::{AccessRestricted, SourceLimit};
+
+    const AT: &str = "2026-03-10T09:00:00Z";
+    let git = id(Source::Git, "work");
+    let github = id(Source::Github, "oss");
+    let gitlab = id(Source::Gitlab, "work");
+    let carried = stored_batch(
+        vec![hosted_github_commit(MIRROR_SHA, "oss", "C_carried", AT)],
+        Some(SourceLimit),
+    );
+    let local = stored_batch(vec![commit_in("work", MIRROR_SHA, AT)], None);
+    let kept = stored_batch(
+        vec![push_in("work", MIRROR_SHA, AT)],
+        Some(AccessRestricted),
+    );
+    let report = RunReport {
+        slots: vec![
+            (
+                github.clone(),
+                Slot::Pending {
+                    carried: Some(carried),
+                },
+            ),
+            (git.clone(), Slot::Settled(Outcome::Collected(local))),
+            (gitlab.clone(), Slot::Kept(Outcome::Collected(kept))),
+        ],
+    };
+    let log = report.project(march()).log;
+    assert_eq!(log.entries.len(), 1);
+    assert_eq!(log.summary.merged_count, 1);
+    assert_eq!(log.summary.connections.len(), 2);
+    assert_eq!(log.summary.entry_count_for(&git), 1);
+    assert_eq!(log.summary.entry_count_for(&gitlab), 0);
+    assert_eq!(
+        log.meta.incomplete,
+        [
+            IncompleteConnection {
+                connection: github,
+                reasons: vec![SourceLimit]
+            },
+            IncompleteConnection {
+                connection: gitlab,
+                reasons: vec![AccessRestricted]
+            },
+        ]
+    );
 }
 
 #[test]

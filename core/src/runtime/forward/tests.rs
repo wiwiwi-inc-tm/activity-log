@@ -29,6 +29,7 @@ fn log() -> ActivityState {
                 start: "2026-10-20T00:00:00Z".to_string(),
                 end: "2026-11-19T08:00:00Z".to_string(),
                 pending: Vec::new(),
+                incomplete: Vec::new(),
             },
             summary: CollectedActivitySummary {
                 connections: Vec::new(),

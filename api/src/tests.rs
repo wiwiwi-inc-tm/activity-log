@@ -24,7 +24,7 @@ async fn settle(plans: Vec<(ConnectionId, Plan)>) -> RunReport {
             Plan::Collect { check, .. } => match check.await {
                 Ok(checked) => Slot::Settled(Outcome::Collected(Stored {
                     key: checked.key,
-                    entries: Vec::new().into(),
+                    batch: Default::default(),
                 })),
                 Err(Superseded) => Slot::Skipped,
             },
@@ -185,6 +185,7 @@ async fn a_running_collection_answers_202_with_its_pending_connections() {
     release.notify_one();
     let done = activity_with_status(&client, Status::Ok).await;
     assert!(done["meta"].get("pending").is_none());
+    assert!(done["meta"].get("incomplete").is_none());
 }
 
 #[rocket::async_test]
@@ -260,6 +261,19 @@ async fn answers_rocket_makes_itself_are_backend_errors() {
     let other_shape = post_collect(&client, r#"{"from":"2026-03-01"}"#).await;
     let error = error_with_status(other_shape, Status::UnprocessableEntity).await;
     assert_eq!(error.kind, BackendErrorKind::InvalidRequest);
+
+    for mode in [
+        serde_json::json!(null),
+        serde_json::json!("refresh"),
+        serde_json::json!({"force":null}),
+    ] {
+        let mut request: serde_json::Value = serde_json::from_str(MARCH_FIRST_WEEK).unwrap();
+        request["mode"] = mode;
+        let body = request.to_string();
+        let response = post_collect(&client, &body).await;
+        let error = error_with_status(response, Status::UnprocessableEntity).await;
+        assert_eq!(error.kind, BackendErrorKind::InvalidRequest);
+    }
 
     let unknown = client.get("/api/nothing-here").dispatch().await;
     let error = error_with_status(unknown, Status::NotFound).await;
@@ -904,6 +918,84 @@ async fn the_event_stream_starts_with_both_parts_of_one_host_also_before_any_col
         .await
         .unwrap();
     assert_eq!(*state, read, "the pair a plain read answers");
+}
+
+#[rocket::async_test]
+async fn incomplete_activity_matches_across_http_and_the_event_stream() {
+    use activity_log_core::model::{CollectMode, IncompleteReason};
+
+    let collector: Collector = Arc::new(|options, plans, _| {
+        Box::pin(async move {
+            if matches!(
+                plans[0].1,
+                Plan::Collect {
+                    mode: CollectMode::Force,
+                    ..
+                }
+            ) {
+                return settle(plans).await;
+            }
+            let mut report = settle(plans).await;
+            let Slot::Settled(Outcome::Collected(stored)) = &mut report.slots[0].1 else {
+                panic!("expected the Git connection to settle");
+            };
+            let omissions = &mut Arc::make_mut(&mut stored.batch).omissions;
+            omissions.record(&options, IncompleteReason::AccessRestricted);
+            omissions.record(&options, IncompleteReason::PartialResponse);
+            report
+        })
+    });
+    let client = client(collector).await;
+    let mut events = Events::open(&client).await;
+    assert_eq!(events.next().await.unwrap().event, "state");
+    post_collect(&client, MARCH_FIRST_WEEK).await;
+    let seen = events
+        .until("a ready activity part", |sent| {
+            sent.event == "activity" && sent.data["state"]["kind"] == "ready"
+        })
+        .await;
+    let done = activity_with_status(&client, Status::Ok).await;
+    assert_eq!(
+        done["meta"]["incomplete"],
+        serde_json::json!([{
+            "connection": {"source":"git", "name":"default"},
+            "reasons": ["partialResponse", "accessRestricted"]
+        }])
+    );
+    assert_eq!(
+        seen.last().unwrap().data["state"]["log"]["meta"],
+        done["meta"]
+    );
+    let state: serde_json::Value = client
+        .get("/api/runtime-state")
+        .dispatch()
+        .await
+        .into_json()
+        .await
+        .unwrap();
+    assert_eq!(state["activity"], seen.last().unwrap().data);
+    let pair = Events::open(&client).await.next().await.unwrap();
+    assert_eq!(pair.event, "state");
+    assert_eq!(pair.data, state);
+
+    let mut refresh: serde_json::Value = serde_json::from_str(MARCH_FIRST_WEEK).unwrap();
+    refresh["mode"] = "force".into();
+    let body = refresh.to_string();
+    assert_eq!(
+        post_collect(&client, &body).await.status(),
+        Status::Accepted
+    );
+    let recovered = events
+        .until("the refreshed activity", |sent| {
+            sent.event == "activity" && sent.data["state"]["kind"] == "ready"
+        })
+        .await;
+    let done = activity_with_status(&client, Status::Ok).await;
+    assert!(done["meta"].get("incomplete").is_none());
+    assert_eq!(
+        recovered.last().unwrap().data["state"]["log"]["meta"],
+        done["meta"]
+    );
 }
 
 #[rocket::async_test]

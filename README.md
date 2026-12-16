@@ -85,17 +85,19 @@ On startup, Activity Log collects the last 30 days automatically. Change the dat
 
 ### Updating the app
 
-The desktop app checks GitHub Releases for a newer version 5 seconds after it starts, then once a day while it runs. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, where updates stand and **Check for updates**.
+The desktop app checks GitHub Releases for a newer version 5 seconds after startup. After each check, including a manual check, it waits 24 hours before checking again, or one hour if it was offline. Time asleep counts. It offers only stable versions newer than the one installed. The bottom of the **Settings** menu shows the installed version and a **Check for updates** icon when no update is pending. Hover over or focus the update icon in either menu to see the available version and any error.
 
-When an update is out, an update icon appears at the bottom of the sidebar, beside **Keyboard shortcuts** (in the narrow rail, above **Settings**), with the tooltip `Update available: Activity Log <version>`. On a phone-width window, which has no sidebar, the update shows in **Settings › General** only, with the same steps.
+When an update is available, an icon appears beside **Settings** in the sidebar and in the Settings menu. In the narrow rail the icon appears below **Settings**. On a phone-width window, open the **Settings** tab to see the version and update controls.
 
 Nothing is downloaded or installed until you choose it, in the app:
 
-1. Click the icon, or **Download…** in Settings. A dialog shows the version and its release notes. **Download** starts the download. **Not now** closes the dialog, and the offer stays.
+1. Click the circled download arrow in either menu. A dialog shows the version and its release notes. **Download** starts the download. **Not now** closes the dialog, and the offer stays.
 2. While the update downloads, the icon is a progress circle. The download counts as done only once its signature checks out.
-3. The icon turns into an install icon. Click it, or **Install and restart…** in Settings, and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit; the next start offers it again.
+3. The icon turns into an install icon. Click it and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit; the next start offers it again.
 
-A failed check (no network, GitHub busy) shows only in **Settings › General**, with its reason; the views show no error. A failed download or install keeps the offer, so you can try again, and the Logs pane has the detail.
+Hover over the circular arrow in **Settings** to see why a check failed. If a download or installation fails and it is safe to try again, the offer stays. Open **Settings › Logs** for details.
+
+If Activity Log cannot tell whether the installer finished, the sidebar shows a warning and the **Settings** menu explains why further updates are blocked for this session. The installer may still be running. Verify its status and the installed version before attempting another update.
 
 How the update installs depends on what you installed:
 
@@ -106,10 +108,10 @@ How the update installs depends on what you installed:
 | Linux AppImage         | The `.AppImage` file is replaced where it is. No password.                                                                                                              |
 | Linux DEB or RPM       | The package is installed as root with `dpkg -i` or `rpm -U`, so the system asks for your password. The dialog says so.                                                  |
 
-Updates are off in a build that was not installed from a release: the [dev profile](#dev-profile) (`pnpm desktop:dev`), `cargo run`, or a macOS executable run from outside its `.app`. **Settings › General** says why.
+Updates are off in a build that was not installed from a release: the [dev profile](#dev-profile) (`pnpm desktop:dev`), `cargo run`, or a macOS executable run from outside its `.app`. Hover over the information icon in **Settings** to see why.
 
 - **On macOS** each update is a new build to the system, so the keychain asks once more whether Activity Log may use its key; choose **Always Allow**. If you use the Outlook source, macOS may ask again for permission to control Outlook.
-- **On Linux with a DEB or RPM,** the password request goes through PolicyKit (`pkexec`) first. If you cancel it or it fails, a second password dialog (zenity or kdialog) may follow, and last a plain `sudo`. When you started Activity Log from a terminal, that `sudo` waits for your password in the terminal. If every attempt fails, **Settings › General** says the system didn't install the update.
+- **On Linux with a DEB or RPM,** the password request goes through PolicyKit (`pkexec`) first. If you cancel it or it fails, a second password dialog (zenity or kdialog) may follow, and last a plain `sudo`. When you started Activity Log from a terminal, that `sudo` waits for your password in the terminal. If every attempt fails, the update tooltip in **Settings** explains the failure.
 
 ## Features
 
@@ -446,7 +448,7 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 - **Detail panel:** File and Kind, plus Version and Description for named versions, Comment for comments and replies, and Resolved for top-level comments. **Open in Figma** opens the file or the comment's node (for replies, the root comment's node) when available.
 - **Token & permissions:** Choose **Settings → Add source → Figma** or run `activity-log sources add figma`. **Create token** opens Figma settings—under **Security**, generate a personal access token with `current_user:read`, `file_versions:read`, `file_comments:read`, and `file_metadata:read`. Add `folders:read` to use `teams`. Figma limits token expiry to 90 days; replace the saved token when it expires. [Create a Figma personal access token](https://developers.figma.com/docs/rest-api/personal-access-tokens/) · [Figma folder endpoints](https://developers.figma.com/docs/rest-api/folders-endpoints/) · [Figma token expiry](https://developers.figma.com/docs/rest-api/changelog/#april-28-2025)
 - **Configuration:** `token` (required), optional `files` list (Figma file or branch links or keys), and optional `teams` list (team links or numeric team IDs from your own Figma organization). On macOS and Windows, Activity Log also discovers files in open Figma desktop tabs for the same account. Add a file link or team, or open a file in the Figma desktop app to start collecting. Uses the [per-day cache](#per-day-cache).
-- **Discovery & limits:** Figma provides no API to list your teams, and drafts belong to no team, so drafts require `files` or desktop tabs. A private file book beside the day cache remembers tab- and team-discovered files after tabs close and prunes entries after 60 days without a sighting or contribution. Runs fetching today or yesterday in UTC reuse a team's complete folder tree for 24 hours and list each folder's files once; older-only runs use remembered sightings and discover only teams missing a saved tree. Team sightings select a file when its saved modification is at or after the fetched range's start, so a past-only run can miss newly changed files until a recent run lists its folder again, and a comment on an otherwise untouched team file may be missed (add it to `files` to read it on every fetched range). Removing a team stops its sightings immediately; a tab-discovered file stays eligible under the tab rule even if also listed in a team. A newly discovered file can take up to 7 days to appear on older cached days. If the token cannot read an item in `files` or `teams`, collection fails and names that item's position; lost discovered files are skipped with a warning and retried at most daily or when their tab reappears.
+- **Discovery & limits:** Figma provides no API to list your teams, and drafts belong to no team, so drafts require `files` or desktop tabs. A private file book beside the day cache remembers tab- and team-discovered files after tabs close and prunes entries after 60 days without a sighting or contribution. If any day to fetch is today or yesterday in UTC, each connection reuses a complete team folder tree for 24 hours and lists each folder’s files once per run. Other fetches use remembered sightings and discover only teams without a saved tree. A fully cached range needs no discovery. Team sightings select a file when its saved modification is at or after the fetched range's start, so a past-only run can miss newly changed files until a recent run lists its folder again, and a comment on an otherwise untouched team file may be missed (add it to `files` to read it on every fetched range). Removing a team stops its sightings immediately; a tab-discovered file stays eligible under the tab rule even if also listed in a team. A newly discovered file can take up to 7 days to appear on older cached days. If the token cannot read an item in `files` or `teams`, collection fails and names that item's position; lost discovered files are skipped with a warning and retried at most daily or when their tab reappears.
 - **Request costs:** Each file read uses one metadata request and one comments request per fetched range, plus one version-history request per page unless fresh metadata shows the file's last modification predates the range. Discovering a team uses one request for its top-level folders and one for each folder's subfolders; refreshing its file list uses one request per folder. Folder and file listings, comments, and version history count toward Figma's Tier 2 limits (up to five requests per minute on a View or Collab seat). [Figma rate limits](https://developers.figma.com/docs/rest-api/rate-limits/)
 
 ## Configuration
@@ -555,10 +557,24 @@ These optional variables control file locations, API port, and cache TTL. Set th
 
 GitLab, GitHub, Jira, and Figma results are cached on disk by UTC calendar day under `activity-log/cache` in the OS cache directory (`%LOCALAPPDATA%` on Windows, `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux), or `ACTIVITY_LOG_CACHE_DIR`.
 
-- **Minimal fetches:** Each collection serves fresh cached days and fetches only missing or stale days, newest first. Fresh days between two stale spans are not re-fetched. GitLab, GitHub, and Figma fetch up to **92 contiguous UTC days** at once and save each chunk as it finishes. Jira fetches each whole stale span because its API query has only a lower time bound.
+The dashboard and CLI warn when a source returns usable results with known gaps, even on a cache hit. The CLI writes the warning to standard error and keeps it out of exports. For a temporary partial response, collect again after 15 minutes or once any longer server wait ends. Shorter cache lifetimes still apply. Access restrictions, source limits and unreadable records keep the usual expiry.
+
+Choose **Refresh** to fetch the visible date range again, including fresh cached days. This can restore activity after access changes. Server waits, source limits and Figma’s retry delays for missing files still apply. **Collect** and its shortcuts keep using fresh cached days.
+
+Older cached days have no information about gaps until they refresh. Older app versions may discard that information when rewriting the cache.
+
+- **Minimal fetches:** By default, a collection serves fresh cached days and fetches only missing or stale days, newest first. Fresh days between two stale spans are not re-fetched. GitLab, GitHub, and Figma fetch up to **92 contiguous UTC days** at once and save each chunk as it finishes. Jira fetches each whole stale span because its API query has only a lower time bound.
 - **Recent vs settled days:** A UTC day is **settled** once it was fetched at least **1 hour after that UTC day ended**; settled days stay fresh for **30 days** for GitHub and **7 days** for GitLab, Jira, and Figma. Any day fetched while still running or within 1 hour after it ended is **recent** and stays fresh for `CACHE_TTL_MINUTES` (default **5 minutes**). Days not refreshed for **60 days** are pruned.
 - **Account-scoped and private:** Each cache file is keyed by connection settings and the authenticated principal from the startup check (Jira `/myself`, GitLab and GitHub `/user`, and Figma `/v1/me`), so switching tokens to another account never serves the previous account's cache. Connections without a verified identity—or with a query or fragment in their URL—run uncached (URLs containing a username or password are rejected). Cache files are owner-only; if the cache directory cannot enforce privacy, Activity Log collects uncached and logs a warning once.
 - **Safe across processes:** The desktop app, API server, and CLI can share one cache directory. Each process fetches without holding a lock, then locks the file, merges only the days it fetched (keeping newer timestamps), and writes atomically.
+
+### When a server asks Activity Log to wait
+
+A busy server can send a `Retry-After` delay or date. Activity Log pauses requests for that connection and account, including **Check again**. An eligible API request can retry once after a wait of up to 10 seconds. A busy response without a usable delay starts no new wait.
+
+If an account check still ends busy after a positive wait, the app may show fresh cached days or keep entries already on screen for the same account and settings. It skips new downloads and project or stack lookups for that run. After the wait ends, request a collection or choose **Check again** to verify the account. Activity Log schedules no background retry. If verification finds another account or the server refuses the credentials, the app drops the previous account's entries.
+
+Waits are separate for each connection and process. A replacement token can be checked, but verifying the same account preserves its wait. **Check again** cannot shorten even a very long wait. A delay too large to represent has no automatic expiry. For a verified account, the wait is forgotten when the app or API server restarts, the connection is removed, or the effective server address or Calendar link changes. Editing a label keeps the wait if the connection ID stays the same. In a hand-written table without a `name`, Activity Log derives the name from the label, so renaming it can create a new connection. Each CLI invocation starts fresh. Local calendar files are unaffected.
 
 ## CLI
 
@@ -625,6 +641,8 @@ Start the Rocket HTTP API alone with `cargo run --release -p api` (default port 
 | `POST /api/export`              | Body `{ "format", "start", "end", "timeZone", "entries" }` (up to 64 MiB). Returns `{ "fileName", "content" }`                 |
 | `GET /api/logs`                 | In-memory diagnostic log entries                                                                                               |
 | `DELETE /api/logs`              | Clear in-memory diagnostic logs (`204`)                                                                                        |
+
+`POST /api/collect` accepts an optional `"mode": "force"` to refresh the requested days. The default is `"normal"`. A forced request replaces an ordinary run of the same range. Both modes join a refresh already running for that range. A different range replaces the current run. If a reply is lost, check `GET /api/runtime-state` before requesting another collection.
 
 ### Live event stream (`GET /api/events`)
 
@@ -693,7 +711,7 @@ All-target Clippy enables test features such as `core/test-support`. A second pa
 
 Verification builds only the production dashboard and never regenerates the checked-in contract. Run `pnpm dashboard:build:checked` for that build alone or `pnpm dashboard:build` to regenerate the contract and build the development configuration.
 
-Linux CI runs on every pull request, push to `main` and manual dispatch. Preflight gates three parallel jobs in separate checkouts. The Linux `check` job requires all four groups to pass, including the backend job's isolated Secret Service tests. A new push to a PR cancels its previous run.
+Linux CI runs on every pull request, push to `main` and manual dispatch. Preflight gates three parallel jobs in separate checkouts. The Linux `check` job requires all four groups to pass, including the backend job's isolated Secret Service tests. The backend job fails if the Linux ACL test runs as root or skips its assertions. A new push to a PR cancels its previous run.
 
 Run `pnpm workflows:check` to check workflow pins, verification and release dependencies. When updating an action, verify the upstream release tag and use its full commit hash with a same-line `# vX.Y.Z` comment. For annotated tags, use the peeled commit. Update all references to that repository together. The check validates the format and consistency offline. It cannot establish the provenance of a new commit.
 

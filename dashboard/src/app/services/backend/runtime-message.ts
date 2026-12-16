@@ -3,8 +3,11 @@ import type {
   ActivityUpdate,
   CalendarFeedGuide,
   CalendarFeedService,
+  CollectAnswer,
   ConnectionCount,
   ConnectionId,
+  IncompleteConnection,
+  IncompleteReason,
   KeyFileReason,
   LocalApp,
   NoStoreReason,
@@ -18,7 +21,7 @@ import type {
   SystemSettingsPane,
   WebFixAction,
 } from '../../generated/activity'
-import { isSource } from '../../providers/connection'
+import { connectionKey, isSource } from '../../providers/connection'
 import { isWebLink } from '../../utils/text-links'
 import type { RuntimeEventName, RuntimeMessage } from './runtime-stream'
 
@@ -27,8 +30,8 @@ import type { RuntimeEventName, RuntimeMessage } from './runtime-stream'
  * that event's shape: the stamp (epoch, authority, a safe integer revision), the discriminant,
  * the payload a reader takes apart, and a pair's two parts of one epoch and authority. Small on
  * purpose: it checks what the coordinator and the views read first (each source's connection,
- * label, status and usable; a log's range, pending connections and counts), not every entry. Both
- * transports use it, the desktop's handshake read included.
+ * label, status and usable, a log's range, pending and incomplete connections, and counts).
+ * Both transports use it, the desktop's handshake read included.
  */
 export function decodeRuntimeMessage(
   event: RuntimeEventName,
@@ -173,6 +176,32 @@ function isConnectionCount(value: unknown): value is ConnectionCount {
   )
 }
 
+const INCOMPLETE_REASONS: Readonly<Record<IncompleteReason, true>> = {
+  partialResponse: true,
+  accessRestricted: true,
+  sourceLimit: true,
+  unreadable: true,
+}
+
+function isIncompleteConnection(value: unknown): value is IncompleteConnection {
+  if (!isRecord(value) || !isConnectionId(value['connection'])) return false
+  const reasons = value['reasons']
+  return (
+    value['connection'].name.trim().length > 0 &&
+    Array.isArray(reasons) &&
+    reasons.length > 0 &&
+    reasons.every(reason => isOneOf(reason, INCOMPLETE_REASONS)) &&
+    new Set(reasons).size === reasons.length
+  )
+}
+
+function isIncompleteList(value: unknown): boolean {
+  return (
+    isListOf(value, isIncompleteConnection) &&
+    new Set(value.map(item => connectionKey(item.connection))).size === value.length
+  )
+}
+
 function isListOf<T>(value: unknown, item: (value: unknown) => value is T): value is T[] {
   return Array.isArray(value) && value.every(entry => item(entry))
 }
@@ -196,7 +225,7 @@ function isEntryRead(value: unknown): boolean {
   }
 }
 
-/** A log as the coordinator takes it apart: its range, pending connections, counts, entries. */
+/** A log as the coordinator takes it apart: its range, connection status, counts and entries. */
 function isLog(value: unknown): boolean {
   if (!isRecord(value)) return false
   const { meta, summary } = value
@@ -205,6 +234,7 @@ function isLog(value: unknown): boolean {
     typeof meta['start'] === 'string' &&
     typeof meta['end'] === 'string' &&
     (meta['pending'] === undefined || isListOf(meta['pending'], isConnectionId)) &&
+    (meta['incomplete'] === undefined || isIncompleteList(meta['incomplete'])) &&
     isRecord(summary) &&
     isListOf(summary['connections'], isConnectionCount) &&
     Array.isArray(value['entries']) &&
@@ -217,16 +247,24 @@ function isActivityState(value: unknown): value is ActivityState {
   const kind = value['kind']
   if (typeof kind !== 'string' || !Object.hasOwn(ACTIVITY_KINDS, kind)) return false
   if (kind === 'running' || kind === 'ready') return isLog(value['log'])
-  if (kind === 'failed') {
-    const failure = value['failure']
-    return (
-      isRecord(failure) &&
-      typeof failure['start'] === 'string' &&
-      typeof failure['end'] === 'string' &&
-      typeof failure['error'] === 'string'
-    )
-  }
-  return true
+  return kind === 'empty' || isCollectionFailure(value['failure'])
+}
+
+function isCollectionFailure(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value['start'] === 'string' &&
+    typeof value['end'] === 'string' &&
+    typeof value['error'] === 'string'
+  )
+}
+
+/** Collect flattens the log or failure alongside the kind and stamp. */
+export function isCollectAnswer(value: unknown): value is CollectAnswer {
+  if (!isRecord(value) || !isRecord(value['stamp']) || !hasStamp(value['stamp'])) return false
+  const kind = value['kind']
+  if (kind === 'running' || kind === 'ready') return isLog(value)
+  return kind === 'failed' && isCollectionFailure(value)
 }
 
 function isActivityUpdate(value: unknown): value is ActivityUpdate {

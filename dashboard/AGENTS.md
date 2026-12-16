@@ -19,6 +19,18 @@ Path-specific rules for `dashboard/`. Root [AGENTS.md](../AGENTS.md) applies too
 - Deep links are untrusted. Open them through `DeepLinkService.open`, which validates them; they only navigate
 - Plain flow lists use `appAutoAnimate`. Keyed, code-placed items use `components/list-motion/`. Motion runs only under `prefers-reduced-motion: no-preference`
 
+## Source settings
+
+- `SourceEditor` owns the selected connection's Signal Form and derives its visible state, edits and available actions. `SourceRecovery` owns snapshot reads, field checks, conflicts and credential help.
+- A `bool` field is a `mat-slide-toggle` labelled by its field's label, on where the snapshot's `readsAs` is `true`: on stores `true`, off clears the value (unset reads as `false`), except over a value read as `false`, where off asks for no edit; a value that does not read is cleared, which repairs it (`isSwitchOn` and `switchEdit`, a `ValueEdit` the form keeps as such in `DraftForm.switches`, never as text, in `source-draft-request.ts`, which read no bool themselves; the response guard refuses a field of a shape it does not know and a `readsAs` that is no boolean or on another shape; a switch issue blocks Save even though the toggle has no field validator).
+- A draft keeps the snapshot `revision` it was made against (`SourceDraft.basedOn`), which its save sends. A conflict on blur, save or removal and a lost save reply trigger a reread for that connection. Recovery rebuilds the request from the remaining edits against their original `basedOn` and checks it without resubmitting. Recovery drops a switch edit if the switch already matches and drops a secret clear if the secret is already absent. A secret replacement stays pending because a read cannot reveal its value. A changed field shows its current value (only set or not set for a secret). Save waits until issues are resolved. "Keep my changes" rebases only the selected draft on the snapshot showing the conflict. A host change invalidates field checks and triggers a new read of the displayed snapshot. A draft of a source that is gone, in the pane or in the dialog's place for a source not found (`removed-source-draft/`), offers to discard it or add the source again, which moves the draft to the connection the add `created` and opens it.
+
+## Desktop updates
+
+- `BackendTransport.openUpdateStream` registers one Tauri `update` listener. `AppUpdateService` reads `get_update_state` after registration succeeds or fails, buffers early events and keeps the highest revision across reads, events and command replies. Listener retries have a finite budget. Reads are single-flight on focus, visibility and a timer (2 s while busy or unknown, 60 s otherwise, backing off on transient errors). The HTTP transport returns no stream and starts no polling
+- `AppUpdateService` derives its step from the highest revision (`UpdateStep`: `download` the offer, a `retry` after a failure with an offer, or `install` the `ready` one).
+- Both menus use `update-button/` for update actions, progress and warnings. Settings adds the installed version, a manual check when no update is pending, and a live announcement. Status and errors appear on hover or focus. Both menus open release notes before downloading and ask before installing. An uncertain install disables actions for the session.
+
 ## Styles
 
 - Use named breakpoints (`ui.down('phone')`, `BreakpointState`), never raw width queries where a name exists. `breakpoints.test.mjs` checks only SCSS/TS parity. Use `var(--content-max-width)` for content caps

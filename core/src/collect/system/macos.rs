@@ -7,9 +7,9 @@ use tokio::process::Command;
 #[cfg(target_os = "macos")]
 use crate::platform::parsed_output_command;
 
-#[cfg(target_os = "macos")]
-use crate::model::CollectOptions;
-use crate::model::{SystemEntry, SystemEntryType, SystemTag};
+use crate::model::{
+    CollectOptions, IncompleteReason, Omissions, SystemEntry, SystemEntryType, SystemTag,
+};
 
 const BOOT_LABEL: &str = "System started";
 const SHUTDOWN_LABEL: &str = "System shutdown";
@@ -18,24 +18,43 @@ const SHUTDOWN_LABEL: &str = "System shutdown";
 /// power log only adds to what `last` has: when it cannot be read, that is logged and the boots
 /// and shutdowns stay.
 #[cfg(target_os = "macos")]
-pub(super) async fn collect_system(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
+pub(crate) async fn collect_with_omissions(
+    options: &CollectOptions,
+) -> Result<(Vec<SystemEntry>, Omissions)> {
     let (boots, power) = tokio::join!(collect_last(options), collect_power_log(options));
-    let mut entries = boots?;
+    Ok(combine_logs(options, boots?, power))
+}
+
+pub(super) fn combine_logs(
+    options: &CollectOptions,
+    (mut entries, mut unreadable): (Vec<SystemEntry>, bool),
+    power: anyhow::Result<(Vec<SystemEntry>, bool)>,
+) -> (Vec<SystemEntry>, Omissions) {
+    let mut omissions = Omissions::default();
     match power {
-        Ok(power) => entries.extend(power),
-        Err(err) => crate::diagnostics::warn(
-            "system",
-            format!("Sleep and wake are left out: reading the power log failed: {err:#}"),
-        ),
+        Ok((power, skipped)) => {
+            entries.extend(power);
+            unreadable |= skipped;
+        }
+        Err(err) => {
+            omissions.record(options, IncompleteReason::PartialResponse);
+            crate::diagnostics::warn(
+                "system",
+                format!("Sleep and wake are left out: reading the power log failed: {err:#}"),
+            );
+        }
     }
-    Ok(entries)
+    if unreadable {
+        omissions.record(options, IncompleteReason::Unreadable);
+    }
+    (entries, omissions)
 }
 
 /// `pmset -g log`, oldest first and only about the last week (macOS rotates it). Streamed: the
 /// lines before the range are passed over without parsing a time, and reading stops at the
 /// first sleep or wake after it.
 #[cfg(target_os = "macos")]
-async fn collect_power_log(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
+async fn collect_power_log(options: &CollectOptions) -> Result<(Vec<SystemEntry>, bool)> {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -50,18 +69,20 @@ async fn collect_power_log(options: &CollectOptions) -> Result<Vec<SystemEntry>>
         .ok_or_else(|| anyhow!("pmset produced no output stream"))?;
     let mut lines = BufReader::new(stdout).lines();
     let mut entries = Vec::new();
+    let mut unreadable = false;
     while let Some(line) = lines.next_line().await? {
         match classify_power_line(&line, options.start, options.end) {
             PowerLine::Entry(entry) => entries.push(entry),
             PowerLine::Skip => {}
-            PowerLine::AfterRange => return Ok(entries),
+            PowerLine::Unreadable => unreadable = true,
+            PowerLine::AfterRange => return Ok((entries, unreadable)),
         }
     }
     let status = child.wait().await?;
     if !status.success() {
         return Err(anyhow!("pmset exited {status}"));
     }
-    Ok(entries)
+    Ok((entries, unreadable))
 }
 
 /// `pmset -g log`, read as English whatever the user's language.
@@ -82,7 +103,7 @@ pub(crate) fn last_command() -> Command {
 }
 
 #[cfg(target_os = "macos")]
-async fn collect_last(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
+async fn collect_last(options: &CollectOptions) -> Result<(Vec<SystemEntry>, bool)> {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -102,15 +123,19 @@ async fn collect_last(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
 
     let mut lines = BufReader::new(stdout).lines();
     let mut entries = Vec::new();
+    let mut unreadable = false;
     let mut before_range = false;
     while let Some(line) = lines.next_line().await? {
         match reader.line(&line) {
             LastLine::Entry(entry) => entries.push(entry),
             LastLine::Skip => {}
-            LastLine::Unreadable(time) => crate::diagnostics::warn(
-                "system",
-                format!("Skipped a boot or shutdown at an unreadable local time: {time}"),
-            ),
+            LastLine::Unreadable(time) => {
+                unreadable = true;
+                crate::diagnostics::warn(
+                    "system",
+                    format!("Skipped a boot or shutdown at an unreadable local time: {time}"),
+                );
+            }
             LastLine::BeforeRange => {
                 before_range = true;
                 break;
@@ -128,7 +153,7 @@ async fn collect_last(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
     }
     // Stopped early: dropping the child (kill_on_drop) ends it.
     if before_range {
-        return Ok(entries);
+        return Ok((entries, unreadable));
     }
 
     let output = child.wait_with_output().await?;
@@ -139,7 +164,7 @@ async fn collect_last(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(entries)
+    Ok((entries, unreadable))
 }
 
 pub(crate) enum LastLine {
@@ -272,6 +297,7 @@ fn parse_last_timestamp<Z: TimeZone>(
 
 pub(crate) enum PowerLine {
     Entry(SystemEntry),
+    Unreadable,
     Skip,
     /// A sleep or wake at or after the range's end; the log is oldest first.
     AfterRange,
@@ -305,7 +331,7 @@ pub(crate) fn classify_power_line(
         return PowerLine::Skip;
     };
     let Ok(at) = DateTime::parse_from_str(raw_time, "%Y-%m-%d %H:%M:%S %z") else {
-        return PowerLine::Skip;
+        return PowerLine::Unreadable;
     };
     let at = at.with_timezone(&Utc);
     if at >= end {
@@ -396,7 +422,7 @@ pub(crate) fn parse_power_log(
     for line in stdout.lines() {
         match classify_power_line(line, start, end) {
             PowerLine::Entry(entry) => entries.push(entry),
-            PowerLine::Skip => {}
+            PowerLine::Skip | PowerLine::Unreadable => {}
             PowerLine::AfterRange => break,
         }
     }

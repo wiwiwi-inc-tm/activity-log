@@ -47,6 +47,10 @@ Domain words: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). The p
 - Tests must never access the user's secret store. Only the dedicated real-store tests may use an isolated test item under the conditions in `core/AGENTS.md`
 - Webview permissions, update trust and local actions follow [desktop/AGENTS.md](desktop/AGENTS.md)
 
+## API
+
+- `POST /api/collect`: accepts an optional `CollectRequest.mode` (`normal` by default). Only `force` bypasses day freshness for the requested range. It respects provider waits, offline cache reads and Figma discovery limits. Keep mode out of `CollectOptions` and cache identity. The route answers `202` with the running snapshot. Every answer of it is a `CollectAnswer`: the log or failure as before, plus the host's own `kind` for it (`ShownActivity`: `running`, `ready`, `failed`) and `stamp` (`PartStamp`), the activity part it installed or shows
+
 ## Dashboard boundary
 
 - No business logic in the dashboard: provider data, domain rules and derived results come from Rust DTOs. Aggregating what is shown (meeting time per local day, counts, grouping) is presentation
@@ -64,6 +68,7 @@ Domain words: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). The p
 - Run `pnpm verify` before calling a change done. If you cannot, say so in the handoff. Groups and setup: [README.md#verification](README.md#verification)
 - Run `gh workflow run windows.yml --ref <branch>` before finishing changes to Windows-gated code, file and path handling, the desktop crate or the secret store. Run `macos.yml` for macOS or Keychain changes. `pnpm win:check` in `nix develop .#windows` compile-checks Windows locally
 - Pin every remote workflow action to a full commit with a same-line `# vX.Y.Z` comment, one commit per repository (`pnpm workflows:check`, which runs this and further workflow checks; see [README.md#verification](README.md#verification)). Checkout, Node, pnpm and artifact actions run on Node 24. Release artifact downloads fail on a digest mismatch. Rustup and both Nix shells read `rust-toolchain.toml`; keep the Windows cross target
+- Linux CI runs preflight and then the three groups in separate checkouts on every pull request, push to main and manual dispatch. The required `check` job must cover every other job, including the backend's isolated Secret Service checks. The backend job fails if the Linux ACL test runs as root or skips its assertions. Superseded PR runs are cancelled.
 - `Cargo.toml` owns the version. Only the Release workflow creates release tags. The release procedure is in [README.md#releases](README.md#releases)
 
 ## Changes and docs

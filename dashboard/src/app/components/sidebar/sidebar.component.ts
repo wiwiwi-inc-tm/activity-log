@@ -19,8 +19,7 @@ import { UpdateButtonComponent } from '../update/update-button/update-button.com
 /**
  * The navigation, drawn from `NAV_GROUPS`, the keyboard shortcuts' help, the desktop app's update
  * on offer and Settings: a column on wide screens, a rail of icons on narrower ones, and on a phone
- * the bottom bar, with Settings as its last tab (the help and the update are in Settings › General
- * there).
+ * the bottom bar, with Settings as its last tab (updates are in the Settings menu).
  */
 @Component({
   selector: 'app-sidebar',

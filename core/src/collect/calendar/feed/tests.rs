@@ -390,3 +390,56 @@ async fn calendar_follows_upgrades_and_same_scheme_redirects_with_the_default_li
         "the initial request plus reqwest's ten allowed redirects"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn retry_after_stops_calendar_hops_and_remote_reads_but_never_files() {
+    use crate::provider::backoff::{
+        Issued, Refusal,
+        tests::{busy, frozen, held_reply},
+    };
+    for retire in [true, false] {
+        let (server, arrived) = held_reply(|| Reply::redirect("/next"));
+        let issued = Issued::default();
+        let url = Url::parse(&server.url).unwrap();
+        let (result, ()) = frozen(async {
+            tokio::join!(
+                issued.scope(request_feed(url, http_client_builder())),
+                async {
+                    let gate = arrived.await;
+                    if retire {
+                        issued.retire();
+                    } else {
+                        busy(&issued, "60");
+                    }
+                    gate.send(()).unwrap();
+                }
+            )
+        })
+        .await;
+        let failure = result.unwrap_err().downcast::<Refusal>().unwrap();
+        assert_eq!(matches!(failure, Refusal::Superseded), retire);
+        assert!(failure.to_string().contains("Request not sent"));
+        assert_eq!(server.requests().len(), 1);
+    }
+    let server = TestServer::start(|_| Reply::json(503, "{}").with_header("Retry-After", "30"));
+    let issued = Issued::default();
+    for _ in 0..2 {
+        let error = frozen(issued.scope(request_feed(
+            Url::parse(&server.url).unwrap(),
+            http_client_builder(),
+        )))
+        .await
+        .unwrap_err();
+        assert_eq!(
+            CollectFailure::of(&error).problem(),
+            ProviderProblem::Throttled
+        );
+    }
+    assert_eq!(server.requests().len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("calendar.ics");
+    std::fs::write(&file, OUTLOOK_FEED).unwrap();
+    let path = file.to_str().unwrap();
+    issued.scope(check_feed(path)).await.unwrap();
+    assert_eq!(issued.scope(read_feed(path)).await.unwrap(), OUTLOOK_FEED);
+}

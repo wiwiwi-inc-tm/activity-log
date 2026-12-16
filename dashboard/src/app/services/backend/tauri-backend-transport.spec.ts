@@ -4,8 +4,9 @@ import { mockIPC } from '@tauri-apps/api/mocks'
 import { clearTauriMocks } from '../../testing/tauri-mocks'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  collectingLog,
   exportRequest,
+  incompleteAnswer,
+  incompleteLog,
   MockBackendTransport,
   updateInfoOf,
   updateOffer,
@@ -48,13 +49,30 @@ describe('TauriBackendTransport', () => {
     expect(invocations).toEqual([{ command: 'get_logs', args: {} }])
   })
 
-  it('passes the request as { request }', async () => {
-    const invocations = mockInvoke(() => collectingLog)
-    const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z' }
+  it.each([{}, { mode: 'force' }] as const)(
+    'passes the request as { request } (%j)',
+    async policy => {
+      const invocations = mockInvoke(() => incompleteAnswer)
+      const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z', ...policy }
 
-    await setup().call(BackendOperations.collect, request)
+      await expect(setup().call(BackendOperations.collect, request)).resolves.toEqual(
+        incompleteAnswer
+      )
 
-    expect(invocations).toEqual([{ command: 'collect', args: { request } }])
+      expect(invocations).toStrictEqual([{ command: 'collect', args: { request } }])
+    }
+  )
+
+  it('rejects malformed incomplete results before returning a Collect answer', async () => {
+    mockInvoke(() => ({
+      ...incompleteAnswer,
+      meta: { ...incompleteAnswer.meta, incomplete: null },
+    }))
+
+    const { start, end } = incompleteAnswer.meta
+    await expect(setup().call(BackendOperations.collect, { start, end })).rejects.toMatchObject({
+      kind: 'internal',
+    })
   })
 
   it('invokes the desktop-only commands', async () => {
@@ -396,6 +414,24 @@ describe('TauriBackendTransport', () => {
       ])
     })
 
+    it('delivers incomplete activity at handshake and rejects malformed evidence in an event', async () => {
+      const host = new MockBackendTransport()
+      host.activityResponse = incompleteLog
+      const pair = host.runtimeState()
+      mockIPC(command => (command === 'get_runtime_state' ? pair : null), {
+        shouldMockEvents: true,
+      })
+      const { handlers, seen } = recording()
+      const state = vi.fn()
+
+      setup().openRuntimeStream({ ...handlers, state })
+      await vi.waitFor(() => expect(state).toHaveBeenCalledWith(pair))
+      const log = { ...incompleteLog, meta: { ...incompleteLog.meta, incomplete: null } }
+      await emit('activity', { ...pair.activity, state: { kind: 'ready', log } })
+
+      expect(seen).toEqual([['lost', expect.objectContaining({ kind: 'internal' })]])
+    })
+
     it('ends with the read’s failure and delivers nothing after it', async () => {
       mockIPC(
         command => {
@@ -557,75 +593,67 @@ describe('TauriBackendTransport', () => {
       return commands
     }
 
-    it('reads the state once it listens, then hands over each event', async () => {
-      const commands = desktop(() => at(2))
-      const seen: number[] = []
-
-      await setup().followUpdates(info => seen.push(info.revision))
-      await emit('update', at(3))
-
-      expect(commands).toEqual(['get_update_state'])
-      expect(seen).toEqual([2, 3])
-    })
-
-    it('loses no event sent between listening and the read', async () => {
-      desktop(async () => {
-        // The state changes while the read is on its way; the read answers the state before.
-        await emit('update', at(5))
-        return at(4)
-      })
-      const seen: number[] = []
-
-      await setup().followUpdates(info => seen.push(info.revision))
-      await emit('update', at(6))
-
-      expect(seen).toEqual([5, 6])
-    })
-
-    it('drops an event before the read whose revision is lower', async () => {
-      desktop(async () => {
-        await emit('update', at(2))
-        return at(3)
-      })
-      const seen: number[] = []
-
-      await setup().followUpdates(info => seen.push(info.revision))
-
-      expect(seen).toEqual([3])
-    })
-
-    it('logs and drops an event it cannot read, and goes on', async () => {
-      desktop(() => at(1))
+    it('listens once, validates events and stops delivering on close', async () => {
+      const commands = desktop(() => at(1))
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const seen: number[] = []
-
-      await setup().followUpdates(info => seen.push(info.revision))
-      await emit('update', { ...at(2), state: { state: 'paused' } })
-      // Notes come unsigned with the release: blank ones are refused on the event path too.
+      const listening = vi.fn()
+      const stream = setup().openUpdateStream({
+        listening,
+        update: info => seen.push(info.revision),
+        lost: vi.fn(),
+      })
+      await vi.waitFor(() => expect(listening).toHaveBeenCalledOnce())
+      await emit('update', at(1))
+      await emit('update', { ...at(2), state: { state: 'paused', secret: 'private' } })
       await emit('update', {
         ...at(3),
         state: { state: 'available', offer: { ...updateOffer, notes: ' ' } },
       })
       await emit('update', at(4))
-
+      stream.close()
+      await emit('update', at(5))
       expect(seen).toEqual([1, 4])
+      expect(commands).toEqual([])
       expect(warn).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private')
       warn.mockRestore()
     })
 
-    it('rejects when the read fails, hands over what it kept and follows events all the same', async () => {
-      desktop(async () => {
-        await emit('update', at(4))
-        throw { kind: 'internal', error: 'no updater' }
+    it('reports a registration failure once with its typed cause', async () => {
+      const lost = vi.fn()
+      const listening = vi.fn()
+      mockInvoke(() => {
+        throw 'event.listen not allowed'
       })
-      const seen: number[] = []
+      setup().openUpdateStream({ listening, update: vi.fn(), lost })
+      await vi.waitFor(() => expect(lost).toHaveBeenCalledOnce())
+      expect(lost).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'internal', cause: 'event.listen not allowed' })
+      )
+      expect(listening).not.toHaveBeenCalled()
+    })
 
-      await expect(setup().followUpdates(info => seen.push(info.revision))).rejects.toMatchObject({
-        kind: 'internal',
-      })
-      await emit('update', at(5))
-
-      expect(seen).toEqual([4, 5])
+    it('unlistens a late update registration exactly once', async () => {
+      let register!: (id: number) => void
+      const calls = mockInvoke(command =>
+        command === 'plugin:event|listen'
+          ? new Promise<number>(resolve => {
+              register = resolve
+            })
+          : null
+      )
+      const listening = vi.fn()
+      const stream = setup().openUpdateStream({ listening, update: vi.fn(), lost: vi.fn() })
+      await vi.waitFor(() => expect(register).toBeDefined())
+      stream.close()
+      register(42)
+      await vi.waitFor(() =>
+        expect(calls.map(c => c.command)).toEqual(['plugin:event|listen', 'plugin:event|unlisten'])
+      )
+      stream.close()
+      expect(calls).toHaveLength(2)
+      expect(listening).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -665,9 +693,11 @@ describe('TauriBackendTransport', () => {
     it('refuses a read it cannot read as internal', async () => {
       desktop(() => ({ ...at(1), revision: -1 }))
 
-      await expect(setup().followUpdates(() => undefined)).rejects.toMatchObject({
-        kind: 'internal',
-      })
+      await expect(setup().call(BackendOperations.getUpdateState, undefined)).rejects.toMatchObject(
+        {
+          kind: 'internal',
+        }
+      )
     })
   })
 })

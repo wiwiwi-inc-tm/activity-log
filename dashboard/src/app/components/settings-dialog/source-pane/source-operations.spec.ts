@@ -21,12 +21,26 @@ describe('SourceOperations', () => {
     const secondRun = operations.run('jira/default', 'save', 'Saving failed.', () => second.promise)
 
     second.reject(new Error('Base URL: not a URL'))
-    await secondRun
+    expect((await secondRun).kind).toBe('failed')
     first.resolve('saved')
-    await firstRun
+    expect(await firstRun).toEqual({ kind: 'superseded' })
 
     expect(operations.failure('jira/default', 'save')?.message).toBe('Base URL: not a URL')
     expect(operations.isRunning('jira/default', 'save')).toBe(false)
+  })
+
+  it('returns no failure for an older run while its successor is still out', async () => {
+    const operations = new SourceOperations()
+    const first = held<string>()
+    const second = held<string>()
+    const old = operations.run('jira/default', 'save', 'Saving failed.', () => first.promise)
+    const current = operations.run('jira/default', 'save', 'Saving failed.', () => second.promise)
+    first.reject(new Error('Late failure'))
+    expect(await old).toEqual({ kind: 'superseded' })
+    expect(operations.isRunning('jira/default', 'save')).toBe(true)
+    second.resolve('saved')
+    expect(await current).toEqual({ kind: 'answered', value: 'saved' })
+    expect(operations.failure('jira/default', 'save')).toBeNull()
   })
 
   it('keeps an earlier run running in the slot of another kind or connection', async () => {

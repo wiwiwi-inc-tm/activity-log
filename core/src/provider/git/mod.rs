@@ -11,7 +11,7 @@ use crate::{
         GitCollection, collect_git, denied_root, keep_own, open_repo_strict, report_identities,
         visit_git_repos,
     },
-    model::{ActivityEntry, IntoActivityEntries, Source, SupportedOs},
+    model::{ActivityEntry, CollectedBatch, IntoActivityEntries, Source, SupportedOs},
     provider::{
         connection::{ConnectionLocation, Instances},
         provider_adapter::{CollectionState, ConnectionEntries},
@@ -81,11 +81,10 @@ crate::provider! {
             if let Some(collection) = context.collection_state::<GitCollection>() {
                 collection.record(&commits);
             }
-            Ok(commits
-                .repos
-                .into_iter()
-                .flat_map(|repo| repo.entries)
-                .into_activity_entries())
+            Ok(CollectedBatch {
+                entries: commits.repos.into_iter().flat_map(|repo| repo.entries).into_activity_entries(),
+                omissions: commits.omissions,
+            })
         }
 
         fn description(&self) -> &'static str {
@@ -193,7 +192,7 @@ pub(crate) fn check_local_repos(config: &GitConfig) -> anyhow::Result<()> {
 fn unreadable_root(root: &std::path::Path, _error: &std::io::Error) -> SourceFailure {
     let message = format!("Not allowed to read {}", root.display());
     #[cfg(target_os = "macos")]
-    if _error.raw_os_error() == Some(libc::EPERM) {
+    if rustix::io::Errno::from_io_error(_error) == Some(rustix::io::Errno::PERM) {
         return SourceFailure::caused(
             crate::provider::source_failure::FixCause::FolderDenied,
             format!(

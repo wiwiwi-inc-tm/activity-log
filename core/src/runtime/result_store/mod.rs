@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     aggregator::within,
-    model::{ActivityLog, CollectOptions, ConnectionId, Source},
+    model::{ActivityLog, CollectOptions, CollectedBatch, ConnectionId, Omissions, Source},
     runtime::{
         keys::KeyTable,
         report::{Outcome, RunReport, Slot, Stored},
@@ -27,7 +27,7 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    fn collects(&self, source: &Source) -> bool {
+    pub(crate) fn collects(&self, source: &Source) -> bool {
         match self {
             Self::All => true,
             Self::Kinds(kinds) => kinds.contains(source),
@@ -111,9 +111,9 @@ impl ResultStore {
                     let shown = match slot {
                         Some(Slot::Pending { carried }) => carried.clone(),
                         Some(Slot::Settled(outcome) | Slot::Kept(outcome)) => {
-                            outcome.entries().map(|entries| Stored {
+                            outcome.batch().map(|batch| Stored {
                                 key: outcome.key(),
-                                entries: entries.clone(),
+                                batch: batch.clone(),
                             })
                         }
                         _ => None,
@@ -132,20 +132,31 @@ impl ResultStore {
     /// What a run of `options` carries from `stored`. Collecting the same range again keeps
     /// everything: meetings are collected by overlap, so one that began before the range is
     /// still in it. For another range, an entry stays if it falls inside, a meeting if it
-    /// overlaps.
+    /// overlaps. A day's omissions stay if the requested range touches that UTC day.
     fn carry(&self, stored: &Stored, options: CollectOptions) -> Option<Stored> {
         if self.range == options {
             return Some(stored.clone());
         }
         let entries = stored
+            .batch
             .entries
             .iter()
             .filter(|entry| within(entry, options))
             .cloned()
             .collect::<Vec<_>>();
-        (!entries.is_empty()).then(|| Stored {
+        let (first, last) = options.utc_days();
+        let omissions = Omissions(
+            stored
+                .batch
+                .omissions
+                .0
+                .range(first..=last)
+                .map(|(day, reasons)| (*day, reasons.clone()))
+                .collect(),
+        );
+        (!entries.is_empty() || !omissions.0.is_empty()).then(|| Stored {
             key: stored.key,
-            entries: entries.into(),
+            batch: CollectedBatch { entries, omissions }.into(),
         })
     }
 

@@ -1,31 +1,35 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 
-use crate::model::system::raw_system_event::RawSystemEvent;
+use crate::model::{
+    CollectOptions, IncompleteReason, Omissions, system::raw_system_event::RawSystemEvent,
+};
 
 #[cfg(target_os = "windows")]
-use crate::{
-    model::{CollectOptions, SystemEntry},
-    platform::query_windows_event_log,
-};
+use crate::{model::SystemEntry, platform::query_windows_event_log};
 
 #[cfg(target_os = "windows")]
 use super::{WINDOWS_SYSTEM_EVENTS, map_windows_events};
 
 #[cfg(target_os = "windows")]
-pub(super) async fn collect_system(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
+pub(crate) async fn collect_with_omissions(
+    options: &CollectOptions,
+) -> Result<(Vec<SystemEntry>, Omissions)> {
     let ids = WINDOWS_SYSTEM_EVENTS
         .iter()
         .map(|(id, _, _)| *id)
         .collect::<Vec<_>>();
     let options = *options;
-    let system_raw =
+    let (system_raw, omissions) =
         crate::platform::blocking::blocking_until_dropped("System collection", move |cancelled| {
             query_log("System", &ids, &options, cancelled)
         })
         .await??;
 
-    Ok(map_windows_events(&system_raw, WINDOWS_SYSTEM_EVENTS))
+    Ok((
+        map_windows_events(&system_raw, WINDOWS_SYSTEM_EVENTS),
+        omissions,
+    ))
 }
 
 #[cfg(target_os = "windows")]
@@ -34,18 +38,35 @@ fn query_log(
     ids: &[i32],
     options: &CollectOptions,
     cancelled: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<RawSystemEvent>> {
+) -> Result<(Vec<RawSystemEvent>, Omissions)> {
     let query = build_event_query(ids, options.start, options.end);
     let xml_events = query_windows_event_log(log_name, &query, cancelled)?;
+    parse_log(xml_events, options)
+}
+
+pub(super) fn parse_log(
+    xml_events: Vec<String>,
+    options: &CollectOptions,
+) -> Result<(Vec<RawSystemEvent>, Omissions)> {
+    let mut omissions = Omissions::default();
     let mut events = Vec::with_capacity(xml_events.len());
 
     for xml in xml_events {
         if let Some(event) = parse_event_xml(&xml)? {
             events.push(event);
+        } else if let Some(at) = extract_xml_attribute(&xml, "SystemTime")
+            .and_then(|time| DateTime::parse_from_rfc3339(&time).ok())
+        {
+            // The query selected a boot or shutdown, even if its ID is missing.
+            if options.contains(at.to_utc()) {
+                omissions.record_day(at.to_utc().date_naive(), IncompleteReason::Unreadable);
+            }
+        } else {
+            omissions.record(options, IncompleteReason::Unreadable);
         }
     }
 
-    Ok(events)
+    Ok((events, omissions))
 }
 
 pub(crate) fn build_event_query(ids: &[i32], start: DateTime<Utc>, end: DateTime<Utc>) -> String {

@@ -5,6 +5,14 @@ import { HttpBackendTransport } from './http-backend-transport'
 import { RuntimeEnvironmentService } from './runtime-environment.service'
 import type { RuntimeStream, RuntimeStreamHandlers } from './runtime-stream'
 import { TauriBackendTransport } from './tauri-backend-transport'
+import type { BackendFailure } from './backend-failure'
+
+/** One registration attempt. Callbacks run after openUpdateStream returns. */
+export interface UpdateStreamHandlers {
+  listening(): void
+  update(info: UpdateInfo): void
+  lost(failure: BackendFailure): void
+}
 
 /**
  * How operations reach the backend: the desktop shell invokes Tauri commands, the browser calls
@@ -49,11 +57,6 @@ export abstract class BackendTransport {
    * first. The browser gets none. The links are untrusted input.
    */
   abstract listenForDeepLinks(open: (link: string) => void): Promise<void>
-  /**
-   * Passes the desktop app's update state to `sink`: what it is now, then each change. A value
-   * may repeat or come late, so the sink keeps the highest `revision`. Rejects with a
-   * `BackendFailure` when listening or the first read fails; the browser has no updates and calls
-   * the sink never.
-   */
-  abstract followUpdates(sink: (info: UpdateInfo) => void): Promise<void>
+  /** Desktop events only. The caller owns state reads and retries. HTTP returns null. */
+  abstract openUpdateStream(handlers: UpdateStreamHandlers): RuntimeStream | null
 }

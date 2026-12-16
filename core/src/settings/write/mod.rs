@@ -30,8 +30,6 @@ mod tests;
 /// How long a writer waits for another one before giving up.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 const LOCK_RETRY: Duration = Duration::from_millis(50);
-/// Shortens the wait, for tests that run the CLI against a held lock.
-const LOCK_WAIT_VARIABLE: &str = "ACTIVITY_LOG_LOCK_WAIT_MS";
 
 pub struct Edited<T> {
     pub value: T,
@@ -438,16 +436,7 @@ pub(super) fn resolve(path: &Path) -> Result<PathBuf, EditError> {
     Ok(path)
 }
 
-/// How long a writer of a shared file (settings, cache) waits for another one.
+/// How long settings, cache and vault key creation wait for another writer.
 pub(crate) fn lock_wait() -> Duration {
-    lock_wait_from(std::env::var(LOCK_WAIT_VARIABLE).ok().as_deref())
-}
-
-/// The variable can only shorten the wait.
-fn lock_wait_from(value: Option<&str>) -> Duration {
-    value
-        .and_then(|value| value.parse::<u64>().ok())
-        .map_or(LOCK_WAIT, |millis| {
-            Duration::from_millis(millis).min(LOCK_WAIT)
-        })
+    LOCK_WAIT
 }

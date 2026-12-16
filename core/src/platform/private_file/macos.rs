@@ -11,6 +11,8 @@ use std::{
     path::Path,
 };
 
+use rustix::{fs::fstatfs, io::Errno, process::geteuid};
+
 use super::{PrivateFileError, macos_enforces_permissions};
 
 type Acl = *mut c_void;
@@ -58,11 +60,7 @@ pub(super) fn check_file_system(
     folder: BorrowedFd,
     location: &Path,
 ) -> Result<(), PrivateFileError> {
-    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    if unsafe { libc::fstatfs(folder.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    let stat = unsafe { stat.assume_init() };
+    let stat = fstatfs(folder).map_err(io::Error::from)?;
     let name = unsafe { CStr::from_ptr(stat.f_fstypename.as_ptr()) }.to_string_lossy();
     let ignores_ownership = stat.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0;
     if macos_enforces_permissions(&name, ignores_ownership) {
@@ -129,7 +127,7 @@ fn grants_others(acl: Acl, rights: u64) -> io::Result<bool> {
 
 fn user_uuid() -> io::Result<[u8; 16]> {
     let mut uuid = [0u8; 16];
-    match unsafe { mbr_uid_to_uuid(libc::geteuid(), uuid.as_mut_ptr()) } {
+    match unsafe { mbr_uid_to_uuid(geteuid().as_raw(), uuid.as_mut_ptr()) } {
         0 => Ok(uuid),
         code => Err(io::Error::from_raw_os_error(code)),
     }
@@ -146,8 +144,8 @@ pub(crate) fn acl_entry_count(path: &Path) -> io::Result<usize> {
 fn entries(acl: Acl) -> io::Result<Vec<Entry>> {
     if acl.is_null() {
         let err = io::Error::last_os_error();
-        return match err.raw_os_error() {
-            Some(libc::ENOENT) => Ok(Vec::new()),
+        return match Errno::from_io_error(&err) {
+            Some(Errno::NOENT) => Ok(Vec::new()),
             _ => Err(err),
         };
     }

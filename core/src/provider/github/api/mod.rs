@@ -23,6 +23,10 @@ use super::GitHubConfig;
 use endpoints::Endpoints;
 pub(crate) use endpoints::GitHubSetupError;
 
+pub(crate) fn api_base(url: &str) -> Option<Url> {
+    Some(Endpoints::from_url(url).ok()?.base)
+}
+
 pub(crate) fn web_url_problem(url: &str) -> Option<&'static str> {
     Endpoints::from_url(url).err()?.url_problem()
 }

@@ -17,6 +17,7 @@ fn parses_repos_commits_and_ignores_other_output() {
     assert_eq!(
         parse_output(stdout),
         WslOutput::Scanned(WslScan {
+            unreadable_history: false,
             global_email: Some("Me@Example.com".to_string()),
             repos: vec![
                 WslRepoReport {
@@ -53,6 +54,32 @@ fn parses_repos_commits_and_ignores_other_output() {
         })
     );
     assert_eq!(repo_name("/home/me/api"), "api");
+}
+
+#[test]
+fn wsl_reports_history_failures_while_preserving_readable_repositories() {
+    let options = CollectOptions {
+        start: "2026-03-01T00:00:00Z".parse().unwrap(),
+        end: "2026-04-01T00:00:00Z".parse().unwrap(),
+    };
+    for bad in [
+        "\u{1e}U",
+        "\u{1e}C\u{1f}abc\u{1f}bad-time\u{1f}me@example.com\u{1f}message",
+        "\u{1e}B\u{1f}stash\u{1f}base",
+    ] {
+        let output = format!(
+            "\u{1e}R\u{1f}/home/me/api\u{1f}\n{bad}\n\u{1e}C\u{1f}def\u{1f}2026-03-05T00:00:00Z\u{1f}me@example.com\u{1f}kept\n"
+        );
+        let WslOutput::Scanned(scan) = parse_output(&output) else {
+            panic!("expected a partial scan")
+        };
+        let collected = scan.into_commits("Test", &options);
+        assert_eq!(collected.repos[0].entries.len(), 1);
+        assert_eq!(
+            collected.omissions.0[&options.start.date_naive()],
+            [crate::model::IncompleteReason::Unreadable].into()
+        );
+    }
 }
 
 #[test]
@@ -192,7 +219,9 @@ fn repo_history_keeps_every_author_in_the_range_and_labels_the_distro() {
         end: "2026-04-01T00:00:00Z".parse().unwrap(),
     };
 
-    let history = repo_history("NixOS", report, &options);
+    let mut omissions = crate::model::Omissions::default();
+    let history = repo_history("NixOS", report, &options, &mut omissions);
+    assert!(omissions.0.is_empty());
 
     assert_eq!(history.label, "NixOS:api");
     assert_eq!(history.email, None);
@@ -264,7 +293,7 @@ fn the_script_reads_a_tip_recorded_before_since_with_its_parents() {
         start: Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
         end: Utc.with_ymd_and_hms(2026, 3, 12, 0, 0, 0).unwrap(),
     };
-    let history = repo_history("Test", scan.repos.into_iter().next().unwrap(), &options);
+    let history = scan.into_commits("Test", &options).repos.remove(0);
     let subjects = history
         .entries
         .iter()
@@ -370,7 +399,9 @@ fn the_script_leaves_out_the_commits_of_the_stash() {
         else {
             panic!("collecting failed");
         };
-        repo_history("Test", scan.repos.into_iter().next().unwrap(), &options)
+        scan.into_commits("Test", &options)
+            .repos
+            .remove(0)
             .entries
             .iter()
             .map(|entry| entry.commit().unwrap().message.clone())
@@ -445,7 +476,10 @@ fn the_script_keeps_what_a_stash_was_made_on() {
     let WslOutput::Scanned(scan) = parse_output(&String::from_utf8_lossy(&output.stdout)) else {
         panic!("collecting failed");
     };
-    let mut subjects = repo_history("Test", scan.repos.into_iter().next().unwrap(), &options)
+    let mut subjects = scan
+        .into_commits("Test", &options)
+        .repos
+        .remove(0)
         .entries
         .iter()
         .map(|entry| entry.commit().unwrap().message.clone())
@@ -484,7 +518,10 @@ fn script_subjects(repo: &std::path::Path) -> Vec<String> {
     let WslOutput::Scanned(scan) = parse_output(&String::from_utf8_lossy(&output.stdout)) else {
         panic!("collecting failed");
     };
-    let mut subjects = repo_history("Test", scan.repos.into_iter().next().unwrap(), &options)
+    let mut subjects = scan
+        .into_commits("Test", &options)
+        .repos
+        .remove(0)
         .entries
         .iter()
         .map(|entry| entry.commit().unwrap().message.clone())

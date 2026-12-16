@@ -16,6 +16,7 @@ import { PageHeaderComponent } from '../../page-header/page-header.component'
 import { ProviderIconComponent } from '../../provider-icon/provider-icon.component'
 import { providerStatusLabel } from '../../ui-status/provider-status-label'
 import { StatusDotComponent } from '../../ui-status/status-dot.component'
+import { UpdateButtonComponent } from '../../update/update-button/update-button.component'
 import {
   SETTINGS_SECTIONS,
   type SettingsProviderRow,
@@ -36,6 +37,7 @@ import {
     PageHeaderComponent,
     ProviderIconComponent,
     StatusDotComponent,
+    UpdateButtonComponent,
   ],
   templateUrl: './settings-nav.component.html',
   styleUrl: './settings-nav.component.scss',
