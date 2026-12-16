@@ -50,19 +50,23 @@ The `activity-log:` scheme is registered by the packaged app bundle on macOS (no
 
 ## Updating the app
 
-The first update check contacts GitHub Releases 5 seconds after startup. Every hour the app checks whether 24 hours have elapsed since the last check. An operation in progress or an update ready to install can defer the next check. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, where updates stand and **Check for updates**.
+Open **Settings** to see your installed version at the bottom of the menu. If no update is pending, choose **Check for updates**. Hover over the update icon in either menu or focus it to see the available version and any error.
 
-When an update is out, an update icon appears at the bottom of the sidebar, beside **Keyboard shortcuts** (in the narrow rail, above **Settings**), with the tooltip `Update available: Activity Log <version>`. On a phone-width window, which has no sidebar, the update shows in **Settings › General** only, with the same steps.
+Activity Log checks GitHub Releases for newer stable versions 5 seconds after startup. After each check, including a manual one, it waits 24 hours, or 1 hour if offline. Time asleep counts. A download, installation or pending restart can delay the next check.
 
-Nothing is downloaded or installed until you choose it, in the app:
+When an update is available, an icon appears beside **Settings** in the sidebar and in the Settings menu. In the narrow rail the icon appears below **Settings**. On a phone-width window, open the **Settings** tab to see the version and update controls.
 
-1. Click the icon, or **Download…** in Settings. A dialog shows the version and its release notes. **Download** starts the download. **Not now** closes the dialog, and the offer stays.
+You choose when to download and install each update.
+
+1. Click the circled download arrow in either menu. A dialog shows the version and its release notes. **Download** starts the download. **Not now** closes the dialog, and the offer stays.
 2. While the update downloads, the icon is a progress circle. The download counts as done only once its signature checks out.
-3. The icon turns into an install icon. Click it, or **Install and restart…** in Settings, and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit; the next start offers it again.
+3. The icon turns into an install icon. Click it and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit. The app offers it again at startup.
 
-A failed check (no network, GitHub busy) shows only in **Settings › General**, with its reason; the views show no error. A failed download or install keeps the offer. Check Logs, then download again to retry.
+Hover over the circular arrow in **Settings** to see why a check failed. If a download or installation fails and it is safe to try again, the offer stays. Open **Settings › Logs** for details.
 
-How the update installs depends on what you installed:
+If Activity Log cannot tell whether the installer finished, the sidebar shows a warning and the **Settings** menu explains why further updates are blocked for this session. The installer may still be running. Verify its status and the installed version before attempting another update.
+
+Installation depends on the package.
 
 | Installed from         | Update                                                                                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,10 +75,10 @@ How the update installs depends on what you installed:
 | Linux AppImage         | The `.AppImage` file is replaced where it is. No password.                                                                                                              |
 | Linux DEB or RPM       | The package is installed as root with `dpkg -i` or `rpm -U`, so the system asks for your password. The dialog says so.                                                  |
 
-Updates are off for the [dev profile](../CONTRIBUTING.md#dev-profile) (`pnpm desktop:dev`), an unbundled executable, or a macOS executable run from outside its `.app`. **Settings › General** says why.
+Updates are off in a build that was not installed from a release: the [dev profile](../CONTRIBUTING.md#dev-profile) (`pnpm desktop:dev`), `cargo run`, or a macOS executable run from outside its `.app`. Hover over the information icon in **Settings** to see why.
 
 - **On macOS** each update is a new build to the system, so the keychain asks once more whether Activity Log may use its key; choose **Always Allow**. If you use the Outlook source, macOS may ask again for permission to control Outlook.
-- **On Linux with a DEB or RPM,** the password request goes through PolicyKit (`pkexec`) first. If you cancel it or it fails, a second password dialog (zenity or kdialog) may follow, and last a plain `sudo`. When you started Activity Log from a terminal, that `sudo` waits for your password in the terminal. If every attempt fails, **Settings › General** says the system didn't install the update.
+- **On Linux with a DEB or RPM,** the password request goes through PolicyKit (`pkexec`) first. If you cancel it or it fails, a second password dialog (zenity or kdialog) may follow, and last a plain `sudo`. When you started Activity Log from a terminal, that `sudo` waits for your password in the terminal. If every attempt fails, the update tooltip in **Settings** explains the failure.
 
 **Update trust.** The app reads the latest manifest from this repository's GitHub Releases.
 All requests and redirects require HTTPS. The manifest, notes and download addresses are unsigned.

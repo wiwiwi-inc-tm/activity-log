@@ -1,8 +1,10 @@
-import { signal } from '@angular/core'
+import { signal, type WritableSignal } from '@angular/core'
 import type { ComponentFixture } from '@angular/core/testing'
 import { render, screen } from '@testing-library/angular'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import type { ActivityLogMeta } from '../../generated/activity'
+import { activityLog, incompleteLog, providerInfo } from '../../testing/activity-fixtures'
 import { BackendFailure } from '../../services/backend/backend-failure'
 import { failure, failureOf } from '../../services/failure'
 import { ActivityDataService, type SourceLink } from '../../services/activity-data.service'
@@ -26,6 +28,7 @@ async function setup(
   link: SourceLink = { status: { kind: 'open' }, since: 0, episode: 0 },
   ranges: Ranges = {}
 ): Promise<{
+  meta: WritableSignal<ActivityLogMeta>
   retryCollection: ReturnType<typeof vi.fn>
   dismissCollectionStatus: ReturnType<typeof vi.fn>
   collectShownRange: ReturnType<typeof vi.fn>
@@ -36,7 +39,10 @@ async function setup(
   const dismissCollectionStatus = vi.fn()
   const collectShownRange = vi.fn(() => Promise.resolve())
   const own = ranges.own ?? MAY
+  const meta = signal(activityLog.meta)
   const activity = {
+    meta,
+    providerInfo: signal(providerInfo),
     collectionStatus: signal(status),
     providers: signal(
       ['Git', 'System'].map(label => ({
@@ -63,7 +69,7 @@ async function setup(
     ],
   })
 
-  return { retryCollection, dismissCollectionStatus, collectShownRange, fixture }
+  return { meta, retryCollection, dismissCollectionStatus, collectShownRange, fixture }
 }
 
 describe('CollectionStatusComponent', () => {
@@ -72,6 +78,70 @@ describe('CollectionStatusComponent', () => {
 
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/collecting/i)).toBeNull()
+  })
+
+  it('shows one warning in connection order until the last affected source recovers', async () => {
+    const { fixture, meta } = await setup({ kind: 'idle' })
+    const status = screen.getByRole('status')
+    expect(status.textContent?.trim()).toBe('')
+
+    meta.set(incompleteLog.meta)
+    await fixture.whenStable()
+    expect(status.textContent).toContain(
+      'This computer (unreadable records) · Jira (partial response, restricted access, source limit reached)'
+    )
+    expect(status.textContent).toContain('Check the original sources')
+    expect(status.textContent?.match(/Incomplete activity/g)).toHaveLength(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    meta.set({ ...activityLog.meta, incomplete: incompleteLog.meta.incomplete?.slice(1) })
+    await fixture.whenStable()
+    expect(status.textContent).not.toContain('This computer')
+    expect(status.textContent).toContain('Jira')
+    meta.set(activityLog.meta)
+    await fixture.whenStable()
+    expect(status.textContent?.trim()).toBe('')
+  })
+
+  it('keeps this tab’s Collect action when incomplete results cover only part of its range', async () => {
+    const { fixture, meta, collectShownRange } = await setup({ kind: 'idle' }, [], undefined, {
+      own: { from: '2026-05-01', to: '2026-05-18' },
+    })
+    meta.set(incompleteLog.meta)
+    await fixture.whenStable()
+
+    const status = screen.getByRole('status')
+    expect(status.textContent).toContain('Incomplete activity')
+    expect(status.textContent).toContain('Showing 17 May – 18 May 2026')
+    await userEvent.click(screen.getByRole('button', { name: 'Collect 1 May – 18 May 2026' }))
+    expect(collectShownRange).toHaveBeenCalledOnce()
+  })
+
+  it('keeps carried omissions alongside progress', async () => {
+    const { fixture, meta } = await setup(
+      { kind: 'collecting', operation: 'collect', startedAt: Date.now() },
+      ['System']
+    )
+    meta.set(incompleteLog.meta)
+    await fixture.whenStable()
+    const status = screen.getByRole('status')
+    expect(status.textContent).toContain('Still collecting System')
+    expect(status.textContent).toContain('Incomplete activity')
+  })
+
+  it('keeps carried omissions alongside a refused collection', async () => {
+    const refused = await setup({
+      kind: 'failed',
+      operation: 'collect',
+      origin: 'collect',
+      failure: failure('Unavailable'),
+    })
+    refused.meta.set(incompleteLog.meta)
+    await refused.fixture.whenStable()
+    expect(screen.getByRole('alert').textContent).toContain('Unavailable')
+    expect(screen.getByRole('status').textContent).toContain('Incomplete activity')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refused.retryCollection).toHaveBeenCalledOnce()
   })
 
   it('announces progress with the sources being collected', async () => {
@@ -128,6 +198,7 @@ describe('CollectionStatusComponent', () => {
           provide: ActivityDataService,
           useValue: {
             collectionStatus: status,
+            meta: signal(null),
             providers: signal([]),
             retryCollection: vi.fn(),
             dismissCollectionStatus: vi.fn(),

@@ -1,6 +1,6 @@
 # Activity Log CLI
 
-Collect and export from a terminal without starting the dashboard or API. See the
+Collect and export activity in a terminal. The CLI runs without the dashboard or API. See the
 [command reference](reference.md) for all subcommands, flags, presets and exit conditions.
 
 ## Install

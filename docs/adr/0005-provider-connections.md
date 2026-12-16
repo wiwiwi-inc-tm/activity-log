@@ -1,6 +1,6 @@
 # Provider connections in one config file
 
-A provider kind (Git, GitLab, Jira, Calendar) can be configured more than once, and every setup is a connection identified by its kind and a stable name (`ConnectionId { source, name }`, shown as `gitlab/oss`). We chose this so a second GitLab account, a Jira site, a WSL distribution or another calendar fits the existing provider system instead of special-casing each source: config resolution, startup checks, status, cache and logs already worked per provider and now run per connection, while collectors stay unaware of connections.
+A connection identifies one provider setup by kind and stable name (`ConnectionId { source, name }`, such as `gitlab/oss`). Add another connection for a second GitLab account, Jira site, WSL distribution or calendar. Configuration, startup checks, status, cache and logs run per connection. Collectors still work with provider data alone.
 
 Connections live in `config.toml`, one file shared by the CLI, the API server and the desktop app, with one array of tables per kind. We chose a file over encoding connections in environment variable names (such as `GITLAB_TOKEN__OSS`) so the CLI and the server stay simple to set up; the CLI edits the file with `sources` subcommands, the desktop through its settings, and both keep comments.
 

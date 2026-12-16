@@ -18,7 +18,7 @@ use crate::{
     collect::web_link::Unshown,
     diagnostics,
     model::{
-        CollectOptions, ConnectionName, GitHubTag, Timestamp,
+        CollectOptions, ConnectionName, GitHubTag, IncompleteReason, Omissions, Timestamp,
         github::{GitHubAction, GitHubEntry, GitHubReviewState, IssueRef, Item, PullRequestRef},
     },
     provider::{
@@ -62,7 +62,7 @@ const CONTRIBUTION_WINDOW_DAYS: Days = Days::new(364);
 pub(crate) async fn collect_github(
     options: &CollectOptions,
     context: &ProviderContext,
-) -> Result<Vec<GitHubEntry>> {
+) -> Result<(Vec<GitHubEntry>, Omissions)> {
     let config = context.config::<GitHubConfig>()?;
     let api = GitHubApi::new(config).map_err(|error| anyhow!(error.reason(GitHubApi::SERVICE)))?;
     let walk = context
@@ -77,7 +77,7 @@ async fn collect(
     api: &GitHubApi,
     options: CollectOptions,
     run: &ConnectionRun,
-) -> Result<Vec<GitHubEntry>> {
+) -> Result<(Vec<GitHubEntry>, Omissions)> {
     let Viewer {
         viewer: ViewerUser {
             id,
@@ -90,6 +90,7 @@ async fn collect(
         login,
         viewer_id: id,
         entries: Vec::new(),
+        omissions: Omissions::default(),
         reviewed_pulls: HashSet::new(),
         skipped: 0,
         restricted: 0,
@@ -172,7 +173,7 @@ async fn collect(
         );
     }
 
-    Ok(collection.entries)
+    Ok((collection.entries, collection.omissions))
 }
 
 /// The API limits each contribution range, even when the runtime collects without a cache.
@@ -261,6 +262,7 @@ struct Collection<'a> {
     login: String,
     viewer_id: String,
     entries: Vec<GitHubEntry>,
+    omissions: Omissions,
     reviewed_pulls: HashSet<String>,
     skipped: usize,
     restricted: u64,
@@ -271,14 +273,30 @@ struct Collection<'a> {
 }
 
 impl Collection<'_> {
+    fn skipped_in(&mut self, count: usize, span: CollectOptions) {
+        if count > 0 {
+            self.skipped += count;
+            self.omissions.record(&span, IncompleteReason::Unreadable);
+        }
+    }
+
+    fn restricted_in(&mut self, count: u64, span: CollectOptions) {
+        if count > 0 {
+            self.restricted = self.restricted.max(count);
+            self.omissions
+                .record(&span, IncompleteReason::AccessRestricted);
+        }
+    }
+
     async fn contribution_page(
         &mut self,
+        window: CollectOptions,
         query: &'static str,
         variables: &impl Serialize,
     ) -> Result<Page> {
         let response: Viewer<Contributions> = self.api.graphql(query, variables).await?;
         let page = response.viewer.contributions_collection;
-        self.restricted = self.restricted.max(page.restricted_contributions_count);
+        self.restricted_in(page.restricted_contributions_count, window);
         Ok(page.page)
     }
 
@@ -291,14 +309,14 @@ impl Collection<'_> {
         while let Some(batch) = pager
             .next::<_, anyhow::Error>(
                 async |after| {
-                    self.contribution_page(query, &WindowVariables::new(window, after))
+                    self.contribution_page(window, query, &WindowVariables::new(window, after))
                         .await
                 },
                 |row: &Opened| &row.item.id,
             )
             .await?
         {
-            self.skipped += batch.skipped;
+            self.skipped_in(batch.skipped, window);
             for Opened { occurred_at, item } in batch.rows {
                 if !window.contains(occurred_at.utc()) {
                     continue;
@@ -330,6 +348,7 @@ impl Collection<'_> {
             .next::<_, anyhow::Error>(
                 async |after| {
                     self.contribution_page(
+                        window,
                         REVIEWED_PULL_REQUESTS,
                         &ReviewContributionVariables {
                             window: WindowVariables::new(window, after),
@@ -342,7 +361,7 @@ impl Collection<'_> {
             )
             .await?
         {
-            self.skipped += batch.skipped;
+            self.skipped_in(batch.skipped, window);
             for row in batch.rows {
                 self.reviews(row.pull_request).await?;
             }
@@ -372,7 +391,7 @@ impl Collection<'_> {
             )
             .await?
         {
-            self.skipped += batch.skipped;
+            self.skipped_in(batch.skipped, self.options);
             for row in batch.rows {
                 if row.updated_at.utc() < self.options.start {
                     return Ok(());
@@ -419,7 +438,7 @@ impl Collection<'_> {
             )
             .await?
         {
-            self.skipped += batch.skipped;
+            self.skipped_in(batch.skipped, self.options);
             for review in batch.rows {
                 self.review(review, &item).await?;
             }
@@ -435,8 +454,16 @@ impl Collection<'_> {
             ReviewState::Dismissed => GitHubReviewState::Dismissed,
             ReviewState::Pending => return Ok(()),
         };
-        let (Some(timestamp), Some(author)) = (review.submitted_at, review.author) else {
+        let Some(timestamp) = review.submitted_at else {
+            self.skipped_in(1, self.options);
+            return Ok(());
+        };
+        let Some(author) = review.author else {
             self.skipped += 1;
+            if self.options.contains(timestamp.utc()) {
+                self.omissions
+                    .record_day(timestamp.utc().date_naive(), IncompleteReason::Unreadable);
+            }
             return Ok(());
         };
         if !author.login.eq_ignore_ascii_case(&self.login) {

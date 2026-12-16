@@ -26,8 +26,7 @@ on port `3001` and Angular on `3200`. The development proxy forwards `/api` incl
 ## Routes
 
 Send POST bodies as `application/json`. Ranges are RFC 3339 instants, inclusive at the start and
-exclusive at the end, up to 10 years. Collecting the same running range joins it. A different
-range replaces the running collection.
+exclusive at the end, up to 10 years.
 
 | Method & Route                  | Description                                                                                                                       |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -35,11 +34,15 @@ range replaces the running collection.
 | `GET /api/runtime-state`        | Coherent `RuntimeState` pair (`activity` + `providers` with stamps); `activity.state.kind` is `empty` before the first collection |
 | `GET /api/activity`             | Last collection log: `202` partial log (`meta.pending`), `200` finished log or `CollectionFailedResponse`, `503` if none yet      |
 | `GET /api/providers`            | Per-connection startup status, typed `problem`, `recheckable`, and `degraded` state after a failed collection                     |
-| `POST /api/collect`             | Body `{ "start", "end" }` (RFC 3339, `[start, end)`, max 10 years). Starts or joins a run; answers `202`/`200` `CollectAnswer`    |
+| `POST /api/collect`             | Body `{ "start", "end" }` with optional `"mode"`. Starts or joins a run and returns `202`/`200` `CollectAnswer`                   |
 | `POST /api/connections/recheck` | Body `{ "source", "name" }`. Re-runs startup check and re-collects that kind; answers `200` `RecheckAnswer` (`404` if unknown)    |
 | `POST /api/export`              | Body `{ "format", "start", "end", "timeZone", "entries" }` (up to 64 MiB). Returns `{ "fileName", "content" }`                    |
 | `GET /api/logs`                 | In-memory diagnostic log entries                                                                                                  |
 | `DELETE /api/logs`              | Clear in-memory diagnostic logs (`204`)                                                                                           |
+
+`POST /api/collect` accepts an optional `"mode": "force"` to refresh the requested days. The default is `"normal"`, which joins an ordinary run already collecting that range. A forced request replaces an ordinary run of the same range.
+
+Both modes join a refresh already running for that range. A different range replaces the current run. If a reply is lost, check `GET /api/runtime-state` before requesting another collection.
 
 A running log can still show earlier entries for pending connections. Check the provider
 status for failures even after collection ends. A failed collection returned by `GET /api/activity`

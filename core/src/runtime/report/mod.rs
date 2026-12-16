@@ -1,15 +1,15 @@
 //! What a collection run reports: each connection's own entries, before the Git ⇄ GitLab
 //! fold, so a host can keep, carry and evict them per connection and fold the log from them.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 
 use crate::{
     aggregator::{carried_for, collect_activity_from_results},
     model::{
-        ActivityEntry, CollectOptions, CollectedActivity, ConnectionId, IdentityEvidence,
-        ProviderProblem,
+        CollectMode, CollectOptions, CollectedActivity, CollectedBatch, ConnectionId,
+        IdentityEvidence, IncompleteConnection, ProviderProblem,
     },
     provider::{
         ProviderRuntime,
@@ -20,23 +20,23 @@ use crate::{
 
 pub use super::keys::CollectionKey;
 
-/// Entries a connection produced under one collection key.
+/// Entries and known omissions a connection produced under one collection key.
 #[derive(Debug, Clone)]
 pub struct Stored {
     pub key: CollectionKey,
     /// After the kind's `finish_kind` and `make_ids_unique`, before the Git ⇄ GitLab fold.
-    pub entries: Arc<[ActivityEntry]>,
+    pub batch: Arc<CollectedBatch>,
 }
 
 /// How a connection's last collection ended.
 #[derive(Debug, Clone)]
 pub enum Outcome {
     Collected(Stored),
-    /// A failed refresh can retain earlier entries of the same key.
+    /// A failed refresh can retain an earlier batch of the same key.
     Failed {
         key: CollectionKey,
         failure: CollectFailure,
-        carried: Option<Arc<[ActivityEntry]>>,
+        carried: Option<Arc<CollectedBatch>>,
     },
 }
 
@@ -139,9 +139,9 @@ impl Outcome {
         }
     }
 
-    pub(crate) fn entries(&self) -> Option<&Arc<[ActivityEntry]>> {
+    pub(crate) fn batch(&self) -> Option<&Arc<CollectedBatch>> {
         match self {
-            Self::Collected(stored) => Some(&stored.entries),
+            Self::Collected(stored) => Some(&stored.batch),
             Self::Failed { carried, .. } => carried.as_ref(),
         }
     }
@@ -173,30 +173,51 @@ impl RunReport {
     /// The log clients see: finished connections in order, and failed ones with any retained
     /// entries; pending ones named in `meta.pending` and shown with what they carry (not
     /// counted, a commit a finished connection has shown once); skipped ones left out. GitLab
-    /// pushes fold into their commits here, from each connection's own entries.
+    /// pushes fold into their commits here, from each connection's own entries. Known
+    /// omissions are listed in connection order even when all of a connection's rows fold.
     pub fn project(&self, options: CollectOptions) -> CollectedActivity {
         let mut results = Vec::new();
         let mut pending = Vec::new();
         let mut carried = Vec::new();
+        let mut incomplete = Vec::new();
+        let (first, last) = options.utc_days();
         for (id, slot) in &self.slots {
-            match slot {
+            let batch = match slot {
                 Slot::Pending { carried: shown } => {
                     pending.push(id.clone());
-                    if let Some(shown) = shown {
-                        carried.push((id, &shown.entries[..]));
-                    }
+                    let Some(shown) = shown else { continue };
+                    carried.push((id, shown.batch.entries.as_slice()));
+                    &shown.batch
                 }
-                Slot::Skipped => {}
+                Slot::Skipped => continue,
                 Slot::Settled(outcome) | Slot::Kept(outcome) => {
-                    let entries = outcome
-                        .entries()
-                        .map_or_else(Vec::new, |entries| entries.to_vec());
-                    results.push((id.clone(), entries));
+                    let batch = outcome.batch();
+                    results.push((
+                        id.clone(),
+                        batch.map_or_else(Vec::new, |b| b.entries.clone()),
+                    ));
+                    let Some(batch) = batch else { continue };
+                    batch
                 }
+            };
+            // A day can be incomplete even when it contributed no entries to the log.
+            let reasons = batch
+                .omissions
+                .0
+                .range(first..=last)
+                .flat_map(|(_, reasons)| reasons.iter().copied())
+                .collect::<BTreeSet<_>>();
+            if !reasons.is_empty() {
+                incomplete.push(IncompleteConnection {
+                    connection: id.clone(),
+                    reasons: reasons.into_iter().collect(),
+                });
             }
         }
         let carried = carried_for(carried, &pending, &results);
-        collect_activity_from_results(options, results, pending, carried)
+        let mut activity = collect_activity_from_results(options, results, pending, carried);
+        activity.log.meta.incomplete = incomplete;
+        activity
     }
 }
 
@@ -204,6 +225,7 @@ impl RunReport {
 pub enum Plan {
     /// Collect it once its recorded check yields a usable runtime.
     Collect {
+        mode: CollectMode,
         check: BoxFuture<'static, Result<Checked, Superseded>>,
         carried: Option<Stored>,
     },

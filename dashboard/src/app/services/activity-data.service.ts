@@ -301,13 +301,29 @@ export class ActivityDataService {
     await this.sendCollect('collect', localDayRange(fromKey, toKey))
   }
 
-  /**
-   * Collects the range on screen (Collect, ⌘R): this tab's own, else the collected one. Null when
-   * there is none to collect, and nothing is sent.
-   */
+  /** This tab's committed dates, falling back to the host's range when the URL has none. */
+  private readonly shownRange = computed<DayRange | null>(() => {
+    const from = this.viewState.dateFrom()
+    const to = this.viewState.dateTo()
+    return from !== null && to !== null ? { from, to } : null
+  })
+
+  /** Collect and its shortcuts keep the ordinary cache policy. */
   collectShownRange(): Promise<void> | null {
-    const [from, to] = [this.viewState.dateFrom(), this.viewState.dateTo()]
-    return from !== null && to !== null ? this.collect(from, to) : null
+    const range = this.shownRange()
+    return range && this.collect(range.from, range.to)
+  }
+
+  /** A lost stream ends the loading indicator while a command can still be in flight. */
+  readonly refreshableRange = computed(() =>
+    this.isLoading() || this.collectCommand()?.phase === 'sending' ? null : this.shownRange()
+  )
+
+  forceCollectShownRange(): Promise<void> | null {
+    const range = this.refreshableRange()
+    if (!range) return null
+    this.connect()
+    return this.sendCollect('collect', { ...localDayRange(range.from, range.to), mode: 'force' })
   }
 
   /**
@@ -370,14 +386,13 @@ export class ActivityDataService {
    * of a known range is asked for again.
    */
   async retryCollection(): Promise<void> {
-    const from = this.viewState.dateFrom()
-    const to = this.viewState.dateTo()
-    if (this.shownOutcome()?.origin === 'source' || !from || !to) {
+    const range = this.shownRange()
+    if (this.shownOutcome()?.origin === 'source' || !range) {
       this.connect()
       this.source.retry()
       return this.source.settled()
     }
-    return this.collect(from, to)
+    return this.collect(range.from, range.to)
   }
 
   dismissCollectionStatus(): void {
@@ -410,14 +425,17 @@ export class ActivityDataService {
     })
   }
 
-  private async sendCollect(operation: CollectionOperation, range: CollectRequest): Promise<void> {
+  private async sendCollect(
+    operation: CollectionOperation,
+    request: CollectRequest
+  ): Promise<void> {
     const token = this.dispatch(operation)
     const epoch = this.installed()?.epoch ?? null
     if (!this.collecting()) this.runStartedAt.set(Date.now())
     this.restartedFrom = null
     this.collectCommand.set({ token, epoch, operation, phase: 'sending' })
     try {
-      const answer = await this.answered(this.answeredWithin(this.backend.collect(range)))
+      const answer = await this.answered(this.answeredWithin(this.backend.collect(request)))
       if (this.collectCommand()?.token === token) this.collectCommand.set(null)
       this.accept(token, () => this.applyActivity(activityUpdateOf(answer)))
     } catch (error) {

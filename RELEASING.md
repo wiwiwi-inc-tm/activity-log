@@ -1,7 +1,6 @@
 # Releases
 
-Only the [Release workflow](.github/workflows/release.yml) creates release tags. For the steps a user
-takes to update, see [Updating the app](desktop/README.md#updating-the-app).
+Only the [Release workflow](.github/workflows/release.yml) creates release tags. For installation instructions, see [Updating the app](desktop/README.md#updating-the-app).
 
 ## Choose the version
 

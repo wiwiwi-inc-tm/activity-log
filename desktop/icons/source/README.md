@@ -1,8 +1,6 @@
 # App icon sources
 
-`app-icon-macos.svg` is the macOS app icon: the app's mark on an 824 px body in a 1024 px canvas,
-following Apple's icon grid, so it sits at the same size as other Dock icons. It produces
-`../icon.icns` (also used for the Dock icon in `tauri dev`):
+`app-icon-macos.svg` follows Apple's grid with an 824 px body on a 1024 px canvas. This keeps the mark the same size as other Dock icons. Run these commands to build `../icon.icns`, which `tauri dev` also uses in the Dock.
 
 ```sh
 mkdir -p AppIcon.iconset

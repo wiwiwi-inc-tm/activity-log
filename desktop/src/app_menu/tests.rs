@@ -10,10 +10,8 @@ use activity_log_core::{
 use muda::accelerator::{Accelerator, CMD_OR_CTRL, Code};
 use strum::IntoEnumIterator;
 use tauri::{
-    ipc::{CallbackFn, InvokeBody},
     menu::MenuId,
-    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
-    webview::InvokeRequest,
+    test::{MockRuntime, mock_builder, mock_context, noop_assets},
 };
 
 use super::{AppMenu, BuiltItem, Menus, NativeItem, Slot, SubmenuLayout, item_id, layout};
@@ -357,20 +355,9 @@ fn invoke(command: &str, body: serde_json::Value) -> Result<serde_json::Value, B
         tauri::WebviewWindowBuilder::<MockRuntime, _>::new(&app, "main", Default::default())
             .build()
             .unwrap();
-    get_ipc_response(
-        &webview,
-        InvokeRequest {
-            cmd: command.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: webview.url().unwrap(),
-            body: InvokeBody::Json(body),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        },
-    )
-    .map(|answer| answer.deserialize().unwrap())
-    .map_err(|rejected| serde_json::from_value(rejected).expect("a BackendError"))
+    crate::tests::invoke_json(&webview, command, body)
+        .map(|answer| answer.deserialize().unwrap())
+        .map_err(|rejected| serde_json::from_value(rejected).expect("a BackendError"))
 }
 
 /// The commands answer by the names and arguments the generated contract gives the dashboard.

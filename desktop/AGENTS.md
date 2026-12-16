@@ -1,6 +1,6 @@
 # desktop/AGENTS.md
 
-Path-specific rules for `desktop/`. Root [AGENTS.md](../AGENTS.md) applies too.
+Apply [root rules](../AGENTS.md) and these rules together.
 
 ## Capabilities
 
@@ -11,12 +11,14 @@ Path-specific rules for `desktop/`. Root [AGENTS.md](../AGENTS.md) applies too.
 
 - `open_local_fix` decodes its request strictly (typed connection and target, no URL or argument) and acts only in the main window on macOS, only for the exact action the host currently publishes for that connection
 - It runs `/usr/bin/open` with constant arguments: the Automation and Files & Folders panes, or Outlook's bundle ID
-- Activation is an explicit button. Rechecking stays manual
+- Require a button click for activation. Keep rechecks manual.
 
 ## Updates (`src/updater/`)
 
 - Only `tauri-plugin-updater` from Rust, for the fixed `manifest_url` (`core/src/update/`). The client is `https_only` for every request, redirect and download address
+- `Off` stays for the process's life and sends no request. Otherwise `start` (from `setup`) schedules a check after 5 s. Each completed check, manual or scheduled, sets the next deadline 1 h later for `offline` or 24 h later for every other outcome. The scheduler sleeps at most 60 s between comparisons. UTC counts suspend time and monotonic elapsed time bounds a backward clock adjustment. Under the state lock it admits one due check, skips missed intervals and waits another poll on refusal (busy or ready). `Phase` projects to `UpdateState`; its `Offer` holds the plugin's `Update` and the `UpdateOffer` (`notes` from the manifest's `notes`, `None` when blank).
 - Downloading and installing each need the user's explicit step. A download takes only the offered version, an install only the `ready` one. Other commands are refused (`Off`, `Busy`, `Stale`). Installing may show a system password or elevation prompt
+- Only the owning worker can publish progress or settle its operation. An observer handles a failed join. A safe install failure (including `PreviousAppNotRestored`, with details in Logs) keeps the offer for an explicit new download. A panic or cancellation after installer entry, or a deb/rpm I/O error that could follow launch, leaves `Phase::InstallUncertain` for the process lifetime. Its visible failure carries no offer and all checks, downloads and installs are refused as busy.
 - The bytes are verified against the one `plugins.updater.pubkey`, with `requireSignedVersion: true`, on download and again on install. No second key
 - `check-update-files` (`cli/src/bin/`) must pass against the staged files: exactly the five platforms, each URL under the release tag's asset prefix (`core/src/update/`) naming its own target's installer, each signature verifying for that version. Release workflow and checker edits keep this
 - Signing with the production key runs only on `main` in the `release` environment. Branch dry runs use a throwaway key ([RELEASING.md#update-signing](../RELEASING.md#update-signing))

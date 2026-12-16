@@ -91,9 +91,18 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            dbus gnome-keyring xvfb xauth
+            acl dbus gnome-keyring xvfb xauth
 
       - run: pnpm verify:backend
+
+      - name: Require Linux ACL assertions as a non-root user
+        shell: bash
+        run: |
+          set -o pipefail
+          export LC_ALL=C
+          cargo test --locked -p core --lib -- --exact \
+            platform::private_file::tests::linux::nothing_inherits_a_default_acl_from_the_parent \
+            --nocapture | tee /dev/stderr | grep -Ex 'linux_acl_euid=[1-9][0-9]*' >/dev/null
 
       - name: Clippy (real-store tests)
         run: cargo clippy --locked -p core --all-targets --features real-store-tests -- -D warnings

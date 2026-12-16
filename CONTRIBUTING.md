@@ -1,7 +1,6 @@
 # Contributing
 
-Thanks for looking. Activity Log is a small project with one maintainer, so review time is the
-scarce part: a focused change with evidence gets in much faster than a large one.
+One maintainer reviews changes. Keep each pull request focused and include test results.
 
 ## Before you start
 
@@ -105,7 +104,7 @@ All-target Clippy enables test features such as `core/test-support`. A second pa
 
 Verification builds only the production dashboard and never regenerates the checked-in contract. Run `pnpm dashboard:build:checked` for that build alone or `pnpm dashboard:build` to regenerate the contract and build the development configuration.
 
-Linux CI runs on every pull request, push to `main` and manual dispatch. Preflight gates three parallel jobs in separate checkouts. The Linux `check` job requires all four groups to pass, including the backend job's isolated Secret Service tests. A new push to a PR cancels its previous run.
+Linux CI runs on every pull request, push to `main` and manual dispatch. Preflight gates three parallel jobs in separate checkouts. The Linux `check` job requires all four groups to pass, including the backend job's isolated Secret Service tests. The backend job fails if the Linux ACL test runs as root or skips its assertions. A new push to a PR cancels its previous run.
 
 Run `pnpm workflows:check` to check workflow pins, verification and release dependencies. When updating an action, verify the upstream release tag and use its full commit hash with a same-line `# vX.Y.Z` comment. For annotated tags, use the peeled commit. Update all references to that repository together. The check validates the format and consistency offline. It cannot establish the provenance of a new commit.
 

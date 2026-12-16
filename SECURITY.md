@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately through GitHub's
+Report security problems privately through GitHub's
 [private vulnerability reporting](https://github.com/wiwiwi-inc-tm/activity-log/security/advisories/new)
 (the repository's **Security** tab › **Report a vulnerability**). Do not open a public issue, pull
 request or discussion for it.

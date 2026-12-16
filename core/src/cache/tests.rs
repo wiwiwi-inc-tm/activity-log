@@ -1,16 +1,17 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Barrier},
     time::Duration,
 };
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
 use super::{CachePolicy, collect_with_day_cache_at, recent_ttl};
 use crate::model::{
-    ActivityEntry, CollectOptions, ConnectionId, Source, SystemEntry, SystemEntryType,
+    ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, IncompleteReason,
+    Source, SystemEntry, SystemEntryType,
 };
 
 const POLICY: CachePolicy = CachePolicy {
@@ -46,14 +47,23 @@ fn entry(d: u32) -> ActivityEntry {
     })
 }
 
-fn labels(entries: &[ActivityEntry]) -> Vec<String> {
-    entries
+fn labels(batch: &CollectedBatch) -> Vec<String> {
+    batch
+        .entries
         .iter()
         .map(|entry| match entry {
             ActivityEntry::System(entry) => entry.label.clone(),
             other => panic!("unexpected entry {other:?}"),
         })
         .collect()
+}
+
+/// A fetch that needs no setup across spans.
+fn per_span<F, Fut>(fetch: F) -> impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F
+where
+    F: Fn(CollectOptions) -> Fut,
+{
+    |_| fetch
 }
 
 /// Runs a cached collect whose fetch returns one entry at noon per day it was asked for and
@@ -63,21 +73,18 @@ async fn collect(
     options: CollectOptions,
     now: DateTime<Utc>,
     calls: &RefCell<Vec<(NaiveDate, NaiveDate)>>,
-) -> Vec<ActivityEntry> {
+) -> CollectedBatch {
     collect_with_day_cache_at(
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         POLICY,
         move || now,
-        |span| async move {
-            let (first, last) = span.utc_days();
-            calls.borrow_mut().push((first, last));
-            let entries = super::days(first, last)
-                .map(|d| entry(d.format("%d").to_string().parse().unwrap()))
-                .collect();
-            Ok(entries)
-        },
+        per_span(|span| async move {
+            calls.borrow_mut().push(span.utc_days());
+            Ok(tagged(span, "day"))
+        }),
     )
     .await
     .unwrap()
@@ -103,6 +110,121 @@ async fn serves_a_repeated_range_from_disk_without_fetching() {
 }
 
 #[tokio::test]
+async fn existing_v8_day_without_omissions_keeps_its_normal_expiry() {
+    let (_dir, path) = cache_path();
+    let started = at(20, 9);
+    let old = serde_json::json!({
+        "version": 8,
+        "days": {"2026-10-10": {
+            "fetched_at": started.timestamp_millis(),
+            "entries": [labelled("old", 10)]
+        }}
+    })
+    .to_string();
+    fs::write(&path, &old).unwrap();
+    let calls = RefCell::new(Vec::new());
+    let expires = started + POLICY.settled_ttl;
+    let warm = collect(&path, range(10, 10), expires, &calls).await;
+    assert_eq!(labels(&warm), ["old 10"]);
+    assert!(warm.omissions.0.is_empty());
+    assert!(calls.borrow().is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+
+    let fresh = collect(
+        &path,
+        range(10, 10),
+        expires + Duration::from_millis(1),
+        &calls,
+    )
+    .await;
+    assert_eq!(labels(&fresh), ["day 10"]);
+    assert_eq!(*calls.borrow(), [(day(10), day(10))]);
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["version"], 8);
+    assert!(file["days"]["2026-10-10"].get("partial").is_none());
+}
+
+#[tokio::test]
+async fn cached_omissions_survive_restart_and_only_transient_days_retry_early() {
+    use IncompleteReason::{AccessRestricted, PartialResponse, SourceLimit, Unreadable};
+
+    let (_dir, path) = cache_path();
+    let started = at(20, 9);
+    let request = range(10, 15);
+    let cold = collect_with_day_cache_at(
+        &path,
+        &ConnectionId::new(Source::Jira, "default"),
+        &request,
+        CollectMode::Normal,
+        POLICY,
+        || started,
+        per_span(|span| async move {
+            assert_eq!(span, request);
+            let mut batch = CollectedBatch::from(vec![entry(10), labelled("old", 13)]);
+            batch.omissions.record_day(day(10), AccessRestricted);
+            batch.omissions.record_day(day(11), Unreadable);
+            batch.omissions.record_day(day(12), SourceLimit);
+            batch.omissions.record(&range(13, 14), PartialResponse);
+            batch.omissions.record_day(day(13), AccessRestricted);
+            Ok(batch)
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(labels(&cold), ["day 10", "old 13"]);
+    assert_eq!(
+        cold.omissions.0,
+        [
+            (day(10), [AccessRestricted].into()),
+            (day(11), [Unreadable].into()),
+            (day(12), [SourceLimit].into()),
+            (day(13), [PartialResponse, AccessRestricted].into()),
+            (day(14), [PartialResponse].into()),
+        ]
+        .into()
+    );
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["version"], 8);
+    assert_eq!(
+        file["days"]["2026-10-13"]["partial"],
+        serde_json::json!(["partialResponse", "accessRestricted"])
+    );
+
+    let calls = RefCell::new(Vec::new());
+    let expires = started + Duration::from_secs(15 * 60);
+    let tick = Duration::from_millis(1);
+    for now in [expires - tick, expires] {
+        let warm = collect(&path, request, now, &calls).await;
+        assert_eq!(labels(&warm), labels(&cold));
+        assert_eq!(warm.omissions, cold.omissions);
+    }
+    assert!(calls.borrow().is_empty());
+
+    let recovered = collect(&path, request, expires + tick, &calls).await;
+    assert_eq!(labels(&recovered), ["day 10", "day 13", "day 14"]);
+    assert_eq!(
+        recovered.omissions.0,
+        [
+            (day(10), [AccessRestricted].into()),
+            (day(11), [Unreadable].into()),
+            (day(12), [SourceLimit].into()),
+        ]
+        .into()
+    );
+    let warm = collect(&path, range(11, 14), at(20, 10), &calls).await;
+    assert_eq!(
+        warm.omissions.0,
+        [
+            (day(11), [Unreadable].into()),
+            (day(12), [SourceLimit].into()),
+        ]
+        .into()
+    );
+    assert_eq!(labels(&warm), ["day 13", "day 14"]);
+    assert_eq!(*calls.borrow(), [(day(13), day(14))]);
+}
+
+#[tokio::test]
 async fn jira_fetches_one_run_while_gitlab_chunks_the_same_range() {
     let start = at(1, 0);
     let options = CollectOptions {
@@ -123,20 +245,60 @@ async fn jira_fetches_one_run_while_gitlab_chunks_the_same_range() {
             &path,
             &connection,
             &options,
+            CollectMode::Normal,
             policy,
             || now,
-            |span| {
+            per_span(|span| {
                 calls.borrow_mut().push((
                     (span.start - start).num_days(),
                     (span.end - start).num_days(),
                 ));
-                async { Ok(Vec::new()) }
-            },
+                async { Ok(CollectedBatch::default()) }
+            }),
         )
         .await
         .unwrap();
         assert_eq!(*calls.borrow(), expected, "{connection}");
     }
+}
+
+#[tokio::test]
+async fn force_fetches_whole_requested_days_and_only_replaces_those_days() {
+    let (_dir, path) = cache_path();
+    let now = at(20, 9);
+    collect_tagged_with(&path, range(10, 14), POLICY, now, "old")
+        .await
+        .unwrap();
+    let request = CollectOptions {
+        start: at(11, 13),
+        end: at(14, 0),
+    };
+    let calls = RefCell::new(Vec::new());
+    // Judge freshness at age zero. Start each fetch later so it wins the merge.
+    let clock = Cell::new(now);
+    let batch = collect_with_day_cache_at(
+        &path,
+        &ConnectionId::new(Source::Jira, "default"),
+        &request,
+        CollectMode::Force,
+        CachePolicy {
+            max_run_days: std::num::NonZeroUsize::new(2),
+            ..POLICY
+        },
+        || clock.replace(now + Duration::from_millis(1)),
+        per_span(|span| {
+            calls.borrow_mut().push(span);
+            async move { Ok(tagged(span, "new")) }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*calls.borrow(), [range(12, 13), range(11, 11)]);
+    assert_eq!(labels(&batch), ["new 12", "new 13"]);
+    assert_eq!(
+        stored(&path, range(10, 14)).await,
+        ["old 10", "new 11", "new 12", "new 13", "old 14"]
+    );
 }
 
 #[tokio::test]
@@ -152,6 +314,94 @@ async fn fetches_only_the_missing_days() {
         ["day 10", "day 11", "day 12", "day 13", "day 14", "day 15"]
     );
     assert_eq!(calls.borrow()[1], (day(13), day(15)));
+}
+
+#[test]
+fn freshness_includes_the_ttl_and_uses_settlement_at_fetch_time() {
+    let tick = Duration::from_millis(1);
+    let settled = at(11, 1);
+    let zero = CachePolicy {
+        recent_ttl: Duration::ZERO,
+        ..POLICY
+    };
+    let partial = Some(IncompleteReason::PartialResponse);
+    for (started, policy, reason, ttl) in [
+        (settled - tick, POLICY, None, POLICY.recent_ttl),
+        (settled, POLICY, None, POLICY.settled_ttl),
+        (settled + tick, POLICY, None, POLICY.settled_ttl),
+        (settled - tick, zero, None, Duration::ZERO),
+        (settled, zero, None, POLICY.settled_ttl),
+        (settled - tick, POLICY, partial, POLICY.recent_ttl),
+        (settled - tick, zero, partial, Duration::ZERO),
+        (settled, POLICY, partial, Duration::from_secs(15 * 60)),
+        (
+            settled,
+            POLICY,
+            Some(IncompleteReason::Unreadable),
+            POLICY.settled_ttl,
+        ),
+    ] {
+        let mut file = super::CacheFile::default();
+        let mut batch = CollectedBatch::from(vec![entry(10)]);
+        if let Some(reason) = reason {
+            batch.omissions.record_day(day(10), reason);
+        }
+        let fetched = super::fetched_days(day(10), day(10), batch, started);
+        assert!(file.merge(fetched, started));
+        let expires = started + ttl;
+        for (now, fresh) in [
+            (expires - tick, ttl != Duration::ZERO),
+            (expires, true),
+            (expires + tick, false),
+        ] {
+            assert_eq!(
+                file.is_fresh(day(10), policy, now),
+                fresh,
+                "started {started}, ttl {ttl:?}, now {now}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_newer_empty_day_wins_in_either_order_and_resists_a_tied_writer() {
+    let early = at(20, 9);
+    let late = early + Duration::from_millis(1);
+    let wall = at(20, 10);
+    let populated = |at| {
+        let mut batch = CollectedBatch::from(vec![entry(10)]);
+        batch
+            .omissions
+            .record_day(day(10), IncompleteReason::PartialResponse);
+        super::fetched_days(day(10), day(10), batch, at)
+    };
+    let empty = || {
+        let mut batch = CollectedBatch::default();
+        batch
+            .omissions
+            .record_day(day(10), IncompleteReason::AccessRestricted);
+        super::fetched_days(day(10), day(10), batch, late)
+    };
+
+    for empty_first in [false, true] {
+        let mut file = super::CacheFile::default();
+        if empty_first {
+            assert!(file.merge(empty(), wall));
+            assert!(!file.merge(populated(early), wall));
+        } else {
+            assert!(file.merge(populated(early), wall));
+            assert_eq!(labels(&file.batch_for(&range(10, 10))), ["day 10"]);
+            assert!(file.merge(empty(), wall));
+        }
+        assert!(!file.merge(populated(late), wall));
+        assert_eq!(file.days[&day(10)].fetched_at, late.timestamp_millis());
+        let batch = file.batch_for(&range(10, 10));
+        assert!(batch.entries.is_empty());
+        assert_eq!(
+            batch.omissions.0[&day(10)],
+            [IncompleteReason::AccessRestricted].into()
+        );
+    }
 }
 
 #[tokio::test]
@@ -228,9 +478,10 @@ async fn propagates_fetch_errors() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 10),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
-        |_| async { Err(anyhow::anyhow!("offline")) },
+        per_span(|_| async { Err(anyhow::anyhow!("offline")) }),
     )
     .await;
 
@@ -295,8 +546,12 @@ fn labelled(tag: &str, d: u32) -> ActivityEntry {
     ActivityEntry::System(entry)
 }
 
-fn day_number(day: NaiveDate) -> u32 {
-    day.format("%d").to_string().parse().unwrap()
+fn tagged(span: CollectOptions, tag: &str) -> CollectedBatch {
+    let (first, last) = span.utc_days();
+    super::days(first, last)
+        .map(|d| labelled(tag, d.day()))
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// A cached collect of `options` judged at `now`, whose fetch labels its entries with `tag`.
@@ -305,7 +560,7 @@ async fn collect_tagged(
     options: CollectOptions,
     now: DateTime<Utc>,
     tag: &str,
-) -> anyhow::Result<Vec<ActivityEntry>> {
+) -> anyhow::Result<CollectedBatch> {
     collect_tagged_with(path, options, POLICY, now, tag).await
 }
 
@@ -315,39 +570,42 @@ async fn collect_tagged_with(
     policy: CachePolicy,
     now: DateTime<Utc>,
     tag: &str,
-) -> anyhow::Result<Vec<ActivityEntry>> {
+) -> anyhow::Result<CollectedBatch> {
     collect_with_day_cache_at(
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         policy,
         move || now,
-        |span| async move {
-            let (first, last) = span.utc_days();
-            Ok(super::days(first, last)
-                .map(|d| labelled(tag, day_number(d)))
-                .collect())
-        },
+        per_span(|span| async move { Ok(tagged(span, tag)) }),
     )
     .await
 }
 
 /// What the file holds for `options`, read without fetching (a fetch would panic).
 async fn stored(path: &Path, options: CollectOptions) -> Vec<String> {
+    let prepared = Cell::new(false);
     let entries = collect_with_day_cache_at(
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         CachePolicy {
             recent_ttl: Duration::MAX,
             settled_ttl: Duration::MAX,
             ..POLICY
         },
         || at(28, 0),
-        |_| async { panic!("a stored day was fetched") },
+        |_| {
+            prepared.set(true);
+            |_| async { panic!("a stored day was fetched") }
+        },
     )
     .await
     .unwrap();
+    assert!(!prepared.get());
+    assert!(entries.omissions.0.is_empty());
     labels(&entries)
 }
 
@@ -376,18 +634,16 @@ async fn a_fresh_middle_day_is_neither_fetched_nor_rewritten() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 14),
+        CollectMode::Normal,
         short,
         move || later,
-        |span| {
+        per_span(|span| {
             let calls = &calls;
             async move {
-                let (first, last) = span.utc_days();
-                calls.borrow_mut().push((first, last));
-                Ok(super::days(first, last)
-                    .map(|d| labelled("new", day_number(d)))
-                    .collect())
+                calls.borrow_mut().push(span.utc_days());
+                Ok(tagged(span, "new"))
             }
-        },
+        }),
     )
     .await
     .unwrap();
@@ -417,19 +673,17 @@ async fn parallel_writers_keep_both_days_and_the_later_started_fetch_wins() {
         &path,
         &connection,
         &a_range,
+        CollectMode::Normal,
         POLICY,
         move || early,
-        |span| {
+        per_span(|span| {
             let b_done = &b_done;
             async move {
                 // Started first, finishes after B has written.
                 b_done.notified().await;
-                let (first, last) = span.utc_days();
-                Ok(super::days(first, last)
-                    .map(|d| labelled("a", day_number(d)))
-                    .collect())
+                Ok(tagged(span, "a"))
             }
-        },
+        }),
     );
     let b = async {
         let entries = collect_tagged(&path, range(11, 13), late, "b").await;
@@ -491,17 +745,15 @@ async fn a_failed_later_run_still_writes_the_earlier_one() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 14),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
-        |span| async move {
-            let (first, last) = span.utc_days();
-            if first == day(10) {
+        per_span(|span| async move {
+            if span.utc_days().0 == day(10) {
                 return Err(std::io::Error::from(std::io::ErrorKind::NotConnected).into());
             }
-            Ok(super::days(first, last)
-                .map(|d| labelled("first run", day_number(d)))
-                .collect())
-        },
+            Ok(tagged(span, "first run"))
+        }),
     )
     .await;
 
@@ -532,9 +784,10 @@ async fn cancelled_collection_keeps_its_finished_newest_chunk() {
             &path,
             &connection,
             &options,
+            CollectMode::Normal,
             policy,
             || now,
-            |span| {
+            per_span(|span| {
                 let second_chunk_started = &second_chunk_started;
                 async move {
                     let (first, last) = span.utc_days();
@@ -544,9 +797,9 @@ async fn cancelled_collection_keeps_its_finished_newest_chunk() {
                         return std::future::pending().await;
                     }
                     assert_eq!((first, last), (day(14), day(15)));
-                    Ok(vec![labelled("first", 14), labelled("first", 15)])
+                    Ok(vec![labelled("first", 14), labelled("first", 15)].into())
                 }
-            },
+            }),
         ) => panic!("collection finished before cancellation: {result:?}"),
         () = second_chunk_started.notified() => {},
     }
@@ -618,20 +871,18 @@ async fn each_run_is_dated_by_the_start_of_its_own_fetch() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 14),
+        CollectMode::Normal,
         POLICY,
         || a_clock.lock().unwrap().pop().unwrap(),
-        |span| async move {
-            let (first, last) = span.utc_days();
-            if first == day(10) {
+        per_span(|span| async move {
+            if span.utc_days().0 == day(10) {
                 // B starts at t2 and writes days 11 to 13 before A's second run returns.
                 collect_tagged_with(path_ref, range(11, 13), zero_ttl, t2, "b")
                     .await
                     .unwrap();
             }
-            Ok(super::days(first, last)
-                .map(|d| labelled("a", day_number(d)))
-                .collect())
-        },
+            Ok(tagged(span, "a"))
+        }),
     )
     .await
     .unwrap();
@@ -652,23 +903,29 @@ async fn a_tie_keeps_the_stored_day() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 10),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
-        |span| async move {
+        per_span(|span| async move {
             // B, started at the same instant, stores day 10 first.
             collect_tagged(path_ref, range(10, 10), at(20, 9), "b")
                 .await
                 .unwrap();
-            let (first, last) = span.utc_days();
-            Ok(super::days(first, last)
-                .map(|d| labelled("a", day_number(d)))
-                .collect())
-        },
+            let mut batch = tagged(span, "a");
+            batch
+                .omissions
+                .record(&span, IncompleteReason::PartialResponse);
+            Ok(batch)
+        }),
     )
     .await
     .unwrap();
 
     assert_eq!(labels(&a), ["a 10"]);
+    assert_eq!(
+        a.omissions.0[&day(10)],
+        [IncompleteReason::PartialResponse].into()
+    );
     assert_eq!(stored(&path, range(10, 10)).await, ["b 10"]);
 }
 
@@ -755,19 +1012,17 @@ async fn a_file_that_does_not_decode_under_the_lock_is_left_as_it_is() {
             &path,
             &ConnectionId::new(Source::Jira, "default"),
             &range(10, 10),
+            CollectMode::Normal,
             POLICY,
             || at(20, 9),
-            |span| {
+            per_span(|span| {
                 let (path, found) = (&path, &found);
                 async move {
                     // Another writer leaves this file after the first read.
                     fs::write(path, found).unwrap();
-                    let (first, last) = span.utc_days();
-                    Ok(super::days(first, last)
-                        .map(|d| labelled("mine", day_number(d)))
-                        .collect())
+                    Ok(tagged(span, "mine"))
                 }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -798,9 +1053,10 @@ async fn a_later_version_file_is_reported_once_per_collection() {
         &path,
         &ConnectionId::new(Source::Jira, "default"),
         &range(10, 10),
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
-        |_| async { Err(anyhow::anyhow!("offline")) },
+        per_span(|_| async { Err(anyhow::anyhow!("offline")) }),
     )
     .await;
     assert!(failed.is_err());
@@ -814,15 +1070,16 @@ async fn a_later_version_file_is_reported_once_per_collection() {
         path_ref,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        CollectMode::Normal,
         POLICY,
         || at(20, 9),
-        |span| {
+        per_span(|span| {
             let calls = &calls;
             async move {
                 calls.borrow_mut().push(span.utc_days());
-                Ok(Vec::new())
+                Ok(CollectedBatch::default())
             }
-        },
+        }),
     )
     .await
     .unwrap();
@@ -834,8 +1091,11 @@ async fn a_later_version_file_is_reported_once_per_collection() {
 mod unix {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
-    use super::{at, cache_path, collect_tagged, labels, range, stored};
-    use crate::{diagnostics, model::CollectOptions};
+    use super::{at, cache_path, collect_tagged, labels, per_span, range, stored, tagged};
+    use crate::{
+        diagnostics,
+        model::{CollectMode, CollectOptions},
+    };
 
     fn set_mode(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -845,7 +1105,7 @@ mod unix {
     /// is published, that day stays, and the request still gets its whole range.
     #[tokio::test]
     async fn a_file_unreadable_under_the_lock_is_left_as_it_is() {
-        if unsafe { libc::geteuid() } == 0 {
+        if rustix::process::geteuid().is_root() {
             eprintln!("skipped: root reads a file of mode 000");
             return;
         }
@@ -861,19 +1121,17 @@ mod unix {
             &path,
             &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
             &range(10, 11),
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
-            |span: CollectOptions| {
+            per_span(|span: CollectOptions| {
                 let (path, written) = (&path, &written);
                 async move {
                     fs::write(path, written).unwrap();
                     set_mode(path, 0o000);
-                    let (first, last) = span.utc_days();
-                    Ok(super::super::days(first, last)
-                        .map(|d| super::labelled("mine", super::day_number(d)))
-                        .collect())
+                    Ok(tagged(span, "mine"))
                 }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -882,6 +1140,37 @@ mod unix {
         assert_eq!(labels(&entries), ["mine 10", "mine 11"]);
         assert_eq!(fs::read(&path).unwrap(), written);
         assert_eq!(stored(&path, range(20, 20)).await, ["other 20"]);
+    }
+
+    #[tokio::test]
+    async fn an_unprotectable_cache_prepares_and_fetches_the_original_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        set_mode(&shared, 0o777);
+        let request = CollectOptions {
+            start: at(10, 9),
+            end: at(12, 14),
+        };
+        let entries = super::collect_with_day_cache_at(
+            &shared.join("jira-default.json"),
+            &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
+            &request,
+            CollectMode::Normal,
+            super::POLICY,
+            || at(20, 9),
+            |chunks| {
+                assert_eq!(chunks, &[request.utc_days()]);
+                move |span: CollectOptions| {
+                    assert_eq!(span, request);
+                    async { Ok(vec![super::entry(11)].into()) }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(labels(&entries), ["day 11"]);
+        assert_eq!(fs::read_dir(shared).unwrap().count(), 0);
     }
 
     /// A folder other accounts may write to gets no cache file; the warning is given once and
@@ -974,21 +1263,19 @@ mod unix {
             &path,
             &crate::model::ConnectionId::new(crate::model::Source::Jira, "default"),
             &range(10, 10),
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
-            |span: CollectOptions| {
+            per_span(|span: CollectOptions| {
                 let inode = &inode;
                 async move {
                     collect_tagged(path_ref, range(10, 10), at(20, 9), "b")
                         .await
                         .unwrap();
                     inode.set(fs::metadata(path_ref).unwrap().ino());
-                    let (first, last) = span.utc_days();
-                    Ok(super::super::days(first, last)
-                        .map(|d| super::labelled("a", super::day_number(d)))
-                        .collect())
+                    Ok(tagged(span, "a"))
                 }
-            },
+            }),
         )
         .await
         .unwrap();
@@ -1021,18 +1308,16 @@ mod unix {
             &path,
             &connection,
             &options,
+            CollectMode::Normal,
             super::POLICY,
             || at(20, 9),
-            |span: CollectOptions| {
+            per_span(|span: CollectOptions| {
                 let fetched = &fetched;
                 async move {
                     fetched.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let (first, last) = span.utc_days();
-                    Ok(super::super::days(first, last)
-                        .map(|d| super::labelled("mine", super::day_number(d)))
-                        .collect())
+                    Ok(tagged(span, "mine"))
                 }
-            },
+            }),
         );
         let other_writer = async {
             while !fetched.load(std::sync::atomic::Ordering::SeqCst) {

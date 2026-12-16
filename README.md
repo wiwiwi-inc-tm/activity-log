@@ -4,8 +4,8 @@
 
 <h1 align="center">Activity Log</h1>
 
-Reconstruct your workday from commits, reviews, issues, meetings, design edits and system sessions.
-Activity Log combines them in a local timeline. Filter a week down to one project, see how much
+Activity Log shows your commits, reviews, issues, meetings, design edits and system sessions
+in one local timeline. Filter a week down to one project, see how much
 time you spent in meetings or export the result as Markdown or JSON.
 
 <p align="center">
@@ -50,7 +50,7 @@ on Windows. Figma can discover open desktop tabs on Windows and macOS.
 
 ## Contributing
 
-Bug reports and focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as [SECURITY.md](SECURITY.md) describes.
+[Report a bug or propose a change](CONTRIBUTING.md). [Report security problems privately](SECURITY.md).
 
 ## License
 

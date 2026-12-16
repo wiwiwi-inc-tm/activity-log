@@ -145,6 +145,7 @@ type CheckProviderConfig = (
 ) => Promise<ProviderConfigCheckResponseDto>
 
 interface Setup {
+  destroy: () => void
   openUrl: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>
   openLocalFix: ReturnType<typeof vi.fn<(request: OpenLocalFixRequest) => Promise<void>>>
   switchProvider: (provider: SettingsProviderRow) => Promise<void>
@@ -238,6 +239,7 @@ async function setup(
     ],
   })
   return {
+    destroy: () => fixture.destroy(),
     openUrl,
     openLocalFix,
     removeConnection,
@@ -695,6 +697,44 @@ describe('SettingsSourcePaneComponent', () => {
     expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', false)
   })
 
+  it('keeps a label issue on the label and blocks submission until the edit changes', async () => {
+    const { checkProviderConfig, saveProviderConfig } = await setup()
+    checkProviderConfig.mockResolvedValueOnce({
+      issues: [{ field: { kind: 'label' }, problem: 'invalid', message: 'Choose another label.' }],
+    })
+    const label = await screen.findByLabelText('Label')
+    await userEvent.type(label, ' Work')
+    await userEvent.tab()
+    const issue = await screen.findByText('Choose another label.')
+    expect(label.getAttribute('aria-invalid')).toBe('true')
+    expect(label.getAttribute('aria-describedby')?.split(' ')).toContain(issue.id)
+    expect(issue.closest('[aria-live="polite"]')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', true)
+    const form = label.closest('form')
+    if (!form) throw new Error('the label belongs to the source form')
+    form.requestSubmit()
+    expect(saveProviderConfig).not.toHaveBeenCalled()
+    await userEvent.type(label, ' 2')
+    expect(screen.queryByText('Choose another label.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', false)
+  })
+
+  it('checks and saves the same changed fields while the label is incomplete', async () => {
+    const { checkProviderConfig, saveProviderConfig } = await setup()
+    saveProviderConfig.mockResolvedValue(saveResponse(jiraFields))
+    await userEvent.clear(await screen.findByLabelText('Label'))
+    await userEvent.type(screen.getByLabelText('Base URL'), '/other')
+    await userEvent.tab()
+    const request = {
+      connection: row(1).info.connection,
+      values: [{ key: 'baseUrl', value: 'https://jira.example.com/other' }],
+      basedOn: 'r1',
+    }
+    expect(checkProviderConfig).toHaveBeenLastCalledWith(request)
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(saveProviderConfig).toHaveBeenCalledExactlyOnceWith(request)
+  })
+
   it('drops a check that comes back after the draft it checked was changed', async () => {
     const { checkProviderConfig, whenStable } = await setup()
     let resolve: (response: ProviderConfigCheckResponseDto) => void = () => undefined
@@ -722,6 +762,49 @@ describe('SettingsSourcePaneComponent', () => {
     expect(screen.queryByText('Enter an http or https address.')).toBeNull()
     expect(screen.queryByRole('link', { name: /Create token/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', false)
+  })
+
+  it('ignores a late failure after a newer check of the same draft', async () => {
+    const { checkProviderConfig, whenStable } = await setup()
+    let fail = (_: Error): void => undefined
+    const held = new Promise<ProviderConfigCheckResponseDto>((_, reject) => (fail = reject))
+    checkProviderConfig.mockReturnValueOnce(held).mockResolvedValue(tokenCheck)
+    const url = await screen.findByLabelText('Base URL')
+    await userEvent.type(url, '/other')
+    fireEvent.focusOut(url)
+    fireEvent.focusOut(url)
+    const link = { name: /Create token/ }
+    expect(await screen.findByRole('link', link)).toBeTruthy()
+    fail(new BackendFailure('internal', 'Out of order.'))
+    await held.catch(() => undefined)
+    await whenStable()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('link', link).getAttribute('href')).toBe(draftTokenSetup.url)
+  })
+
+  it('ignores a blur conflict raised by the save it preceded', async () => {
+    const { checkProviderConfig, loadProviderConfig, saveProviderConfig, whenStable } =
+      await setup()
+    let answer = (_: ProviderConfigCheckResponseDto): void => undefined
+    let finish = (): void => undefined
+    checkProviderConfig.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)))
+    saveProviderConfig.mockImplementationOnce(
+      () => new Promise(resolve => (finish = (): void => resolve(saveResponse(jiraFields))))
+    )
+    const label = await screen.findByLabelText('Label')
+    await userEvent.type(label, ' Work')
+    fireEvent.focusOut(label)
+    expect(checkProviderConfig).toHaveBeenCalledTimes(1)
+    const form = label.closest('form')
+    if (!form) throw new Error('the label belongs to the source form')
+    form.requestSubmit()
+    expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+    answer({ issues: [{ field: { kind: 'label' }, problem: 'changed', message: 'Changed.' }] })
+    await whenStable()
+    expect(loadProviderConfig).toHaveBeenCalledTimes(1)
+    finish()
+    await whenStable()
+    expect(screen.queryByText(/Changed/)).toBeNull()
   })
 
   it('replaces saved token setup with the checked draft destination', async () => {
@@ -1005,6 +1088,245 @@ describe('SettingsSourcePaneComponent', () => {
     expect(await screen.findByText(/the check broke/)).toBeTruthy()
   })
 
+  describe('a save without a reliable reply', () => {
+    const save = (): HTMLElement => screen.getByRole('button', { name: 'Save settings' })
+    const lost = (): BackendFailure =>
+      new BackendFailure('internal', 'The reply could not be read.')
+    const onDisk = (label: string): ProviderConfigSnapshotDto => ({
+      ...snapshot(),
+      revision: 'r2',
+      connections: [
+        state('git', []),
+        {
+          ...state(
+            'jira',
+            jiraFields.map(field =>
+              field.key === 'maxResults' ? { ...field, value: '81' } : field
+            )
+          ),
+          label,
+        },
+      ],
+    })
+
+    it('rereads before retry and drops an applied edit without saving it twice', async () => {
+      const drafts = new SourceDrafts()
+      const { saveProviderConfig, loadProviderConfig, checkProviderConfig, whenStable } =
+        await setup({ drafts })
+      let writes = 0
+      let disk = snapshot()
+      let finishRead = (): void => undefined
+      await userEvent.type(await screen.findByLabelText('Label'), ' Work')
+      loadProviderConfig.mockImplementationOnce(
+        () => new Promise(resolve => (finishRead = (): void => resolve(disk)))
+      )
+      saveProviderConfig.mockImplementation(request => {
+        writes++
+        disk = onDisk(request.label ?? 'Jira')
+        return Promise.reject(lost())
+      })
+      await userEvent.click(save())
+      await vi.waitFor(() => expect(loadProviderConfig).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull()
+      checkProviderConfig.mockClear()
+      finishRead()
+      await whenStable()
+
+      expect(screen.getByLabelText('Label')).toHaveProperty('value', 'Jira Work')
+      expect(screen.getByLabelText('Max results')).toHaveProperty('value', '81')
+      expect(save()).toHaveProperty('disabled', true)
+      await userEvent.click(save())
+      expect(checkProviderConfig).not.toHaveBeenCalled()
+      expect(drafts.get('jira/default')).toBeUndefined()
+      expect(writes).toBe(1)
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('Jira Work saved')).toBeNull()
+      await userEvent.type(screen.getByLabelText('Label'), ' 2')
+      await userEvent.tab()
+      expect(checkProviderConfig.mock.lastCall?.[0].basedOn).toBe('r2')
+    })
+
+    it('drops a switch edit and a secret clear already visible on the reread', async () => {
+      const { saveProviderConfig, loadProviderConfig, checkProviderConfig, whenStable } =
+        await setup()
+      await userEvent.click(await screen.findByRole('switch', { name: 'Verify TLS' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Clear saved API token' }))
+      const fields = jiraFields.map(field => {
+        if (field.shape === 'secret') return { ...field, isSet: false, stored: null }
+        if (field.shape === 'bool') {
+          const { key, label, required, shape } = field
+          return { key, label, required, shape, isSet: false }
+        }
+        return field
+      })
+      saveProviderConfig.mockImplementationOnce(() => {
+        checkProviderConfig.mockClear()
+        loadProviderConfig.mockResolvedValue({ ...snapshot(fields), revision: 'r2' })
+        return Promise.reject(lost())
+      })
+      await userEvent.click(save())
+      await whenStable()
+      expect(saveProviderConfig.mock.lastCall?.[0].values).toEqual([
+        { key: 'apiToken', value: null },
+        { key: 'verifyTls', value: null },
+      ])
+      expect(loadProviderConfig).toHaveBeenCalledTimes(2)
+      expect(checkProviderConfig).not.toHaveBeenCalled()
+      expect(save()).toHaveProperty('disabled', true)
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+    })
+
+    it('rechecks only remaining intent without assuming a stored replacement is ours', async () => {
+      const { saveProviderConfig, loadProviderConfig, checkProviderConfig, whenStable } =
+        await setup()
+      await userEvent.type(await screen.findByLabelText('Label'), ' Work')
+      const storage = vi.spyOn(Storage.prototype, 'setItem')
+      await userEvent.type(screen.getByLabelText('API token'), 'replacement')
+      loadProviderConfig.mockResolvedValue(onDisk('Jira Work'))
+      let written = false
+      saveProviderConfig.mockImplementation(() => {
+        written = true
+        return Promise.reject(lost())
+      })
+      checkProviderConfig.mockImplementation(() =>
+        Promise.resolve({
+          issues: written
+            ? [
+                {
+                  field: { kind: 'value', key: 'apiToken' },
+                  problem: 'changed',
+                  message: 'Changed.',
+                },
+              ]
+            : [],
+        })
+      )
+      await userEvent.click(save())
+      await whenStable()
+      expect(checkProviderConfig).toHaveBeenLastCalledWith({
+        connection: row(1).info.connection,
+        basedOn: 'r1',
+        values: [{ key: 'apiToken', value: 'replacement' }],
+      })
+      expect(screen.getByLabelText('API token')).toHaveProperty('type', 'password')
+      expect(screen.getByLabelText('API token')).toHaveProperty('value', 'replacement')
+      expect(document.body.textContent).not.toContain('replacement')
+      expect(storage.mock.calls.some(args => args.some(arg => arg.includes('replacement')))).toBe(
+        false
+      )
+      storage.mockRestore()
+      expect(screen.getByText(/Changed.*Now: set/)).toBeTruthy()
+      expect(save()).toHaveProperty('disabled', true)
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+      await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      expect(screen.getByLabelText('API token')).toHaveProperty('value', '')
+      await userEvent.type(screen.getByLabelText('Label'), ' 2')
+      await userEvent.tab()
+      expect(checkProviderConfig.mock.lastCall?.[0].basedOn).toBe('r2')
+    })
+
+    it('retries a failed read without resending the edit, then permits a manual save', async () => {
+      const { saveProviderConfig, loadProviderConfig, whenStable } = await setup()
+      await userEvent.type(await screen.findByLabelText('Label'), ' Work')
+      saveProviderConfig
+        .mockRejectedValueOnce(lost())
+        .mockResolvedValueOnce(saveResponse(jiraFields))
+      loadProviderConfig.mockRejectedValueOnce(new BackendFailure('internal', 'Read failed.'))
+      await userEvent.click(save())
+      expect((await screen.findByRole('alert')).textContent).toContain('Read failed.')
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await whenStable()
+      expect(screen.getByLabelText('Label')).toHaveProperty('value', 'Jira Work')
+      expect(save()).toHaveProperty('disabled', false)
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+      await userEvent.click(save())
+      expect(saveProviderConfig).toHaveBeenCalledTimes(2)
+      expect(saveProviderConfig.mock.lastCall).toEqual(saveProviderConfig.mock.calls[0])
+    })
+
+    it('lets another source save while the reread is held and ignores its late failure', async () => {
+      const { saveProviderConfig, loadProviderConfig, switchProvider, whenStable } = await setup()
+      let reject = (_: Error): void => undefined
+      await userEvent.type(await screen.findByLabelText('Label'), ' Work')
+      loadProviderConfig.mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)))
+      saveProviderConfig
+        .mockRejectedValueOnce(lost())
+        .mockResolvedValueOnce(saveResponse(jiraFields))
+      await userEvent.click(save())
+      await vi.waitFor(() => expect(loadProviderConfig).toHaveBeenCalledTimes(2))
+      await switchProvider(row(0))
+      await userEvent.type(await screen.findByLabelText('Label'), ' Local')
+      expect(save()).toHaveProperty('disabled', false)
+      await userEvent.click(save())
+      reject(new BackendFailure('internal', 'Late failure.'))
+      await whenStable()
+      expect(saveProviderConfig.mock.lastCall?.[0].connection).toEqual(row(0).info.connection)
+      expect(screen.queryByRole('alert')).toBeNull()
+      loadProviderConfig.mockResolvedValue(onDisk('Jira Work'))
+      await switchProvider(row(1))
+      await whenStable()
+      expect(screen.getByLabelText('Label')).toHaveProperty('value', 'Jira Work')
+      expect(save()).toHaveProperty('disabled', true)
+      expect(saveProviderConfig).toHaveBeenCalledTimes(2)
+    })
+
+    it('drops a failed recovery check from a replaced host and checks the new read', async () => {
+      const { saveProviderConfig, checkProviderConfig, loadProviderConfig, hostEpoch, whenStable } =
+        await setup()
+      await userEvent.type(await screen.findByLabelText('Label'), ' Work')
+      let reject = (_: Error): void => undefined
+      saveProviderConfig.mockRejectedValueOnce(lost())
+      // First the blur, then the check of the edit left after the read.
+      checkProviderConfig
+        .mockResolvedValueOnce({ issues: [] })
+        .mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)))
+        .mockResolvedValueOnce({
+          issues: [{ field: { kind: 'connection' }, problem: 'unknownBase', message: 'Old base.' }],
+        })
+      await userEvent.click(save())
+      await vi.waitFor(() => expect(checkProviderConfig).toHaveBeenCalledTimes(2))
+      hostEpoch.set('new-host')
+      loadProviderConfig.mockResolvedValue(onDisk('Jira'))
+      reject(new BackendFailure('internal', 'Old host failed.'))
+      await whenStable()
+
+      expect(loadProviderConfig).toHaveBeenCalledTimes(3)
+      expect(checkProviderConfig).toHaveBeenCalledTimes(3)
+      expect(screen.queryByText('Old host failed.')).toBeNull()
+      expect(screen.getByText('Old base.')).toBeTruthy()
+      expect(screen.getByLabelText('Max results')).toHaveProperty('value', '81')
+      expect(save()).toHaveProperty('disabled', true)
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+    })
+
+    it('reopens on the durable edit and never replays it after a late rejection', async () => {
+      const drafts = new SourceDrafts()
+      const { saveProviderConfig, loadProviderConfig, destroy } = await setup({ drafts })
+      let reject = (_: Error): void => undefined
+      saveProviderConfig.mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)))
+      await userEvent.type(await screen.findByLabelText('Label'), ' Work')
+      await userEvent.click(save())
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+      destroy()
+      loadProviderConfig.mockResolvedValue(onDisk('Jira Work'))
+      const reopened = TestBed.createComponent(SettingsSourcePaneComponent)
+      reopened.componentRef.setInput('provider', row(1))
+      await reopened.whenStable()
+      const form: HTMLElement = reopened.nativeElement
+      const label = within(form).getByLabelText('Label')
+      expect(label).toHaveProperty('value', 'Jira Work')
+      expect(drafts.get('jira/default')).toBeUndefined()
+      await userEvent.type(label, ' Later')
+      reject(lost())
+      await reopened.whenStable()
+      expect(loadProviderConfig).toHaveBeenCalledTimes(2)
+      expect(drafts.get('jira/default')).toMatchObject({ label: 'Jira Work Later', basedOn: 'r2' })
+      expect(saveProviderConfig).toHaveBeenCalledTimes(1)
+      expect(within(form).queryByRole('alert')).toBeNull()
+    })
+  })
+
   describe('a save another program got in before', () => {
     /** The settings as another program left them: the Base URL changed, as `r2`. */
     const theirs = (): ProviderConfigSnapshotDto => ({
@@ -1191,6 +1513,7 @@ describe('SettingsSourcePaneComponent', () => {
     })
 
     it('follows a newer snapshot when the source is shown again, so its changes can be kept', async () => {
+      const drafts = new SourceDrafts()
       let reads = 0
       const load = vi.fn<() => Promise<ProviderConfigSnapshotDto>>(() => {
         reads++
@@ -1198,6 +1521,7 @@ describe('SettingsSourcePaneComponent', () => {
       })
       const { saveProviderConfig, checkProviderConfig, switchProvider, whenStable } = await setup({
         load,
+        drafts,
       })
       checkProviderConfig.mockImplementation(request =>
         Promise.resolve({ issues: request.basedOn === 'r1' ? changedHere() : [] })
@@ -1212,6 +1536,15 @@ describe('SettingsSourcePaneComponent', () => {
       // Away to another source and back: the pane reads a newer snapshot.
       await switchProvider(row(0))
       await whenStable()
+      expect(screen.queryByRole('button', { name: 'Keep my changes' })).toBeNull()
+      const otherBase = `r${reads}`
+      await userEvent.type(screen.getByLabelText('Label'), ' Local')
+      await userEvent.tab()
+      await whenStable()
+      expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty(
+        'disabled',
+        false
+      )
       await switchProvider(row(1))
       await whenStable()
       await userEvent.click(await screen.findByRole('button', { name: 'Keep my changes' }))
@@ -1226,6 +1559,10 @@ describe('SettingsSourcePaneComponent', () => {
       expect(saveProviderConfig).toHaveBeenLastCalledWith(
         expect.objectContaining({ basedOn: `r${reads}` })
       )
+      expect(drafts.get(row(0).key)).toMatchObject({
+        label: 'This computer Local',
+        basedOn: otherBase,
+      })
     })
 
     it('discards the draft of a removed source on request', async () => {
@@ -2179,6 +2516,8 @@ describe('SettingsSourcePaneComponent', () => {
 
       const row = await screen.findByLabelText('Git Dirs 3')
       expect(row.getAttribute('aria-invalid')).toBe('true')
+      const issue = screen.getByText('Enter an http or https address.')
+      expect(row.getAttribute('aria-describedby')?.split(' ')).toContain(issue.id)
       expect(screen.getByLabelText('Git Dirs 2').getAttribute('aria-invalid')).not.toBe('true')
       expect(screen.getByRole('button', { name: 'Save settings' })).toHaveProperty('disabled', true)
     })
@@ -2214,6 +2553,21 @@ describe('SettingsSourcePaneComponent', () => {
         'disabled',
         false
       )
+    })
+
+    it('keeps an edited list through reset and undo, including a blank row', async () => {
+      const { saveProviderConfig } = await setupList(gitDirs({ isSet: true }))
+      await userEvent.type(screen.getByLabelText('Git Dirs 1'), '/edited')
+      await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Use default' }))
+      expect(screen.queryByLabelText('Git Dirs 1')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      expect(screen.getByLabelText('Git Dirs 1')).toHaveProperty('value', '/home/me/edited')
+      expect(screen.getByLabelText('Git Dirs 2')).toHaveProperty('value', '')
+      await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+      expect(saveProviderConfig.mock.calls[0]?.[0].values).toEqual([
+        { key: 'GIT_DIRS', value: ['/home/me/edited'] },
+      ])
     })
 
     it('resets a configured list to its default', async () => {

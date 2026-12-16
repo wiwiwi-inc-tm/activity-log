@@ -110,7 +110,7 @@ async fn collect_windows(
     server: &TestServer,
     name: &str,
     windows: &[CollectOptions],
-) -> Vec<Vec<GitHubEntry>> {
+) -> Vec<(Vec<GitHubEntry>, Omissions)> {
     let id = ConnectionId::new(Source::Github, name);
     let state = GitHubCollection::default();
     let run = state.run(&id);
@@ -131,6 +131,7 @@ async fn collect_releases(server: &TestServer, name: &str) -> Vec<GitHubEntry> {
         .await
         .pop()
         .unwrap()
+        .0
 }
 
 #[tokio::test]
@@ -165,7 +166,11 @@ async fn releases_filter_by_publication_and_author_and_continue_by_creation() {
             release("R_before", BEFORE, Some(BEFORE)),
         ], Some("too-old"))}})
     });
-    let entries = collect_releases(&server, "release-filter").await;
+    let (entries, omissions) = collect_windows(&server, "release-filter", &[options()])
+        .await
+        .pop()
+        .unwrap();
+    assert!(omissions.0.is_empty());
     let [first, later] = entries.as_slice() else {
         panic!("expected two releases")
     };
@@ -370,7 +375,11 @@ async fn a_repo_refusal_on_a_later_page_keeps_previously_read_releases() {
         })
     });
     let rounds = collect_windows(&server, "release-later-refusal", &[options(), options()]).await;
-    for entries in rounds {
+    for (entries, omissions) in rounds {
+        assert_eq!(
+            omissions.0[&options().start.date_naive()],
+            [IncompleteReason::AccessRestricted].into()
+        );
         assert_eq!(
             entries
                 .iter()
@@ -408,8 +417,11 @@ async fn a_release_page_with_every_row_unreadable_is_counted_as_cut_off() {
             ],
         ),
     ] {
-        let server = release_server(vec!["repo-a".into()], move |query, _, _| {
+        let server = release_server(vec!["repo-a".into()], move |query, variables, _| {
             assert_eq!(query, commits::HISTORY);
+            if variables["readReleases"] == false {
+                return json!({"data": {}});
+            }
             let mut response = json!({
                 "data": {"releaseNodes": [repository("repo-a", vec![Value::Null], Some("next"))]},
             });
@@ -420,9 +432,36 @@ async fn a_release_page_with_every_row_unreadable_is_counted_as_cut_off() {
             }
             response
         });
-        assert!(collect_releases(&server, scope).await.is_empty());
+        let reason = if refusal {
+            IncompleteReason::AccessRestricted
+        } else {
+            IncompleteReason::Unreadable
+        };
+        for (entries, omissions) in collect_windows(&server, scope, &[options(), options()]).await {
+            assert!(entries.is_empty());
+            assert_eq!(omissions.0[&options().start.date_naive()], [reason].into());
+        }
         assert_eq!(release_requests(&server, MORE_RELEASES_OPERATION), 0);
         assert_eq!(warnings(scope), expected);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_release_page_with_more_pending_is_incomplete_on_reuse() {
+    let server = release_server(vec!["repo-a".into()], |query, variables, _| {
+        assert_eq!(query, commits::HISTORY);
+        if variables["readReleases"] == false {
+            return json!({"data": {}});
+        }
+        json!({"data": {"releaseNodes": [repository("repo-a", vec![], Some("more"))]}})
+    });
+    let rounds = collect_windows(&server, "empty-release-page", &[options(), options()]).await;
+    for (entries, omissions) in rounds {
+        assert!(entries.is_empty());
+        assert_eq!(
+            omissions.0[&options().start.date_naive()],
+            [IncompleteReason::PartialResponse].into()
+        );
     }
 }
 
@@ -461,7 +500,7 @@ async fn an_older_disjoint_chunk_resumes_the_release_cursor() {
     let rounds = collect_windows(&server, "release-disjoint-chunks", &[newer, older]).await;
     let ids: Vec<Vec<_>> = rounds
         .iter()
-        .map(|entries| entries.iter().map(|entry| entry.id.as_str()).collect())
+        .map(|(entries, _)| entries.iter().map(|entry| entry.id.as_str()).collect())
         .collect();
     assert_eq!(ids, [vec!["R_newer"], vec!["R_older"]]);
     assert_eq!(release_requests(&server, commits::HISTORY), 2);
@@ -482,7 +521,7 @@ async fn reused_release_pages_keep_each_windows_own_cutoff() {
         }
         assert_eq!(variables["r0After"], "older");
         json!({"data": {"r0": repository(
-            "repo-a", vec![release("R_old_draft", BEFORE, Some(PUBLISHED_LATER))], None
+            "repo-a", vec![release("R_old_draft", BEFORE, Some(PUBLISHED_LATER)), Value::Null], None
         )}})
     });
     let narrow = CollectOptions {
@@ -493,7 +532,7 @@ async fn reused_release_pages_keep_each_windows_own_cutoff() {
         collect_windows(&server, "release-memo-cutoff", &[narrow, options(), narrow]).await;
     let ids: Vec<Vec<_>> = rounds
         .iter()
-        .map(|entries| entries.iter().map(|entry| entry.id.as_str()).collect())
+        .map(|(entries, _)| entries.iter().map(|entry| entry.id.as_str()).collect())
         .collect();
     assert_eq!(
         ids,
@@ -503,6 +542,12 @@ async fn reused_release_pages_keep_each_windows_own_cutoff() {
             vec!["R_first"]
         ]
     );
+    assert!(rounds[0].1.0.is_empty());
+    assert_eq!(
+        rounds[1].1.0[&options().start.date_naive()],
+        [IncompleteReason::Unreadable].into()
+    );
+    assert!(rounds[2].1.0.is_empty());
     let first_pages = server
         .requests()
         .iter()
@@ -535,7 +580,13 @@ async fn release_page_cap_warns_once_and_reuses_pages_across_chunks() {
         json!({"data": {"r0": repository("repo-a", vec![release(id, START, Some(START))], Some(next))}})
     });
     let rounds = collect_windows(&server, "release-page-cap", &[options(), options()]).await;
-    assert_eq!(rounds.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3]);
+    for (entries, omissions) in rounds {
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            omissions.0[&options().start.date_naive()],
+            [IncompleteReason::SourceLimit].into()
+        );
+    }
     assert_eq!(release_requests(&server, MORE_RELEASES_OPERATION), 2);
     assert_eq!(
         warnings("release-page-cap"),

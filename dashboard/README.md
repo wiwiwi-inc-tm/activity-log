@@ -24,6 +24,10 @@ Use the CLI with the same profile to make changes.
 By default the host collects the last 30 days. Change the range in the header to collect again.
 Typed dates are day-first (`03/05/2026` means 3 May).
 
+**Collect** and its shortcuts reuse fresh cached days. Choose **Refresh** to fetch the entire
+visible range again, including those days. This can restore activity after you regain access.
+The dashboard warns when results have known gaps. See the [cache and retry rules](../core/README.md#per-day-cache).
+
 ## Four views
 
 Switch between **Timeline** (newest day first), **Day**, **Work week** (Monday–Friday), and **Week** (Monday–Sunday). The three calendar views provide previous, Today, and next controls plus vertical zoom.
@@ -68,7 +72,7 @@ Switch between **Timeline** (newest day first), **Day**, **Work week** (Monday�
 
 ## Multiple connections, startup checks, and Settings
 
-Add Git, GitLab, GitHub, Jira, Calendar, and Figma as many times as you need—for example, two GitLab servers, multiple Jira instances, local Git alongside WSL distributions, or separate calendars. Outlook and System support one connection each.
+Add Git, GitLab, GitHub, Jira, Calendar, and Figma as often as you need. You can connect two GitLab servers, multiple Jira instances, local Git alongside WSL distributions, or separate calendars. Outlook and System support one connection each.
 
 - **Typed startup checks:** Each connection runs a non-invasive startup check in the background. When a check or collection fails, Settings names the specific problem (such as access refused, token permission missing, calendar link unavailable, server busy, server unreachable, timed out, not installed, not running, permission needed, or nothing to read), shows token setup links or calendar link guides when applicable, and offers **Check again** whenever re-checking can resolve it.
 - **In-app editing with conflict handling:** In the desktop app, every connection has its own Settings pane with live backend validation, write-only secret fields, rename, and remove. If another tool (such as the CLI) edits `config.toml` while you have unsaved changes, Settings detects the conflict, shows what changed on disk, and lets you keep your changes or discard them. In the web dashboard, Settings shows connection status as read-only.
