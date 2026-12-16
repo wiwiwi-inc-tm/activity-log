@@ -1,7 +1,12 @@
 import { resource, type ResourceRef, Service } from '@angular/core'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { BackendOperations, type BackendOperation, type ReadOperation } from './backend-contract'
+import {
+  BackendOperations,
+  checkedResponse,
+  type BackendOperation,
+  type ReadOperation,
+} from './backend-contract'
 import { BackendFailure, tauriFailureOf, unsupportedIn } from './backend-failure'
 import type { BackendTransport } from './backend-transport'
 import { decodeRuntimeMessage } from './runtime-message'
@@ -41,15 +46,7 @@ export class TauriBackendTransport implements BackendTransport {
       .catch((error: unknown) => {
         throw tauriFailureOf(error)
       })
-      .then(response => {
-        if (operation.validate && !operation.validate(response)) {
-          throw new BackendFailure(
-            'internal',
-            `The desktop app sent an unreadable response for ${operation.label}`
-          )
-        }
-        return response
-      })
+      .then(response => checkedResponse(operation, response, 'desktop app'))
     // An invoke cannot be cancelled: an abort only stops the caller waiting for it.
     return signal === undefined ? answer : Promise.race([answer, abortOf(signal)])
   }

@@ -6,7 +6,7 @@ pub use config::*;
 
 use crate::{
     collect::github::{GitHubCollection, collect_github},
-    model::{IntoActivityEntries, Source, SupportedOs},
+    model::{CollectedBatch, IntoActivityEntries, Source, SupportedOs},
     provider::remote_api::identity_check,
 };
 use api::GitHubApi;
@@ -29,9 +29,8 @@ crate::provider! {
         }
 
         async fn collect(&self, options, context) {
-            collect_github(&options, &context)
-                .await
-                .map(|entries| entries.into_activity_entries())
+            let (entries, omissions) = collect_github(&options, &context).await?;
+            Ok(CollectedBatch { entries: entries.into_activity_entries(), omissions })
         }
 
         fn collection_state(&self) -> Option<crate::provider::provider_adapter::CollectionState> {

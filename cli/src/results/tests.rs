@@ -136,7 +136,7 @@ fn each_connection_gets_its_own_result() {
                 git.connection.clone(),
                 Slot::Settled(Outcome::Collected(Stored {
                     key: CollectionKey::UNKEYED,
-                    entries: Vec::new().into(),
+                    batch: Default::default(),
                 })),
             ),
         ],

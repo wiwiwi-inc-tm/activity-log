@@ -4,7 +4,10 @@ use futures::future::BoxFuture;
 
 use crate::{
     cache::CachePolicy,
-    model::{ActivityEntry, CollectOptions, ConnectionId, Source, SupportedOs, WebFixAction},
+    model::{
+        ActivityEntry, CollectOptions, CollectedBatch, ConnectionId, Source, SupportedOs,
+        WebFixAction,
+    },
     provider::{
         CredentialSetup,
         connection::Instances,
@@ -90,7 +93,7 @@ pub trait ProviderAdapter: Send + Sync {
         &self,
         options: CollectOptions,
         context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>>;
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>>;
 
     /// Adds what is true now, not on the entries' days, to one connection's collected entries,
     /// such as change stacks. Runs after the day cache on every collection, so nothing it adds

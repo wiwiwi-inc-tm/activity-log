@@ -4,6 +4,7 @@ pub mod backend_error;
 pub mod backend_error_kind;
 pub mod calendar_feed_guide;
 pub mod calendar_feed_service;
+pub mod collect_mode;
 pub mod collect_options;
 pub mod collect_request;
 pub mod collection_failed_response;

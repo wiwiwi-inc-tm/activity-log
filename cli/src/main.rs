@@ -34,7 +34,7 @@ mod results;
 mod sources;
 
 use range::{RangePreset, day_range, parse_day, resolve_preset, today};
-use results::{connection_results, exit_status_help};
+use results::{connection_results, exit_status_help, warn_incomplete};
 use sources::{SourcesError, Terminal, list_lines, resolve_connection};
 
 /// Collects your activity, or manages the sources it is collected from.
@@ -564,7 +564,7 @@ async fn collect(args: &CollectArgs, config: Option<&Path>) -> Result<ExitCode> 
         .map(|runtime| runtime.info().clone())
         .collect::<Vec<_>>();
     let report = collect_runtimes(options, &runtimes).await;
-    let collected = report.project(options);
+    let mut collected = report.project(options);
     let results = connection_results(&providers, &report, &collected.summary);
     for result in &results {
         status.say(&result.line())?;
@@ -576,6 +576,7 @@ async fn collect(args: &CollectArgs, config: Option<&Path>) -> Result<ExitCode> 
         ))?;
     }
 
+    warn_incomplete(std::mem::take(&mut collected.log.meta.incomplete));
     let content = render_export(&collected.log, args.format, &Local).content;
     match &output {
         Output::File(path) => {

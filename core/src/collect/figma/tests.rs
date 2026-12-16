@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use crate::{
     cache::{CachePolicy, collect_with_day_cache_at},
     model::{
-        ActivityEntry, ConnectionId, IntoActivityEntries, LogLevel, ProviderProblem, RemoteIdentity,
+        ActivityEntry, CollectMode, ConnectionId, IntoActivityEntries, LogLevel, ProviderProblem,
+        RemoteIdentity,
     },
     provider::{
         remote_api::test_server::{Reply, TestServer},
@@ -17,6 +18,7 @@ use crate::{
 
 use super::*;
 use crate::provider::figma::api::EXTRA_VERSION_PAGES;
+use CollectMode::{Force, Normal};
 
 const START: &str = "2020-11-23T08:00:00Z";
 const END: &str = "2020-11-23T10:00:00Z";
@@ -86,6 +88,7 @@ async fn cached_team(
     dir: &Path,
     server: &TestServer,
     request: CollectOptions,
+    mode: CollectMode,
     now: DateTime<Utc>,
     calls: &RefCell<Vec<(CollectOptions, usize)>>,
 ) -> Result<Vec<ActivityEntry>> {
@@ -103,25 +106,27 @@ async fn cached_team(
         &dir.join("days.json"),
         &id,
         &request,
+        mode,
         policy,
         || now,
         |chunks| {
             let recent = prepare(chunks).fetches_recent_days().unwrap();
             let (api, config, run, tabs) = (&api, &config, &run, &tabs);
             move |span: CollectOptions| async move {
-                let mut entries =
+                let (entries, omissions) =
                     collect_files(&span, api, FigmaScope::of(config)?, MINE, run, tabs, recent)
-                        .await?
-                        .into_activity_entries();
+                        .await?;
+                let mut entries = entries.into_activity_entries();
                 calls.borrow_mut().push((span, server.requests().len()));
                 for entry in &mut entries {
                     entry.set_connection(&"design".into());
                 }
-                Ok(entries)
+                Ok(crate::model::CollectedBatch { entries, omissions })
             }
         },
     )
     .await
+    .map(|batch| batch.entries)
 }
 
 #[tokio::test]
@@ -136,7 +141,7 @@ async fn a_future_first_chunk_does_not_hide_a_new_file_on_a_recent_day() {
     let split = start + TimeDelta::days(2);
     let request = CollectOptions { start, end };
     let calls = RefCell::new(Vec::new());
-    let entries = cached_team(dir.path(), &server, request, now, &calls)
+    let entries = cached_team(dir.path(), &server, request, Normal, now, &calls)
         .await
         .unwrap();
     assert_eq!(
@@ -173,6 +178,7 @@ async fn a_future_first_chunk_does_not_hide_a_new_file_on_a_recent_day() {
         dir.path(),
         &server,
         request,
+        Normal,
         now + TimeDelta::seconds(1),
         &calls,
     )
@@ -182,6 +188,27 @@ async fn a_future_first_chunk_does_not_hide_a_new_file_on_a_recent_day() {
     assert_eq!(server.requests().len(), 4);
     assert_eq!(warm.len(), 1);
     assert_eq!(warm[0].id(), entries[0].id());
+
+    let refreshed = cached_team(
+        dir.path(),
+        &server,
+        request,
+        Force,
+        now + TimeDelta::seconds(2),
+        &calls,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refreshed[0].id(), entries[0].id());
+    assert_eq!(calls.borrow().len(), 2);
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.path() == "/v2/folders/200001/files")
+            .count(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -207,7 +234,7 @@ async fn warm_recent_days_between_misses_do_not_refresh_a_known_folder() {
         (range(-2, 1), 2),
         (range(-3, 3), 2),
     ] {
-        cached_team(dir.path(), &server, request, now, &calls)
+        cached_team(dir.path(), &server, request, Normal, now, &calls)
             .await
             .unwrap();
         assert_eq!(server.requests().len(), expected);
@@ -246,7 +273,7 @@ async fn a_paged_first_listing_keeps_the_book_and_leaves_the_range_retryable() {
         end: start + TimeDelta::days(94),
     };
     let calls = RefCell::new(Vec::new());
-    let error = cached_team(dir.path(), &server, request, now, &calls)
+    let error = cached_team(dir.path(), &server, request, Normal, now, &calls)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -259,9 +286,16 @@ async fn a_paged_first_listing_keeps_the_book_and_leaves_the_range_retryable() {
     assert_eq!(server.requests().len(), 1);
     assert_eq!(std::fs::read(&book).unwrap(), before);
     assert!(!dir.path().join("days.json").exists());
-    let retry = cached_team(dir.path(), &team_server(start), request, now, &calls)
-        .await
-        .unwrap();
+    let retry = cached_team(
+        dir.path(),
+        &team_server(start),
+        request,
+        Normal,
+        now,
+        &calls,
+    )
+    .await
+    .unwrap();
     assert_eq!(calls.borrow().len(), 2);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id(), "NewFile:version:13");
@@ -292,7 +326,7 @@ async fn two_connections_share_tabs_but_list_the_same_folder_for_their_own_accou
         seed_folder(&run).await;
         let server = team_server(start);
         let api = FigmaApi::at(&server.url, &config).unwrap();
-        let entries = collect_files(
+        let (entries, _) = collect_files(
             &request,
             &api,
             FigmaScope::of(&config).unwrap(),
@@ -394,7 +428,7 @@ async fn historical_ranges_discover_missing_teams_and_recent_runs_skip_unchanged
 
     let historical = options();
     assert_eq!(
-        fetch(&historical, &run, false).await.unwrap()[0].id,
+        fetch(&historical, &run, false).await.unwrap().0[0].id,
         "TeamFile:comment:50"
     );
     let historical_run = state.run(None, Some(&path));
@@ -402,13 +436,17 @@ async fn historical_ranges_discover_missing_teams_and_recent_runs_skip_unchanged
         fetch(&historical, &historical_run, false)
             .await
             .unwrap()
+            .0
             .len(),
         1
     );
 
     let recent_run = state.run(None, Some(&path));
-    assert!(fetch(&recent, &recent_run, true).await.unwrap().is_empty());
-    assert!(fetch(&recent, &recent_run, true).await.unwrap().is_empty());
+    for _ in 0..2 {
+        let (entries, omissions) = fetch(&recent, &recent_run, true).await.unwrap();
+        assert!(entries.is_empty());
+        assert!(omissions.0.is_empty());
+    }
     let requests = server.requests();
     let listing_paths: Vec<_> = requests
         .iter()
@@ -654,13 +692,14 @@ async fn a_duplicate_team_link_warns_and_lists_the_team_once() {
     let state = FigmaCollection::default();
     let id = ConnectionId::new(Source::Figma, "duplicate-team-link");
     let run = state.run(Some(&id), None);
-    let entries = diagnostics::in_connection(
+    let (entries, omissions) = diagnostics::in_connection(
         id.clone(),
         collect_files(&options(), &api, scope, MINE, &run, &tabs_for(&[]), false),
     )
     .await
     .unwrap();
     assert!(entries.is_empty());
+    assert!(omissions.0.is_empty());
     assert_eq!(server.requests().len(), 1);
     let warnings: Vec<_> = diagnostics::entries()
         .into_iter()
@@ -700,12 +739,16 @@ async fn invalid_team_file_keys_are_skipped_with_one_warning() {
     let state = FigmaCollection::default();
     let id = ConnectionId::new(Source::Figma, "invalid-team-file-keys");
     let run = state.run(Some(&id), None);
-    let entries = diagnostics::in_connection(
+    let (entries, omissions) = diagnostics::in_connection(
         id.clone(),
         collect_files(&options(), &api, scope, MINE, &run, &tabs_for(&[]), false),
     )
     .await
     .unwrap();
+    assert_eq!(
+        omissions.0[&options().start.date_naive()],
+        [IncompleteReason::Unreadable].into()
+    );
     assert_eq!(entries[0].id, "TeamFile:comment:50");
     let warnings: Vec<_> = diagnostics::entries()
         .into_iter()
@@ -780,7 +823,9 @@ async fn collect(server: &TestServer, files: &[&str]) -> Result<Vec<FigmaEntry>>
         outcome: local_tabs::Outcome::Absent,
         seen_at: Utc::now(),
     };
-    collect_files(&options(), &api, scope, MINE, &run, &tabs, false).await
+    collect_files(&options(), &api, scope, MINE, &run, &tabs, false)
+        .await
+        .map(|(entries, _)| entries)
 }
 
 fn reply(body: Value) -> Reply {
@@ -1141,7 +1186,7 @@ async fn discovered_denials_share_one_identity_check_and_one_warning() {
         let run = state.run(Some(&connection), None);
         let tabs = tabs_for(&["First", "Second", "Gone"]);
         for _ in 0..2 {
-            let entries = collect_files(
+            let (entries, omissions) = collect_files(
                 &options(),
                 &api,
                 FigmaScope::of(&config).unwrap(),
@@ -1153,6 +1198,10 @@ async fn discovered_denials_share_one_identity_check_and_one_warning() {
             .await
             .unwrap();
             assert!(entries.is_empty());
+            assert_eq!(
+                omissions.0[&options().start.date_naive()],
+                [IncompleteReason::AccessRestricted].into()
+            );
         }
         let requests = server.requests();
         assert_eq!(
@@ -1330,7 +1379,7 @@ async fn sightings_are_saved_before_a_request_and_contributions_before_returning
     let api = FigmaApi::at(&server.url, &config).unwrap();
     let state = FigmaCollection::default();
     let run = state.run(None, Some(&path));
-    let entries = collect_files(
+    let (entries, _) = collect_files(
         &options(),
         &api,
         FigmaScope::of(&config).unwrap(),
@@ -1426,6 +1475,7 @@ async fn run_starts_in(
     )
     .await
     .unwrap()
+    .0
     .into_iter()
     .map(|entry| match entry.activity {
         FigmaActivity::Edited {

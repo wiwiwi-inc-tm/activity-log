@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::CollectMode;
 use crate::provider::remote_api::{
     IdField, RemoteClient, identity_check, identity_from,
     test_server::{Reply, TestServer},
@@ -252,7 +253,15 @@ async fn fallback_stays_offline_after_expiry_even_for_cache_miss_or_bypass() {
         start: today,
         end: today + chrono::Duration::days(1),
     };
-    online.collect_in(dir.path(), options, None).await.unwrap();
+    let mut batch = CollectedBatch::default();
+    batch
+        .omissions
+        .record(&options, crate::model::IncompleteReason::PartialResponse);
+    world.batches.lock().unwrap().insert(jira(), batch.clone());
+    online
+        .collect_in(dir.path(), options, CollectMode::Normal, None)
+        .await
+        .unwrap();
     let path = dir.path().join(crate::cache::file_name(
         &jira(),
         online.cache_scope().unwrap(),
@@ -270,16 +279,28 @@ async fn fallback_stays_offline_after_expiry_even_for_cache_miss_or_bypass() {
     let calls = world.collected().len();
     let annotations = world.annotation_calls.load(Ordering::SeqCst);
     *world.cached.lock().unwrap() = Some(CachePolicy::api());
+    let warm = offline
+        .collect_in(dir.path(), options, CollectMode::Force, None)
+        .await
+        .unwrap();
+    assert_eq!(warm.omissions, batch.omissions);
     let gate = Semaphore::new(0);
     let read = async {
         gate.acquire().await.unwrap().forget();
-        offline.collect_in(dir.path(), options, None).await
+        offline
+            .collect_in(dir.path(), options, CollectMode::Force, None)
+            .await
     };
     tokio::pin!(read);
     assert!(futures::poll!(&mut read).is_pending());
     tokio::time::advance(Duration::from_secs(60)).await;
     gate.add_permits(1);
-    read.await.unwrap();
+    assert_eq!(read.await.unwrap().omissions, batch.omissions);
+    let normal = offline
+        .collect_in(dir.path(), options, CollectMode::Normal, None)
+        .await
+        .unwrap();
+    assert_eq!(normal.omissions, batch.omissions);
     offline.annotate(&mut []).await;
     let missing = CollectOptions {
         start: today - chrono::Duration::days(1),
@@ -288,7 +309,7 @@ async fn fallback_stays_offline_after_expiry_even_for_cache_miss_or_bypass() {
     for (policy, range) in [(Some(CachePolicy::api()), missing), (None, options)] {
         *world.cached.lock().unwrap() = policy;
         let err = offline
-            .collect_in(dir.path(), range, None)
+            .collect_in(dir.path(), range, CollectMode::Normal, None)
             .await
             .unwrap_err();
         assert_eq!(
@@ -303,7 +324,7 @@ async fn fallback_stays_offline_after_expiry_even_for_cache_miss_or_bypass() {
     std::fs::write(&path, &stale).unwrap();
     *world.cached.lock().unwrap() = Some(CachePolicy::api());
     let err = offline
-        .collect_in(dir.path(), options, None)
+        .collect_in(dir.path(), options, CollectMode::Normal, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -380,7 +401,7 @@ async fn a_warm_result_keeps_a_live_collection_throttle_visible_until_recovery()
             jira(),
             Slot::Settled(Outcome::Collected(Stored {
                 key,
-                entries: Arc::from([]),
+                batch: Default::default(),
             })),
         )],
     };
@@ -561,7 +582,12 @@ async fn recovery_evicts_a_before_b_fetches_and_only_writes_b_to_its_own_scope()
             let plans = plans
                 .into_iter()
                 .map(|(id, plan)| {
-                    let Plan::Collect { check, carried } = plan else {
+                    let Plan::Collect {
+                        mode,
+                        check,
+                        carried,
+                    } = plan
+                    else {
                         return (id, plan);
                     };
                     let signal = signal.clone();
@@ -577,7 +603,14 @@ async fn recovery_evicts_a_before_b_fetches_and_only_writes_b_to_its_own_scope()
                         Ok(checked)
                     }
                     .boxed();
-                    (id, Plan::Collect { check, carried })
+                    (
+                        id,
+                        Plan::Collect {
+                            mode,
+                            check,
+                            carried,
+                        },
+                    )
                 })
                 .collect();
             planned_collector()(options, plans, progress)
@@ -659,6 +692,13 @@ async fn recovery_evicts_a_before_b_fetches_and_only_writes_b_to_its_own_scope()
         Some(ProviderProblem::Throttled)
     );
     assert_eq!(shown(), [("101".into(), None)]);
+    host.collect_with_mode(options, CollectMode::Force);
+    settle(&mut spawned).await;
+    assert_eq!(shown(), [("101".into(), None)]);
+    assert_eq!(
+        host.providers_response().providers[0].problem,
+        Some(ProviderProblem::Throttled)
+    );
     assert_eq!(paths(), [user, data, project_a, user]);
     assert_eq!(fs::read(&a).unwrap(), original);
     assert_eq!(stores.lock().unwrap().as_slice(), std::slice::from_ref(&a));

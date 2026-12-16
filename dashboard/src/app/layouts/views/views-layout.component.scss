@@ -2,16 +2,20 @@
 // encapsulated rule would not reach them.
 //
 // One cell for the view: a calendar view that leaves stays in it, under the one that comes, while
-// they cross-fade (`styles.scss`, `navigation-motion.ts`). The collection status is an overlay
-// of the main content and takes no room.
+// they cross-fade (`styles.scss`, `navigation-motion.ts`). The second row only takes space
+// when the collection status shows a persistent warning.
 app-views-layout {
   flex: 1;
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   min-height: 0;
 
   > * {
     grid-area: 1 / 1;
+  }
+
+  > app-collection-status {
+    grid-row: 2;
   }
 
   > router-outlet {

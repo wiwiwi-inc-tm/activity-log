@@ -4,8 +4,9 @@ import { mockIPC } from '@tauri-apps/api/mocks'
 import { clearTauriMocks } from '../../testing/tauri-mocks'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  collectingLog,
   exportRequest,
+  incompleteAnswer,
+  incompleteLog,
   MockBackendTransport,
   updateInfoOf,
   updateOffer,
@@ -48,13 +49,30 @@ describe('TauriBackendTransport', () => {
     expect(invocations).toEqual([{ command: 'get_logs', args: {} }])
   })
 
-  it('passes the request as { request }', async () => {
-    const invocations = mockInvoke(() => collectingLog)
-    const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z' }
+  it.each([{}, { mode: 'force' }] as const)(
+    'passes the request as { request } (%j)',
+    async policy => {
+      const invocations = mockInvoke(() => incompleteAnswer)
+      const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z', ...policy }
 
-    await setup().call(BackendOperations.collect, request)
+      await expect(setup().call(BackendOperations.collect, request)).resolves.toEqual(
+        incompleteAnswer
+      )
 
-    expect(invocations).toEqual([{ command: 'collect', args: { request } }])
+      expect(invocations).toStrictEqual([{ command: 'collect', args: { request } }])
+    }
+  )
+
+  it('rejects malformed incomplete results before returning a Collect answer', async () => {
+    mockInvoke(() => ({
+      ...incompleteAnswer,
+      meta: { ...incompleteAnswer.meta, incomplete: null },
+    }))
+
+    const { start, end } = incompleteAnswer.meta
+    await expect(setup().call(BackendOperations.collect, { start, end })).rejects.toMatchObject({
+      kind: 'internal',
+    })
   })
 
   it('invokes the desktop-only commands', async () => {
@@ -394,6 +412,24 @@ describe('TauriBackendTransport', () => {
         ['activity', 'a', 4],
         ['providers', 'a', 5],
       ])
+    })
+
+    it('delivers incomplete activity at handshake and rejects malformed evidence in an event', async () => {
+      const host = new MockBackendTransport()
+      host.activityResponse = incompleteLog
+      const pair = host.runtimeState()
+      mockIPC(command => (command === 'get_runtime_state' ? pair : null), {
+        shouldMockEvents: true,
+      })
+      const { handlers, seen } = recording()
+      const state = vi.fn()
+
+      setup().openRuntimeStream({ ...handlers, state })
+      await vi.waitFor(() => expect(state).toHaveBeenCalledWith(pair))
+      const log = { ...incompleteLog, meta: { ...incompleteLog.meta, incomplete: null } }
+      await emit('activity', { ...pair.activity, state: { kind: 'ready', log } })
+
+      expect(seen).toEqual([['lost', expect.objectContaining({ kind: 'internal' })]])
     })
 
     it('ends with the read’s failure and delivers nothing after it', async () => {

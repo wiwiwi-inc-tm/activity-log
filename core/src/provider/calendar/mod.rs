@@ -1,8 +1,8 @@
 //! Calendars published as ICS feeds: Outlook, Google, iCloud and others, or a local `.ics`.
 
 use crate::{
-    collect::calendar::{check_feed, collect_calendar},
-    model::{IntoActivityEntries, Source, SupportedOs, WebFixAction},
+    collect::calendar::{check_feed, collect_with_omissions},
+    model::{CollectedBatch, IntoActivityEntries, Source, SupportedOs, WebFixAction},
     provider::{
         connection::Instances, fix_action::calendar::field_help,
         provider_check_result::ProviderCheckResult, provider_config::ProviderConfigKey,
@@ -26,8 +26,8 @@ crate::provider! {
 
         async fn collect(&self, options, context) {
             let config = context.config::<CalendarConfig>()?;
-            let entries = collect_calendar(&config.ics_url, &options).await?;
-            Ok(entries.into_activity_entries())
+            let (entries, omissions) = collect_with_omissions(&config.ics_url, &options).await?;
+            Ok(CollectedBatch { entries: entries.into_activity_entries(), omissions })
         }
 
         fn description(&self) -> &'static str {

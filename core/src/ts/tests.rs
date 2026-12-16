@@ -50,6 +50,14 @@ fn the_maximize_button_payload_keeps_its_shape() {
 }
 
 #[test]
+fn incomplete_activity_is_optional_and_names_each_connections_reasons() {
+    let output = activity_typescript();
+    assert!(output.contains(r#"export type IncompleteReason = "partialResponse" | "accessRestricted" | "sourceLimit" | "unreadable";"#));
+    assert!(output.contains("export type IncompleteConnection = { connection: ConnectionId, reasons: Array<IncompleteReason>, };"));
+    assert!(output.contains("incomplete?: Array<IncompleteConnection>"));
+}
+
+#[test]
 fn provider_fix_actions_keep_the_generated_wire_shape() {
     use crate::model::{
         CalendarFeedGuide, CalendarFeedService, ConnectionId, LocalFixTarget, OpenLocalFixRequest,

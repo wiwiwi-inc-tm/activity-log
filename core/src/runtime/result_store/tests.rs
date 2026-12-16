@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use chrono::{TimeZone, Utc};
 
@@ -7,7 +10,7 @@ use crate::{
     aggregator::collect_activity_from_results,
     model::{
         ActivityEntry, ActivityLog, CalendarEntry, CollectOptions, ConnectionId, GitEntry,
-        GitLabEntry, GitLabType, MeetingWeight, Source,
+        GitLabEntry, GitLabType, IncompleteConnection, IncompleteReason, MeetingWeight, Source,
     },
     provider::connection::{Connection, ConnectionLocation, ConnectionValues},
     runtime::{
@@ -117,7 +120,7 @@ fn meeting(timestamp: &str) -> ActivityEntry {
 fn stored(keys: &KeyTable, id: &ConnectionId, entries: Vec<ActivityEntry>) -> Stored {
     Stored {
         key: keys.key(id).unwrap(),
-        entries: entries.into(),
+        batch: Arc::new(entries.into()),
     }
 }
 
@@ -169,18 +172,23 @@ fn pushes(log: &ActivityLog) -> Vec<String> {
     shown
 }
 
-/// The report of a run started from `seeds`: collected connections pending with what they
-/// carry, the others kept.
-fn started(seeds: Vec<(ConnectionId, Seed)>) -> ResultStore {
-    store(
-        seeds
-            .into_iter()
-            .map(|(id, seed)| match seed {
-                Seed::Collect { carried } => (id, Slot::Pending { carried }),
-                Seed::Keep(outcome) => (id, Slot::Kept(outcome)),
-            })
-            .collect(),
-    )
+/// Start a new run over the previous results with each refreshed connection pending.
+fn started(
+    previous: &ResultStore,
+    range: CollectOptions,
+    ids: &[ConnectionId],
+    scope: &Scope,
+    keys: &KeyTable,
+) -> ResultStore {
+    let slots = previous
+        .plan(range, &candidates(ids), scope, keys)
+        .into_iter()
+        .map(|(id, seed)| match seed {
+            Seed::Collect { carried } => (id, Slot::Pending { carried }),
+            Seed::Keep(outcome) => (id, Slot::Kept(outcome)),
+        })
+        .collect();
+    ResultStore::new(range, RunReport { slots })
 }
 
 #[test]
@@ -228,20 +236,15 @@ fn two_pushes_of_one_commit_survive_a_recheck_of_gitlab_and_of_git() {
     assert_eq!(before, ["folded push-a", "visible push-b"]);
 
     for kind in [Source::Gitlab, Source::Git] {
-        let running = started(ready.plan(
-            march(),
-            &candidates(&ids),
-            &kinds(std::slice::from_ref(&kind)),
-            &keys,
-        ));
+        let scope = kinds(std::slice::from_ref(&kind));
+        let running = started(&ready, march(), &ids, &scope, &keys);
         assert_eq!(pushes(&running.project()), before, "while {kind} collects");
 
         let collected_again = store(vec![
             (git(), collected(&keys, &git(), vec![commit("abc123")])),
             (gitlab(), collected(&keys, &gitlab(), both.clone())),
         ]);
-        let next =
-            started(collected_again.plan(march(), &candidates(&ids), &kinds(&[kind]), &keys));
+        let next = started(&collected_again, march(), &ids, &scope, &keys);
         assert_eq!(pushes(&next.project()), before);
     }
 }
@@ -258,7 +261,7 @@ fn a_run_started_over_a_pending_connection_carries_what_the_first_one_collected(
             vec![push("push-a", "abc123", "2026-03-10T11:00:00Z")],
         ),
     )]);
-    let b = started(a.plan(march(), &candidates(&ids), &Scope::All, &keys));
+    let b = started(&a, march(), &ids, &Scope::All, &keys);
 
     // A label edit keeps the key: C still carries A's entries.
     let mut renamed = connection(&gitlab(), "a");
@@ -277,7 +280,7 @@ fn a_run_started_over_a_pending_connection_carries_what_the_first_one_collected(
         panic!("expected C to carry A's entries, got {c:?}");
     };
     assert_eq!(carried.key, keys.key(&gitlab()).unwrap());
-    assert_eq!(carried.entries.len(), 1);
+    assert_eq!(carried.batch.entries.len(), 1);
 
     // A token edit gives a new key: nothing of A's is carried.
     keys.install(&[connection(&gitlab(), "b")]);
@@ -321,11 +324,13 @@ fn failed_skipped_and_empty_connections_show_and_carry_differently() {
         .map(|(id, seed)| match seed {
             Seed::Keep(Outcome::Failed { .. }) => format!("{id} kept failed"),
             Seed::Keep(Outcome::Collected(stored)) => {
-                format!("{id} kept {}", stored.entries.len())
+                format!("{id} kept {}", stored.batch.entries.len())
             }
             Seed::Collect { carried } => format!(
                 "{id} collected, carrying {}",
-                carried.as_ref().map_or(0, |stored| stored.entries.len())
+                carried
+                    .as_ref()
+                    .map_or(0, |stored| stored.batch.entries.len())
             ),
         })
         .collect::<Vec<_>>();
@@ -360,7 +365,7 @@ fn a_plan_follows_the_new_runtimes_connections() {
             calendar(),
             Slot::Settled(Outcome::Collected(Stored {
                 key: keys.key(&git()).unwrap(),
-                entries: vec![meeting("2026-03-09T08:00:00Z")].into(),
+                batch: Arc::new(vec![meeting("2026-03-09T08:00:00Z")].into()),
             })),
         ),
     ]);
@@ -414,11 +419,54 @@ fn another_range_carries_only_what_falls_inside_it() {
     else {
         panic!("expected a carry, got {plan:?}");
     };
-    assert_eq!(carried.entries.len(), 1);
+    assert_eq!(carried.batch.entries.len(), 1);
     assert_eq!(
-        carried.entries[0].timestamp().as_str(),
+        carried.batch.entries[0].timestamp().as_str(),
         "2026-03-20T08:00:00Z"
     );
+}
+
+#[test]
+fn empty_days_carry_only_the_reasons_in_the_new_range() {
+    use IncompleteReason::{AccessRestricted, PartialResponse, SourceLimit, Unreadable};
+
+    let ids = [jira(), gitlab()];
+    let keys = keys_of(&ids);
+    let mut partial = stored(&keys, &jira(), vec![]);
+    let omissions = &mut Arc::make_mut(&mut partial.batch).omissions;
+    let day = |day| Utc.with_ymd_and_hms(2026, 3, day, 0, 0, 0).unwrap();
+    omissions.record_day(day(1).date_naive(), AccessRestricted);
+    omissions.record_day(day(2).date_naive(), Unreadable);
+    omissions.record_day(day(3).date_naive(), PartialResponse);
+    omissions.record_day(day(3).date_naive(), Unreadable);
+    omissions.record_day(day(4).date_naive(), SourceLimit);
+    let ready = store(vec![
+        (jira(), Slot::Settled(Outcome::Collected(partial))),
+        (gitlab(), collected(&keys, &gitlab(), vec![])),
+    ]);
+    let range = CollectOptions {
+        start: day(2) + chrono::Duration::hours(23),
+        end: day(4),
+    };
+    let expected = [IncompleteConnection {
+        connection: jira(),
+        reasons: vec![PartialResponse, Unreadable],
+    }];
+    assert_eq!(ready.report.project(range).log.meta.incomplete, expected);
+    let running = started(&ready, range, &ids, &Scope::All, &keys);
+    let shown = running.project();
+    assert_eq!(shown.meta.pending, ids);
+    assert_eq!(shown.meta.incomplete, expected);
+    assert!(shown.entries.is_empty());
+    assert!(shown.summary.connections.is_empty());
+
+    // Changing the range again cannot restore evidence that was dropped.
+    let disjoint = CollectOptions {
+        start: day(4),
+        ..march()
+    };
+    let next = started(&running, disjoint, &ids, &Scope::All, &keys);
+    assert!(next.project().meta.incomplete.is_empty());
 }
 
 #[test]

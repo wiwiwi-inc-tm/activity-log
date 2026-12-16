@@ -66,7 +66,7 @@ pub(super) struct TabSnapshot {
 pub(super) struct ConnectionRun {
     scope: String,
     pub(super) book: Arc<FileBook>,
-    pub(super) team_listing: OnceCell<()>,
+    pub(super) team_listing: OnceCell<Option<DateTime<Utc>>>,
     account: OnceCell<Result<Option<RemoteIdentity>, ApiError>>,
     lost: Mutex<BTreeSet<FigmaFileKey>>,
 }

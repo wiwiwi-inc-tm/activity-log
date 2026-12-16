@@ -9,8 +9,9 @@ use futures::{
 use crate::{
     diagnostics,
     model::{
-        ActivityEntry, CollectOptions, ConnectionId, ConnectionStamp, IdentityEvidence, LogLevel,
-        ProviderInfo, ProviderProblem, ProviderStatus, Source, SupportedOs,
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, ConnectionStamp,
+        IdentityEvidence, LogLevel, ProviderInfo, ProviderProblem, ProviderStatus, Source,
+        SupportedOs,
     },
     utils::now_iso,
     vault::{
@@ -230,9 +231,10 @@ impl ProviderRuntime {
     pub async fn collect(
         &self,
         options: CollectOptions,
+        mode: CollectMode,
         state: Option<CollectionState>,
-    ) -> anyhow::Result<Vec<ActivityEntry>> {
-        self.collect_in(&crate::cache::cache_dir(), options, state)
+    ) -> anyhow::Result<CollectedBatch> {
+        self.collect_in(&crate::cache::cache_dir(), options, mode, state)
             .await
     }
 
@@ -241,8 +243,9 @@ impl ProviderRuntime {
         &self,
         cache_dir: &Path,
         options: CollectOptions,
+        mode: CollectMode,
         state: Option<CollectionState>,
-    ) -> anyhow::Result<Vec<ActivityEntry>> {
+    ) -> anyhow::Result<CollectedBatch> {
         // Collectors know no connection: their entries are stamped here, before the day cache
         // stores them, so none is stored or sent without one. A connection's name is a slug of
         // its label, never empty.
@@ -270,21 +273,29 @@ impl ProviderRuntime {
                     let context = context.clone();
                     async move {
                         self.allow_fetch()?;
-                        let mut entries = self.adapter.collect(span, context).await?;
-                        for entry in &mut entries {
+                        let mut batch = self.adapter.collect(span, context).await?;
+                        for entry in &mut batch.entries {
                             entry.set_connection(name);
                         }
-                        Ok(entries)
+                        Ok(batch)
                     }
                 }
             };
             match cache {
                 Some((policy, scope)) => {
+                    // A blocked refresh can still read fresh days for this account.
+                    let mode = match mode {
+                        CollectMode::Force if self.offline() || self.waiting() => {
+                            CollectMode::Normal
+                        }
+                        mode => mode,
+                    };
                     crate::cache::collect_with_day_cache(
                         cache_dir,
                         self.id(),
                         scope,
                         &options,
+                        mode,
                         policy,
                         prepare,
                     )
@@ -339,8 +350,8 @@ impl ProviderAdapter for Recorded {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
+        Box::pin(async { Ok(CollectedBatch::default()) })
     }
 }
 
