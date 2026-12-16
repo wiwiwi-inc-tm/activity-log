@@ -831,6 +831,8 @@ static CACHED_KEYS: &[ProviderConfigKey] = &[
     ProviderConfigKey::required("TOKEN", ProviderConfigValueType::Password),
 ];
 
+type FetchLog = std::sync::Mutex<Vec<(CollectOptions, bool)>>;
+
 /// A remote kind with the day cache, whose check names `identity` and whose collect counts
 /// its calls.
 struct CachedTestProvider {
@@ -877,6 +879,11 @@ impl ProviderAdapter for CachedTestProvider {
         context: ProviderContext,
     ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
         assert_eq!(context.identity(), &self.identity);
+        if let Some(log) = context.collection_state::<FetchLog>() {
+            log.lock()
+                .unwrap()
+                .push((options, context.fetches_recent_days().unwrap()));
+        }
         self.fetches.fetch_add(1, Ordering::SeqCst);
         // One entry three days into the span, as a collector makes it: not yet stamped.
         let entry = ActivityEntry::System(crate::model::SystemEntry {
@@ -938,6 +945,85 @@ async fn cached_runtime(
     .await;
     assert!(runtime.usable());
     (runtime, fetches)
+}
+
+#[tokio::test]
+async fn each_chunk_receives_the_decision_for_all_days_being_fetched() {
+    let dir = tempdir().unwrap();
+    let (runtime, _) =
+        cached_runtime("wide", "https://jira.example", "token-1", verified("alice")).await;
+    let log = Arc::new(FetchLog::default());
+    let start = chrono::Utc::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_utc();
+    let range = |first, end| CollectOptions {
+        start: start + chrono::TimeDelta::days(first),
+        end: start + chrono::TimeDelta::days(end),
+    };
+    runtime
+        .collect_in(dir.path(), range(-1, 94), Some(log.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [(range(2, 94), true), (range(-1, 2), true)]
+    );
+
+    // Extend on both sides, keeping yesterday and today warm.
+    log.lock().unwrap().clear();
+    runtime
+        .collect_in(dir.path(), range(-7, 95), Some(log.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [(range(94, 95), false), (range(-7, -1), false)]
+    );
+}
+
+#[tokio::test]
+async fn an_uncached_collection_prepares_the_original_instants() {
+    let dir = tempdir().unwrap();
+    let (runtime, _) = cached_runtime(
+        "direct",
+        "https://jira.example",
+        "token-1",
+        IdentityEvidence::None,
+    )
+    .await;
+    let log = Arc::new(FetchLog::default());
+    let request = last_week();
+    runtime
+        .collect_in(dir.path(), request, Some(log.clone()))
+        .await
+        .unwrap();
+    assert_eq!(*log.lock().unwrap(), [(request, true)]);
+    assert!(file_names(dir.path()).is_empty());
+}
+
+#[test]
+fn the_recent_day_window_uses_utc_midnight_and_an_exclusive_end() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+    let day = chrono::TimeDelta::days(1);
+    let tick = chrono::TimeDelta::nanoseconds(1);
+    let start = today.and_hms_opt(0, 0, 0).unwrap().and_utc();
+    for (from, to, expected) in [
+        (start - day - tick, start - day, false),
+        (start - day - tick, start - day + tick, true),
+        (start - day, start, true),
+        (start, start + day, true),
+        (start + day, start + day + tick, false),
+    ] {
+        let request = CollectOptions {
+            start: from,
+            end: to,
+        };
+        let prepare = ProviderContext::default().prepare_collection(None, request, today);
+        let context = prepare(&[request.utc_days()]);
+        assert_eq!(context.fetches_recent_days(), Some(expected), "{request:?}");
+    }
 }
 
 fn last_week() -> CollectOptions {
