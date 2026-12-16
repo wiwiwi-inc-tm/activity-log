@@ -64,6 +64,7 @@ function headerControls(): Box[] {
     ['.range-toggle', 'calendar'],
     ['.range-sep', 'arrow'],
     ['.btn-collect', 'Collect'],
+    ['.btn-refresh', 'Refresh'],
     ['.header-actions button', 'action'],
   ]
   return named
@@ -125,6 +126,9 @@ describe('the shell in a browser', () => {
         await openApp(`/timeline?${RANGE}`)
         await frames()
 
+        expect(
+          document.querySelector('.btn-refresh')?.getBoundingClientRect().width
+        ).toBeGreaterThanOrEqual(40)
         expect(collisions()).toEqual([])
       })
     }
@@ -219,6 +223,40 @@ describe('the shell in a browser', () => {
     expect(fieldSizes()).toEqual(['14px', '14px', '14.5px'])
   })
 
+  it('refreshes only the visible range by keyboard and locks both actions while waiting', async () => {
+    await page.viewport(320, 640)
+    const url = '/timeline?from=2026-05-01&to=2026-05-18'
+    const { backend, router } = await openApp(url)
+    const collect = document.querySelector<HTMLButtonElement>('.btn-collect')!
+    const refresh = document.querySelector<HTMLButtonElement>('.btn-refresh')!
+    collect.focus()
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement).toBe(refresh)
+    expect(refresh.getAttribute('aria-label')).toBe('Refresh visible range')
+
+    let release = (): void => undefined
+    backend.collectGate = new Promise(resolve => (release = resolve))
+    const before = backend.requests.length
+    try {
+      await userEvent.keyboard('{Enter}')
+      await expect.poll(() => refresh.disabled).toBe(true)
+      expect(collect.disabled).toBe(true)
+      expect(collect.getAttribute('aria-busy')).toBe('true')
+      expect(
+        document.querySelector('app-collection-status [role="status"]')?.textContent
+      ).toContain('Collecting activity')
+      expect(collisions()).toEqual([])
+      refresh.click()
+      expect(backend.requests.slice(before)).toStrictEqual([
+        { ...localDayRange('2026-05-01', '2026-05-18'), mode: 'force' },
+      ])
+    } finally {
+      release()
+    }
+    await expect.poll(() => refresh.disabled).toBe(false)
+    expect(router.url).toBe(url)
+  })
+
   it('keeps incomplete activity clear of the timeline and both Collect controls on a phone', async () => {
     await page.viewport(320, 640)
     const backend = new MockBackendTransport()
@@ -240,7 +278,8 @@ describe('the shell in a browser', () => {
     expect(bounds.bottom).toBeLessThanOrEqual(navigation.top)
     expect(navigation.bottom).toBeLessThanOrEqual(innerHeight)
     expect(warning.scrollWidth).toBeLessThanOrEqual(warning.clientWidth)
-    for (const button of [range, collect]) {
+    const refresh = document.querySelector<HTMLButtonElement>('.btn-refresh')!
+    for (const button of [range, collect, refresh]) {
       expect(button.disabled).toBe(false)
       expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(bounds.top)
     }

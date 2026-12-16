@@ -557,9 +557,11 @@ GitLab, GitHub, Jira, and Figma results are cached on disk by UTC calendar day u
 
 The dashboard and CLI warn when a source returns usable results with known gaps, even on a cache hit. The CLI writes the warning to standard error and keeps it out of exports. For a temporary partial response, collect again after 15 minutes or once any longer server wait ends. Shorter cache lifetimes still apply. Access restrictions, source limits and unreadable records keep the usual expiry.
 
-Older cached days have no information about gaps until they refresh normally. Older app versions may discard that information when rewriting the cache.
+Choose **Refresh** to fetch the visible date range again, including fresh cached days. This can restore activity after access changes. Server waits, source limits and Figma’s retry delays for missing files still apply. **Collect** and its shortcuts keep using fresh cached days.
 
-- **Minimal fetches:** Each collection serves fresh cached days and fetches only missing or stale days, newest first. Fresh days between two stale spans are not re-fetched. GitLab, GitHub, and Figma fetch up to **92 contiguous UTC days** at once and save each chunk as it finishes. Jira fetches each whole stale span because its API query has only a lower time bound.
+Older cached days have no information about gaps until they refresh. Older app versions may discard that information when rewriting the cache.
+
+- **Minimal fetches:** By default, a collection serves fresh cached days and fetches only missing or stale days, newest first. Fresh days between two stale spans are not re-fetched. GitLab, GitHub, and Figma fetch up to **92 contiguous UTC days** at once and save each chunk as it finishes. Jira fetches each whole stale span because its API query has only a lower time bound.
 - **Recent vs settled days:** A UTC day is **settled** once it was fetched at least **1 hour after that UTC day ended**; settled days stay fresh for **30 days** for GitHub and **7 days** for GitLab, Jira, and Figma. Any day fetched while still running or within 1 hour after it ended is **recent** and stays fresh for `CACHE_TTL_MINUTES` (default **5 minutes**). Days not refreshed for **60 days** are pruned.
 - **Account-scoped and private:** Each cache file is keyed by connection settings and the authenticated principal from the startup check (Jira `/myself`, GitLab and GitHub `/user`, and Figma `/v1/me`), so switching tokens to another account never serves the previous account's cache. Connections without a verified identity—or with a query or fragment in their URL—run uncached (URLs containing a username or password are rejected). Cache files are owner-only; if the cache directory cannot enforce privacy, Activity Log collects uncached and logs a warning once.
 - **Safe across processes:** The desktop app, API server, and CLI can share one cache directory. Each process fetches without holding a lock, then locks the file, merges only the days it fetched (keeping newer timestamps), and writes atomically.
@@ -637,6 +639,8 @@ Start the Rocket HTTP API alone with `cargo run --release -p api` (default port 
 | `POST /api/export`              | Body `{ "format", "start", "end", "timeZone", "entries" }` (up to 64 MiB). Returns `{ "fileName", "content" }`                 |
 | `GET /api/logs`                 | In-memory diagnostic log entries                                                                                               |
 | `DELETE /api/logs`              | Clear in-memory diagnostic logs (`204`)                                                                                        |
+
+`POST /api/collect` accepts an optional `"mode": "force"` to refresh the requested days. The default is `"normal"`. A forced request replaces an ordinary run of the same range. Both modes join a refresh already running for that range. A different range replaces the current run. If a reply is lost, check `GET /api/runtime-state` before requesting another collection.
 
 ### Live event stream (`GET /api/events`)
 

@@ -176,6 +176,7 @@ async fn cached(
         path,
         &ConnectionId::new(Source::Jira, "default"),
         &options,
+        crate::model::CollectMode::Normal,
         policy,
         || Utc.with_ymd_and_hms(2026, 3, 4, 12, 0, 0).unwrap(),
         |_| {

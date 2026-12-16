@@ -48,18 +48,21 @@ describe('HttpBackendTransport', () => {
     expect(req.cancelled).toBe(true)
   })
 
-  it('collects over POST /api/collect with the request as body', async () => {
-    const { transport, http } = setup()
-    const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z' }
+  it.each([{}, { mode: 'force' }] as const)(
+    'collects over POST /api/collect with the request as body (%j)',
+    async policy => {
+      const { transport, http } = setup()
+      const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z', ...policy }
 
-    const result = transport.call(BackendOperations.collect, request)
-    const req = http.expectOne('/api/collect')
-    expect(req.request.method).toBe('POST')
-    expect(req.request.body).toEqual(request)
-    req.flush(incompleteAnswer)
+      const result = transport.call(BackendOperations.collect, request)
+      const req = http.expectOne('/api/collect')
+      expect(req.request.method).toBe('POST')
+      expect(req.request.body).toStrictEqual(request)
+      req.flush(incompleteAnswer)
 
-    await expect(result).resolves.toEqual(incompleteAnswer)
-  })
+      await expect(result).resolves.toEqual(incompleteAnswer)
+    }
+  )
 
   it('rejects malformed incomplete results before returning a Collect answer', async () => {
     const { transport, http } = setup()

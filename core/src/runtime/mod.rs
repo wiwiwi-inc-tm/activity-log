@@ -70,7 +70,7 @@ pub fn answer_collect(
     host: &Host,
     request: &CollectRequest,
 ) -> Result<CollectAnswer, BackendError> {
-    let answered = host.collect(resolve_collect_options(request)?);
+    let answered = host.collect_with_mode(resolve_collect_options(request)?, request.mode);
     let activity = ShownActivity::of(answered.value).ok_or_else(BackendError::no_data)?;
     Ok(CollectAnswer {
         activity,

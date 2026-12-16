@@ -1,5 +1,5 @@
 use crate::{
-    model::{CollectRequest, RangeError},
+    model::{CollectMode, CollectRequest, RangeError},
     runtime::resolve_collect_options,
 };
 
@@ -7,6 +7,45 @@ fn request(start: &str, end: &str) -> CollectRequest {
     CollectRequest {
         start: start.to_string(),
         end: end.to_string(),
+        mode: CollectMode::Normal,
+    }
+}
+
+#[test]
+fn collect_mode_is_optional_strict_and_independent_of_the_range() {
+    use serde_json::{from_value, json, to_value};
+    let ordinary = request("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z");
+    let mut wire = to_value(&ordinary).unwrap();
+    assert!(wire.get("mode").is_none());
+    assert_eq!(
+        from_value::<CollectRequest>(wire.clone()).unwrap().mode,
+        CollectMode::Normal
+    );
+    for mode in [
+        json!(null),
+        json!("Force"),
+        json!(""),
+        json!(true),
+        json!(1),
+        json!({"force":null}),
+    ] {
+        wire["mode"] = mode;
+        assert!(from_value::<CollectRequest>(wire.clone()).is_err());
+    }
+    for (name, mode) in [
+        ("normal", CollectMode::Normal),
+        ("force", CollectMode::Force),
+    ] {
+        wire["mode"] = json!(name);
+        let parsed: CollectRequest = from_value(wire.clone()).unwrap();
+        assert_eq!(parsed.mode, mode);
+        assert_eq!(
+            resolve_collect_options(&parsed),
+            resolve_collect_options(&ordinary)
+        );
+        if mode == CollectMode::Force {
+            assert_eq!(to_value(parsed).unwrap(), wire);
+        }
     }
 }
 

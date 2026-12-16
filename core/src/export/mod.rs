@@ -66,8 +66,12 @@ pub fn render_export_request(request: ExportRequest) -> Result<ExportFile, Expor
     let tz = time_zone
         .parse::<Tz>()
         .map_err(|_| ExportError::UnknownZone(time_zone))?;
-    let options =
-        resolve_collect_options(&CollectRequest { start, end }).map_err(ExportError::Range)?;
+    let options = resolve_collect_options(&CollectRequest {
+        start,
+        end,
+        mode: Default::default(),
+    })
+    .map_err(ExportError::Range)?;
     let log = ActivityLog {
         meta: ActivityLogMeta {
             generated: now_iso(),

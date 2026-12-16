@@ -16,8 +16,8 @@ use crate::{
     },
     diagnostics,
     model::{
-        ActivityEntry, CollectOptions, CollectedBatch, ConnectionId, GitEntry, IdentityEvidence,
-        IncompleteReason, ProviderProblem, RemoteIdentity, Source, SupportedOs,
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, GitEntry,
+        IdentityEvidence, IncompleteReason, ProviderProblem, RemoteIdentity, Source, SupportedOs,
     },
     provider::{
         connection::{Connection, ConnectionLocation, ConnectionValues},
@@ -967,7 +967,12 @@ async fn each_chunk_receives_the_decision_for_all_days_being_fetched() {
         end: start + chrono::TimeDelta::days(end),
     };
     runtime
-        .collect_in(dir.path(), range(-1, 94), Some(log.clone()))
+        .collect_in(
+            dir.path(),
+            range(-1, 94),
+            CollectMode::Normal,
+            Some(log.clone()),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -978,7 +983,12 @@ async fn each_chunk_receives_the_decision_for_all_days_being_fetched() {
     // Extend on both sides, keeping yesterday and today warm.
     log.lock().unwrap().clear();
     runtime
-        .collect_in(dir.path(), range(-7, 95), Some(log.clone()))
+        .collect_in(
+            dir.path(),
+            range(-7, 95),
+            CollectMode::Normal,
+            Some(log.clone()),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1000,7 +1010,7 @@ async fn an_uncached_collection_prepares_the_original_instants() {
     let log = Arc::new(FetchLog::default());
     let request = last_week();
     runtime
-        .collect_in(dir.path(), request, Some(log.clone()))
+        .collect_in(dir.path(), request, CollectMode::Normal, Some(log.clone()))
         .await
         .unwrap();
     assert_eq!(*log.lock().unwrap(), [(request, true)]);
@@ -1055,7 +1065,10 @@ async fn collectors_receive_the_startup_checks_identity_evidence() {
         let (runtime, fetches) =
             cached_runtime("work", "https://jira.example", "token-1", identity).await;
         let request = last_week();
-        let batch = runtime.collect_in(dir.path(), request, None).await.unwrap();
+        let batch = runtime
+            .collect_in(dir.path(), request, CollectMode::Normal, None)
+            .await
+            .unwrap();
         assert!(fetches.load(Ordering::SeqCst) > 0);
         assert_eq!(
             batch.omissions.0[&request.start.date_naive()],
@@ -1146,7 +1159,7 @@ async fn two_tokens_of_one_principal_share_a_cache_file_and_two_principals_do_no
     ] {
         let (runtime, _) = cached_runtime("default", url, token, identity).await;
         runtime
-            .collect_in(dir.path(), last_week(), None)
+            .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
             .await
             .unwrap();
     }
@@ -1160,7 +1173,7 @@ async fn two_tokens_of_one_principal_share_a_cache_file_and_two_principals_do_no
     // The second token of alice found her days and fetched nothing.
     let (again, fetches) = cached_runtime("default", url, "token-2", verified("alice")).await;
     again
-        .collect_in(dir.path(), last_week(), None)
+        .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
         .await
         .unwrap();
     assert_eq!(fetches.load(Ordering::SeqCst), 0);
@@ -1175,7 +1188,7 @@ async fn entries_are_stamped_before_the_cache_stores_them() {
         cached_runtime("work", "https://jira.example", "token-1", verified("alice")).await;
 
     let entries = runtime
-        .collect_in(dir.path(), last_week(), None)
+        .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
         .await
         .unwrap()
         .entries;
@@ -1213,11 +1226,11 @@ async fn uncached_connections_touch_no_file_and_log_no_credential() {
         let (runtime, fetches) = cached_runtime(name, url, "token-1", identity).await;
 
         runtime
-            .collect_in(dir.path(), last_week(), None)
+            .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
             .await
             .unwrap();
         runtime
-            .collect_in(dir.path(), last_week(), None)
+            .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
             .await
             .unwrap();
 

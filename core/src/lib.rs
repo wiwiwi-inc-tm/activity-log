@@ -25,7 +25,8 @@ use std::{collections::BTreeMap, future::Future, sync::Arc};
 use aggregator::make_ids_unique;
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use model::{
-    ActivityEntry, CollectOptions, CollectedActivity, CollectedBatch, ConnectionId, Source,
+    ActivityEntry, CollectMode, CollectOptions, CollectedActivity, CollectedBatch, ConnectionId,
+    Source,
 };
 use provider::{
     ProviderRuntime,
@@ -95,6 +96,7 @@ where
             (
                 id,
                 Plan::Collect {
+                    mode: CollectMode::Normal,
                     check,
                     carried: None,
                 },
@@ -104,7 +106,7 @@ where
 }
 
 enum Step {
-    Checked(usize, Result<Box<Checked>, Superseded>),
+    Checked(usize, CollectMode, Result<Box<Checked>, Superseded>),
     Collected(usize, Result<CollectedBatch, CollectFailure>),
 }
 
@@ -156,11 +158,15 @@ pub async fn collect_planned(
     let mut steps = FuturesUnordered::<BoxFuture<'static, Step>>::new();
     for (index, plan) in plans.into_iter().enumerate() {
         match plan {
-            Plan::Collect { check, carried } => {
+            Plan::Collect {
+                mode,
+                check,
+                carried,
+            } => {
                 slots.push(Slot::Pending(carried));
                 steps.push(
                     check
-                        .map(move |checked| Step::Checked(index, checked.map(Box::new)))
+                        .map(move |checked| Step::Checked(index, mode, checked.map(Box::new)))
                         .boxed(),
                 );
             }
@@ -171,7 +177,7 @@ pub async fn collect_planned(
 
     while let Some(step) = steps.next().await {
         let index = match step {
-            Step::Checked(index, Ok(checked)) if checked.runtime.usable() => {
+            Step::Checked(index, mode, Ok(checked)) if checked.runtime.usable() => {
                 let Checked { runtime, key } = *checked;
                 keys[index] = key;
                 // Collectors can assume they are called only for supported and configured
@@ -183,10 +189,12 @@ pub async fn collect_planned(
                         state: runtime.adapter().collection_state(),
                         finished: Vec::new(),
                     });
-                steps.push(collect_connection(index, runtime, options, kind.state.clone()).boxed());
+                steps.push(
+                    collect_connection(index, runtime, options, mode, kind.state.clone()).boxed(),
+                );
                 continue;
             }
-            Step::Checked(index, _) => {
+            Step::Checked(index, _, _) => {
                 slots[index] = Slot::Skipped;
                 index
             }
@@ -224,15 +232,16 @@ async fn collect_connection(
     index: usize,
     runtime: ProviderRuntime,
     options: CollectOptions,
+    mode: CollectMode,
     state: Option<CollectionState>,
 ) -> Step {
     let started = std::time::Instant::now();
-    let result = match tokio::time::timeout(COLLECT_TIMEOUT, runtime.collect(options, state)).await
-    {
-        Ok(Ok(batch)) => Ok(batch),
-        Ok(Err(err)) => Err(CollectFailure::of(&err)),
-        Err(_) => Err(CollectFailure::timed_out(COLLECT_TIMEOUT)),
-    };
+    let result =
+        match tokio::time::timeout(COLLECT_TIMEOUT, runtime.collect(options, mode, state)).await {
+            Ok(Ok(batch)) => Ok(batch),
+            Ok(Err(err)) => Err(CollectFailure::of(&err)),
+            Err(_) => Err(CollectFailure::timed_out(COLLECT_TIMEOUT)),
+        };
     let elapsed = started.elapsed().as_millis();
     match &result {
         _ if runtime.superseded() => {
