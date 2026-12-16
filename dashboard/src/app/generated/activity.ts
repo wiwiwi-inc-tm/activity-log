@@ -591,7 +591,7 @@ export type UpdateDelivery = "inPlace" | "systemPackage";
 
 export type UpdatesOff = "devProfile" | "notBundled";
 
-export type UpdateFailure = "offline" | "unavailable" | "badSignature" | "notWritable" | "packageManagerRefused" | "failed";
+export type UpdateFailure = "offline" | "unavailable" | "badSignature" | "notWritable" | "packageManagerRefused" | "installUncertain" | "failed";
 
 export type UpdateRequest = { version: string, };
 

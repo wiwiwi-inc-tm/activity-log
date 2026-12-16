@@ -1,6 +1,6 @@
 /// <reference types="@vitest/browser-playwright" />
 // The sidebar's foot in a real browser (`ng test --configuration layout`, Chromium): the update
-// on offer sits at the end of the help's row on wide screens and between the help and Settings
+// on offer sits beside Settings on wide screens and below it
 // in the rail, nothing over anything else and nothing cut by the sidebar. Only a layout engine
 // can tell.
 import { afterEach, describe, expect, it } from 'vitest'
@@ -64,18 +64,18 @@ describe('the sidebar’s update in a browser', () => {
     localStorage.clear()
   })
 
-  it('sits at the end of the help’s row on a desktop, beside it and inside the sidebar', async () => {
+  it('sits beside Settings and inside the sidebar', async () => {
     await openWithUpdate(DESKTOP)
     const sidebar = box('.sidebar')
     const help = box('.help-button')
     const update = box('.update-button')
     const settings = box('.settings-button')
 
-    expect(update.width).toBeGreaterThanOrEqual(36)
+    expect(box('.update-button mat-icon').width).toBe(20)
+    expect(update.left).toBeGreaterThanOrEqual(settings.right)
     expect(
-      Math.abs(update.top + update.height / 2 - (help.top + help.height / 2))
+      Math.abs(update.top + update.height / 2 - (settings.top + settings.height / 2))
     ).toBeLessThanOrEqual(1)
-    expect(update.left).toBeGreaterThanOrEqual(help.right)
     expect(overlaps(update, help)).toBe(false)
     expect(overlaps(update, settings)).toBe(false)
     expect(within(update, sidebar)).toBe(true)
@@ -86,7 +86,7 @@ describe('the sidebar’s update in a browser', () => {
   })
 
   it.each(['mac', 'other'] as const)(
-    'leaves the help’s label clear of its resting Shift tag beside the update (%s)',
+    'leaves the help’s label clear of its resting Shift tag (%s)',
     async os => {
       await openWithUpdate(DESKTOP, os)
       const label = document.querySelector('.help-label')
@@ -148,7 +148,7 @@ describe('the sidebar’s update in a browser', () => {
     expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth)
   })
 
-  it('is an icon row between the help and Settings in the rail, inside the rail', async () => {
+  it('is an icon row below Settings in the rail, inside the rail', async () => {
     await openWithUpdate(RAIL)
     expect(document.querySelector('.sidebar')?.classList.contains('is-rail')).toBe(true)
     const rail = box('.sidebar')
@@ -157,7 +157,7 @@ describe('the sidebar’s update in a browser', () => {
     const settings = box('.settings-button')
 
     expect(update.top).toBeGreaterThanOrEqual(help.bottom)
-    expect(settings.top).toBeGreaterThanOrEqual(update.bottom)
+    expect(update.top).toBeGreaterThanOrEqual(settings.bottom)
     const centre = (rect: DOMRect): number => rect.left + rect.width / 2
     expect(Math.abs(centre(update) - centre(help))).toBeLessThanOrEqual(1)
     expect(update.height).toBeGreaterThanOrEqual(44)

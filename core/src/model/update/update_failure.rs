@@ -13,5 +13,7 @@ pub enum UpdateFailure {
     BadSignature,
     NotWritable,
     PackageManagerRefused,
+    /// The installer may still be running. This process cannot start another update.
+    InstallUncertain,
     Failed,
 }

@@ -222,7 +222,7 @@ impl Fixture {
     async fn new(
         delivery: Result<UpdateDelivery, UpdatesOff>,
         transport: Transport,
-        refuse: fn() -> Error,
+        refuse: impl Fn() -> Error + Send + Sync + 'static,
     ) -> Self {
         let server = TestServer::start().await;
         let key = KeyPair::generate_unencrypted_keypair().unwrap();
@@ -415,11 +415,11 @@ impl Fixture {
 
     /// The poll reads `Utc::now()`, which paused Tokio time does not move.
     fn last_checked_ago(&self, age: Duration) {
-        self.updates.snapshot.lock().unwrap().last_check =
-            Some((Utc::now() - chrono::Duration::from_std(age).unwrap()).into());
+        self.updates.snapshot().last_check.as_mut().unwrap().at =
+            (Utc::now() - chrono::Duration::from_std(age).unwrap()).into();
     }
 
-    /// The next hourly poll, a day after the last check: it starts a check at once, so a
+    /// The next poll, a day after the last check: it starts a check at once, so a
     /// longer interval fails here rather than at the held clock's limit.
     async fn poll_overdue(&self) {
         let before = self.updates.info().revision;
@@ -595,7 +595,7 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
     let state = fixture.settled().await;
     assert!(matches!(state, UpdateState::Available { offer } if offer.version == "1.5.0"));
 
-    // A failed check moves `last_check` too, so it does not repeat every hour.
+    // The host answered 503. Only a typed offline failure gets an hourly retry.
     fixture.server.route("/latest.json", Reply::status(503));
     fixture.poll_overdue().await;
     let state = fixture.settled().await;
@@ -605,7 +605,7 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
     );
     let shown = fixture.updates.info();
     let checks = fixture.server.count("/latest.json");
-    advance(CHECK_POLL).await;
+    advance(Duration::from_secs(60 * 60)).await;
     run_woken_tasks().await;
     assert_eq!(fixture.updates.info(), shown);
     assert_eq!(fixture.server.count("/latest.json"), checks);
@@ -619,6 +619,152 @@ async fn the_daily_check_replaces_a_shown_or_failed_offer() {
             checked_at: Some(_)
         }
     ));
+    task.abort();
+    clock.release().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn offline_retries_an_hour_after_each_completion_then_returns_to_daily() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::installed_here().await;
+    let clock = HeldClock::hold();
+    let arrived = Arc::new(Notify::new());
+    fixture.server.route("/latest.json", Reply::stall(&arrived));
+    let task = tokio::spawn(
+        fixture
+            .updates
+            .clone()
+            .schedule(fixture.app.handle().clone(), Instant::now() + FIRST_CHECK),
+    );
+    advance(FIRST_CHECK).await;
+    for count in 1..=2 {
+        timeout(TEST_WAIT, arrived.notified()).await.unwrap();
+        advance(Duration::from_secs(61)).await;
+        assert_eq!(
+            failed(&fixture.settled().await),
+            Some((UpdateFailure::Offline, None))
+        );
+        let before = fixture.updates.info();
+        advance(Duration::from_secs(59 * 60)).await;
+        run_woken_tasks().await;
+        assert_eq!(fixture.updates.info(), before);
+        assert_eq!(fixture.server.count("/latest.json"), count);
+        if count == 2 {
+            fixture.serve_next();
+        }
+        advance(Duration::from_secs(60)).await;
+    }
+    assert!(matches!(
+        fixture.settled().await,
+        UpdateState::Available { .. }
+    ));
+    assert_eq!(fixture.server.count("/latest.json"), 3);
+
+    // Correct UTC backwards. Monotonic time still makes the next check due at 24 h.
+    fixture.updates.snapshot().last_check.as_mut().unwrap().at =
+        (Utc::now() + chrono::Duration::days(2)).into();
+    let before = fixture.updates.info();
+    advance(Duration::from_secs(24 * 3600 - 60)).await;
+    run_woken_tasks().await;
+    assert_eq!(fixture.updates.info(), before);
+    advance(Duration::from_secs(60)).await;
+    assert!(matches!(
+        fixture.settled().await,
+        UpdateState::Available { .. }
+    ));
+    assert_eq!(fixture.server.count("/latest.json"), 4);
+    task.abort();
+    clock.release().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn suspend_past_an_offline_deadline_checks_once_without_advancing_an_hour() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::installed_here().await;
+    let clock = HeldClock::hold();
+    let arrived = Arc::new(Notify::new());
+    fixture.server.route("/latest.json", Reply::stall(&arrived));
+    let app = fixture.app.handle().clone();
+    fixture.updates.check(&app).unwrap();
+    timeout(TEST_WAIT, arrived.notified()).await.unwrap();
+    advance(Duration::from_secs(61)).await;
+    assert_eq!(
+        failed(&fixture.settled().await),
+        Some((UpdateFailure::Offline, None))
+    );
+    fixture.serve_next();
+    fixture.last_checked_ago(Duration::from_secs(3601));
+    let first = Instant::now() + Duration::from_secs(60);
+    let task = tokio::spawn(fixture.updates.clone().schedule(app.clone(), first));
+    advance(Duration::from_secs(60)).await;
+    assert!(matches!(
+        fixture.settled().await,
+        UpdateState::Available { .. }
+    ));
+    let shown = fixture.updates.info();
+    for _ in 0..3 {
+        fixture.updates.poll(&app);
+    }
+    assert_eq!(fixture.updates.info(), shown);
+    assert_eq!(fixture.server.count("/latest.json"), 2);
+    task.abort();
+    clock.release().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn manual_completion_resets_startup_and_overdue_polls_reserve_once() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::installed_here().await;
+    let clock = HeldClock::hold();
+    let app = fixture.app.handle().clone();
+    fixture.serve_next();
+    let task = tokio::spawn(
+        fixture
+            .updates
+            .clone()
+            .schedule(app.clone(), Instant::now() + FIRST_CHECK),
+    );
+    fixture.updates.check(&app).unwrap();
+    fixture.settled().await;
+    let shown = fixture.updates.info();
+    advance(FIRST_CHECK).await;
+    run_woken_tasks().await;
+    assert_eq!(fixture.updates.info(), shown);
+
+    // Suspend past several UTC deadlines with only one monotonic poll elapsed.
+    fixture.last_checked_ago(Duration::from_secs(7 * 24 * 3600));
+    let gate = Arc::new(Notify::new());
+    fixture
+        .server
+        .route("/latest.json", Reply::status(204).after(&gate));
+    advance(Duration::from_secs(60)).await;
+    run_woken_tasks().await;
+    assert!(matches!(
+        fixture.updates.check(&app),
+        Err(UpdateCommandError::Busy)
+    ));
+    for _ in 0..3 {
+        assert_eq!(fixture.updates.poll(&app), Duration::from_secs(60));
+    }
+    gate.notify_one();
+    assert!(matches!(
+        fixture.settled().await,
+        UpdateState::Idle {
+            checked_at: Some(_)
+        }
+    ));
+    assert_eq!(fixture.server.count("/latest.json"), 2);
+    fixture.updates.poll(&app);
+    assert_eq!(fixture.updates.info().revision, shown.revision + 2);
+
+    fixture.backdate_last_check();
+    fixture.server.route("/latest.json", Reply::status(204));
+    fixture.updates.check(&app).unwrap();
+    fixture.updates.poll(&app);
+    fixture.settled().await;
+    fixture.updates.poll(&app);
+    assert_eq!(fixture.updates.info().revision, shown.revision + 4);
+    assert_eq!(fixture.server.count("/latest.json"), 3);
     task.abort();
     clock.release().await;
 }
@@ -1006,6 +1152,282 @@ async fn failures_map_by_variant_and_transport_kind() {
     ] {
         assert_eq!(failure_of(&error), failure, "{error:?}");
     }
+}
+
+#[test]
+fn installer_admission_depends_on_delivery_and_failure_evidence() {
+    use UpdateFailure::{
+        BadSignature, Failed, InstallUncertain, NotWritable, PackageManagerRefused,
+    };
+    for (error, in_place, package) in [
+        (
+            Error::Minisign(minisign_verify::Error::InvalidSignature),
+            BadSignature,
+            BadSignature,
+        ),
+        (
+            Error::Base64(base64::DecodeError::InvalidLength(1)),
+            BadSignature,
+            BadSignature,
+        ),
+        (
+            Error::SignatureUtf8("invalid".into()),
+            BadSignature,
+            BadSignature,
+        ),
+        (Error::MissingSignedVersion, BadSignature, BadSignature),
+        (
+            Error::SignedVersionMismatch {
+                signed: INSTALLED.into(),
+                announced: NEXT.into(),
+            },
+            BadSignature,
+            BadSignature,
+        ),
+        (Error::TempDirNotOnSameMountPoint, NotWritable, NotWritable),
+        (Error::TempDirNotFound, Failed, Failed),
+        (Error::BinaryNotFoundInArchive, Failed, Failed),
+        (Error::InvalidUpdaterFormat, Failed, Failed),
+        (
+            Error::PreviousAppNotRestored(PathBuf::from("old.app")),
+            Failed,
+            Failed,
+        ),
+        (
+            Error::PackageInstallFailed,
+            PackageManagerRefused,
+            PackageManagerRefused,
+        ),
+        (
+            Error::AuthenticationFailed,
+            PackageManagerRefused,
+            PackageManagerRefused,
+        ),
+        (
+            Error::DebInstallFailed,
+            PackageManagerRefused,
+            PackageManagerRefused,
+        ),
+        (io_error(), Failed, InstallUncertain),
+        (
+            Error::Io(std::io::ErrorKind::BrokenPipe.into()),
+            Failed,
+            InstallUncertain,
+        ),
+        (
+            Error::Io(std::io::ErrorKind::NotFound.into()),
+            Failed,
+            InstallUncertain,
+        ),
+        (
+            Error::Io(std::io::ErrorKind::ReadOnlyFilesystem.into()),
+            NotWritable,
+            InstallUncertain,
+        ),
+        // An error outside the installer's known failure paths must not grant retry.
+        (Error::UnsupportedOs, InstallUncertain, InstallUncertain),
+    ] {
+        assert_eq!(
+            plugin::install_failure(UpdateDelivery::InPlace, &error),
+            in_place,
+            "{error:?}"
+        );
+        assert_eq!(
+            plugin::install_failure(UpdateDelivery::SystemPackage, &error),
+            package,
+            "{error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_preserved_previous_app_has_one_recovery_log_and_a_retryable_offer() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::new(Ok(UpdateDelivery::InPlace), Transport::LoopbackHttp, || {
+        Error::PreviousAppNotRestored(PathBuf::from("synthetic-previous.app"))
+    })
+    .await;
+    fixture.serve_next();
+    fixture.available().await;
+    fixture.ready(NEXT).await;
+    fixture.install(NEXT).await.unwrap();
+    assert_eq!(
+        failed(&fixture.settled().await),
+        Some((UpdateFailure::Failed, Some(NEXT)))
+    );
+    assert_eq!(
+        diagnostics::entries()
+            .iter()
+            .filter(|entry| entry.message.contains("synthetic-previous.app"))
+            .count(),
+        1
+    );
+    fixture.ready(NEXT).await;
+    assert_eq!(fixture.installs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn uncertainty_survives_replay_manual_checks_and_the_next_deadline() {
+    let _log = DIAGNOSTICS.lock().await;
+    for panic_after_entry in [true, false] {
+        let started = Arc::new(Notify::new());
+        let signal = started.clone();
+        let (release, held) = std::sync::mpsc::channel();
+        let held = Mutex::new(held);
+        let mut fixture = Fixture::new(
+            Ok(UpdateDelivery::SystemPackage),
+            Transport::LoopbackHttp,
+            move || {
+                signal.notify_one();
+                held.lock().unwrap().recv_timeout(TEST_WAIT).unwrap();
+                assert!(!panic_after_entry, "synthetic-private-panic");
+                Error::Io(std::io::ErrorKind::BrokenPipe.into())
+            },
+        )
+        .await;
+        fixture.serve_next();
+        fixture.available().await;
+        fixture.ready(NEXT).await;
+        // The user never sees this reply. A replay while the worker is blocked is refused.
+        fixture.install(NEXT).await.unwrap();
+        timeout(TEST_WAIT, started.notified()).await.unwrap();
+        assert_eq!(kind(fixture.install(NEXT).await), BackendErrorKind::Busy);
+        fixture.backdate_last_check();
+        fixture.updates.poll(fixture.app.handle());
+        assert!(matches!(
+            fixture.updates.info().state,
+            UpdateState::Installing { .. }
+        ));
+        release.send(()).unwrap();
+        assert_eq!(
+            failed(&fixture.settled().await),
+            Some((UpdateFailure::InstallUncertain, None))
+        );
+        let terminal = fixture.updates.info();
+        assert_eq!(kind(fixture.check().await), BackendErrorKind::Busy);
+        assert_eq!(kind(fixture.download(NEXT).await), BackendErrorKind::Busy);
+        assert_eq!(kind(fixture.install(NEXT).await), BackendErrorKind::Busy);
+        assert_eq!(fixture.updates.poll(fixture.app.handle()), CHECK_POLL);
+        assert_eq!(
+            fixture.ipc("get_update_state", json!({})).await.unwrap(),
+            terminal
+        );
+        assert_eq!(fixture.server.count("/latest.json"), 1);
+        assert_eq!(fixture.installs.load(Ordering::SeqCst), 1);
+        assert!(
+            !diagnostics::entries()
+                .iter()
+                .any(|entry| entry.message.contains("synthetic-private-panic"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancelled_install_is_retryable_only_before_entry() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::installed_here().await;
+    fixture.serve_next();
+    fixture.available().await;
+    let offer = fixture
+        .updates
+        .snapshot()
+        .phase
+        .offer()
+        .unwrap()
+        .unwrap()
+        .clone();
+    let app = fixture.app.handle().clone();
+    for entered in [false, true] {
+        let token = Arc::new(());
+        let owner = Arc::downgrade(&token);
+        fixture.updates.snapshot().phase = Phase::Installing {
+            owner: owner.clone(),
+            offer: offer.clone(),
+            entered,
+        };
+        let task = tokio::spawn(async move {
+            let _token = token;
+            std::future::pending::<()>().await;
+        });
+        task.abort();
+        fixture
+            .updates
+            .clone()
+            .observe(app.clone(), owner, task)
+            .await;
+        let expected = if entered {
+            (UpdateFailure::InstallUncertain, None)
+        } else {
+            (UpdateFailure::Failed, Some(NEXT))
+        };
+        assert_eq!(failed(&fixture.updates.info().state), Some(expected));
+    }
+    assert_eq!(fixture.installs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn interrupted_workers_recover_only_their_own_phase_even_after_poison() {
+    let _log = DIAGNOSTICS.lock().await;
+    let mut fixture = Fixture::installed_here().await;
+    fixture.serve_next();
+    fixture.available().await;
+    let offer = fixture
+        .updates
+        .snapshot()
+        .phase
+        .offer()
+        .unwrap()
+        .unwrap()
+        .clone();
+    let app = fixture.app.handle().clone();
+    for (checking, cancel) in [(true, false), (false, false), (true, true), (false, true)] {
+        let token = Arc::new(());
+        let owner = Arc::downgrade(&token);
+        fixture.updates.snapshot().phase = if checking {
+            Phase::Checking {
+                owner: owner.clone(),
+                offer: Some(offer.clone()),
+            }
+        } else {
+            Phase::Downloading {
+                owner: owner.clone(),
+                offer: offer.clone(),
+                received: 1,
+                total: None,
+            }
+        };
+        let updates = fixture.updates.clone();
+        let task: JoinHandle<()> = tokio::spawn(async move {
+            let _token = token;
+            let _guard = updates.snapshot();
+            panic!("synthetic worker panic");
+        });
+        if cancel {
+            task.abort();
+        }
+        fixture
+            .updates
+            .clone()
+            .observe(app.clone(), owner.clone(), task)
+            .await;
+        let recovered = fixture.updates.info();
+        assert_eq!(
+            failed(&recovered.state),
+            Some((UpdateFailure::Failed, Some(NEXT)))
+        );
+        let replacement = Arc::new(());
+        fixture.updates.snapshot().phase = Phase::Checking {
+            owner: Arc::downgrade(&replacement),
+            offer: None,
+        };
+        fixture.updates.publish(&app, &owner, |_| Phase::Idle);
+        assert!(matches!(
+            fixture.updates.info().state,
+            UpdateState::Checking { .. }
+        ));
+        assert_eq!(fixture.updates.info().revision, recovered.revision);
+    }
+    assert_eq!(fixture.installs.load(Ordering::SeqCst), 0);
 }
 
 /// What each command does in each state (R4.1's table); consent is the dashboard's confirm,

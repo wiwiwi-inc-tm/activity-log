@@ -244,7 +244,7 @@ fn update_contract_keeps_the_generated_typescript_shape() {
         r#"export type UpdatesOff = "devProfile" | "notBundled";"#,
         concat!(
             r#"export type UpdateFailure = "offline" | "unavailable" | "badSignature" | "notWritable""#,
-            r#" | "packageManagerRefused" | "failed";"#,
+            r#" | "packageManagerRefused" | "installUncertain" | "failed";"#,
         ),
         "export type UpdateRequest = { version: string, };",
     ] {
@@ -370,6 +370,13 @@ fn every_update_state_keeps_its_serialized_shape() {
             },
             json!({"state": "failed", "failure": "offline", "offer": null}),
         ),
+        (
+            UpdateState::Failed {
+                failure: UpdateFailure::InstallUncertain,
+                offer: None,
+            },
+            json!({"state": "failed", "failure": "installUncertain", "offer": null}),
+        ),
     ] {
         assert_eq!(to_value(&state).unwrap(), expected);
         assert_eq!(
@@ -415,6 +422,7 @@ fn update_requests_and_unit_variants_keep_their_serialized_shapes() {
             UpdateFailure::PackageManagerRefused,
             "packageManagerRefused",
         ),
+        (UpdateFailure::InstallUncertain, "installUncertain"),
         (UpdateFailure::Failed, "failed"),
     ] {
         assert_eq!(to_value(failure).unwrap(), json!(name));
