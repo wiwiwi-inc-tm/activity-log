@@ -162,6 +162,63 @@ async fn fetches_only_the_missing_days() {
     assert_eq!(calls.borrow()[1], (day(13), day(15)));
 }
 
+#[test]
+fn freshness_includes_the_ttl_and_uses_settlement_at_fetch_time() {
+    let tick = Duration::from_millis(1);
+    let settled = at(11, 1);
+    let zero = CachePolicy {
+        recent_ttl: Duration::ZERO,
+        ..POLICY
+    };
+    for (started, policy, ttl) in [
+        (settled - tick, POLICY, POLICY.recent_ttl),
+        (settled, POLICY, POLICY.settled_ttl),
+        (settled + tick, POLICY, POLICY.settled_ttl),
+        (settled - tick, zero, Duration::ZERO),
+        (settled, zero, POLICY.settled_ttl),
+    ] {
+        let mut file = super::CacheFile::default();
+        let fetched = super::fetched_days(day(10), day(10), vec![entry(10)], started);
+        assert!(file.merge(fetched, started));
+        let expires = started + ttl;
+        for (now, fresh) in [
+            (expires - tick, ttl != Duration::ZERO),
+            (expires, true),
+            (expires + tick, false),
+        ] {
+            assert_eq!(
+                file.is_fresh(day(10), policy, now),
+                fresh,
+                "started {started}, ttl {ttl:?}, now {now}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_newer_empty_day_wins_in_either_order_and_resists_a_tied_writer() {
+    let early = at(20, 9);
+    let late = early + Duration::from_millis(1);
+    let wall = at(20, 10);
+    let populated = |at| super::fetched_days(day(10), day(10), vec![entry(10)], at);
+    let empty = || super::fetched_days(day(10), day(10), Vec::new(), late);
+
+    for empty_first in [false, true] {
+        let mut file = super::CacheFile::default();
+        if empty_first {
+            assert!(file.merge(empty(), wall));
+            assert!(!file.merge(populated(early), wall));
+        } else {
+            assert!(file.merge(populated(early), wall));
+            assert_eq!(labels(&file.entries_for(&range(10, 10))), ["day 10"]);
+            assert!(file.merge(empty(), wall));
+        }
+        assert!(!file.merge(populated(late), wall));
+        assert_eq!(file.days[&day(10)].fetched_at, late.timestamp_millis());
+        assert!(file.entries_for(&range(10, 10)).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn refreshes_recent_days_but_keeps_settled_ones() {
     let (_dir, path) = cache_path();

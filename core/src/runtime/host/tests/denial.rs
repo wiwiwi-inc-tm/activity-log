@@ -286,6 +286,96 @@ async fn an_expired_collection_deadline_keeps_entries_under_the_same_key() {
 }
 
 #[tokio::test]
+async fn a_failed_refresh_carries_only_until_the_account_changes() {
+    let id = jira();
+    let world = World::shared();
+    world.name(&id, "ada");
+    let (host, mut spawned) = host_of(&world, &[connection(&id, &[])]);
+    host.collect(march());
+    spawned.end().await;
+    let key = host.lock().keys.key(&id).unwrap();
+
+    world
+        .remote_failures
+        .lock()
+        .unwrap()
+        .insert(id.clone(), ApiError::Unreachable);
+    host.collect(march());
+    spawned.end().await;
+    let failed = host.subscribe().borrow().clone();
+    assert_eq!(labels(&failed.activity.value), ["work as ada"]);
+    assert_eq!(
+        failed.providers.value.providers[0].problem,
+        Some(ProviderProblem::Unreachable)
+    );
+    let outcome = {
+        let state = host.lock();
+        state.shown.store().unwrap().outcome(&id).unwrap().clone()
+    };
+    assert_eq!(outcome.key(), key);
+    assert!(matches!(
+        &outcome,
+        Outcome::Failed {
+            carried: Some(_),
+            ..
+        }
+    ));
+    let stale = RunReport {
+        slots: vec![(id.clone(), Slot::Settled(outcome))],
+    };
+    assert_eq!(stale.project(march()).log.entries.len(), 1);
+
+    // Restart while the old key is still valid. Only the run id distinguishes the reports.
+    let collection = world.hold_collections(&id);
+    host.collect(march());
+    let superseded = shown_run(&host).unwrap();
+    let check = world.hold_checks(&id);
+    world.name(&id, "bea");
+    host.recheck(&id).unwrap();
+    let run = shown_run(&host).unwrap();
+    assert_ne!(run, superseded);
+    let pending = host.subscribe().borrow().clone();
+    assert_eq!(labels(&pending.activity.value), ["work as ada"]);
+    host.progress(superseded, march(), stale.clone());
+    assert_eq!(host.subscribe().borrow().revision(), pending.revision());
+    assert_eq!(
+        host.finish(superseded, march(), Ok(stale.clone())),
+        RunOutcome::Stopped
+    );
+    assert_eq!(host.subscribe().borrow().revision(), pending.revision());
+    assert_eq!(spawned.end().await.outcome, RunOutcome::Stopped);
+
+    check.add_permits(1);
+    let evicted = until(&host, checked).await;
+    assert_ne!(host.lock().keys.key(&id).unwrap(), key);
+    assert_eq!(evicted.authority, failed.authority + 1);
+    assert!(labels(&evicted.activity.value).is_empty());
+
+    // The current run can still settle, but neither report may restore Ada's rows or failure.
+    host.progress(run, march(), stale.clone());
+    let progress = host.subscribe().borrow().clone();
+    assert!(running(&progress));
+    assert!(progress.activity.revision > evicted.activity.revision);
+    assert!(labels(&progress.activity.value).is_empty());
+    assert_eq!(progress.authority, evicted.authority);
+    assert_eq!(status(&host, &id), ProviderStatus::Available);
+
+    assert_eq!(
+        host.finish(run, march(), Ok(stale)),
+        RunOutcome::Ready { entries: 0 }
+    );
+    let settled = host.subscribe().borrow().clone();
+    assert!(ready(&settled));
+    assert!(settled.activity.revision > progress.activity.revision);
+    assert!(labels(&settled.activity.value).is_empty());
+    assert_eq!(settled.authority, evicted.authority);
+    assert_eq!(status(&host, &id), ProviderStatus::Available);
+
+    collection.add_permits(1);
+    assert_eq!(spawned.end().await.outcome, RunOutcome::Stopped);
+}
+
+#[tokio::test]
 async fn a_denial_from_before_the_current_key_or_from_after_shutdown_cannot_replace_it() {
     let id = jira();
     let world = World::shared();

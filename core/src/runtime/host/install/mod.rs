@@ -49,6 +49,11 @@ impl Host {
                 .map(|check| check.id().clone())
                 .collect::<Vec<_>>();
             let changed = state.keys.install(&connections);
+            for old in &state.checks {
+                if !connections.iter().any(|new| new.id == *old.id()) {
+                    old.issued.retire();
+                }
+            }
             let checks = connections
                 .iter()
                 .map(|connection| new_check(inner, state, connection))

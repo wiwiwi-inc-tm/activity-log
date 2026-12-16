@@ -204,6 +204,8 @@ where
         let fetched = fetched_days(first, last, entries, started);
         // Each chunk is written as soon as it is in, so a later fetch that fails or is cut off by
         // the connection's deadline does not cost the ones before it.
+        #[cfg(test)]
+        let _ = TEST_CACHE.try_with(|cache| cache.stores.lock().unwrap().push(path.to_owned()));
         let stored = blocking({
             let (path, fetched, scope) = (path.to_path_buf(), fetched.clone(), scope.clone());
             move || store(&path, fetched, now, &scope)
@@ -463,9 +465,26 @@ fn cache_folder_is_private(folder: &Folder, scope: &str) -> bool {
     }
 }
 
+// Scoped to a test host's work, so parallel tests never share paths or writes.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct TestCache {
+    pub(crate) dir: PathBuf,
+    pub(crate) stores: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_CACHE: TestCache;
+}
+
 /// OS cache directory, never the working directory: an app started from the Start menu or
 /// Finder runs in a folder it cannot write to. `ACTIVITY_LOG_CACHE_DIR` overrides it.
 pub fn cache_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Ok(dir) = TEST_CACHE.try_with(|cache| cache.dir.clone()) {
+        return dir;
+    }
     if let Some(dir) = crate::platform::dirs::env_path("ACTIVITY_LOG_CACHE_DIR") {
         return dir;
     }

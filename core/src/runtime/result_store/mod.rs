@@ -27,7 +27,7 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    fn collects(&self, source: &Source) -> bool {
+    pub(crate) fn collects(&self, source: &Source) -> bool {
         match self {
             Self::All => true,
             Self::Kinds(kinds) => kinds.contains(source),

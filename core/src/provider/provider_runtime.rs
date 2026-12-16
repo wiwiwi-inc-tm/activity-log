@@ -23,12 +23,13 @@ use crate::cache::Uncached;
 
 use super::{
     adapter,
+    backoff::Issued,
     connection::{Connection, ConnectionLocation},
     current_os,
     provider_adapter::{CollectionState, ProviderAdapter},
-    provider_check_result::ProviderCheckResult,
+    provider_check_result::{CheckOutcome, ProviderCheckResult},
     provider_context::ProviderContext,
-    source_failure::{ClassifiedProblem, FixCause},
+    source_failure::{ClassifiedProblem, FixCause, SourceFailure},
 };
 
 // A hung OS integration (Outlook dialog, unreachable host, huge directory walk)
@@ -41,6 +42,9 @@ pub struct ProviderRuntime {
     context: ProviderContext,
     info: ProviderInfo,
     fix_cause: Option<FixCause>,
+    issued: Issued,
+    // A snapshot for a check that failed. Expiry cannot make this snapshot online.
+    offline: Option<SourceFailure>,
 }
 
 impl ProviderRuntime {
@@ -53,6 +57,8 @@ impl ProviderRuntime {
         connection: &Connection,
         secrets: &Secrets,
     ) -> Self {
+        let host = Issued::current();
+        let issued = host.clone().unwrap_or_default();
         let requirements = adapter.config_requirements();
         let supported = adapter.supported_os().contains(&current_os());
         let (result, context) = diagnostics::in_connection(connection.id.clone(), async {
@@ -76,13 +82,28 @@ impl ProviderRuntime {
                 ),
             };
             context.set_state_dir(adapter.cache_policy().map(|_| crate::cache::cache_dir()));
-            let result = check_provider(adapter.as_ref(), connection, &mut context, unopened).await;
+            let result = issued
+                .scope(check_provider(
+                    adapter.as_ref(),
+                    connection,
+                    &mut context,
+                    unopened,
+                ))
+                .await;
             (result, context)
         })
         .await;
 
+        // The CLI owns this check. A host accepts evidence under its state lock.
+        let issued = if host.is_none() {
+            issued.verified(&result.identity)
+        } else {
+            issued
+        };
         let info = provider_info(adapter.as_ref(), connection);
         let mut runtime = Self {
+            issued,
+            offline: None,
             adapter,
             context,
             info,
@@ -102,11 +123,55 @@ impl ProviderRuntime {
             Default::default(),
         );
         Self {
+            issued: Issued::default(),
+            offline: None,
             adapter: Arc::new(Recorded(info.connection.source.clone())),
             context: ProviderContext::for_connection(&connection, &[]),
             info,
             fix_cause: None,
         }
+    }
+
+    pub(crate) fn accept_identity(&mut self, issued: &Issued) {
+        self.issued = issued.verified(self.identity());
+    }
+
+    pub(crate) fn offline_for(mut self, failed: &Self) -> Self {
+        let Some(reason) = failed.info.reason.clone() else {
+            return failed.clone();
+        };
+        self.issued = failed.issued.clone();
+        self.info = failed.info.clone();
+        CheckOutcome::Degraded {
+            problem: ClassifiedProblem::plain(ProviderProblem::Throttled),
+            reason,
+        }
+        .apply_to(&mut self.info);
+        self.fix_cause = None;
+        self.offline = Some(SourceFailure::throttled(
+            "Request not sent. The account check was throttled.".into(),
+        ));
+        self
+    }
+
+    pub(crate) fn superseded(&self) -> bool {
+        self.issued.superseded()
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        self.issued.waiting()
+    }
+
+    pub(crate) fn offline(&self) -> bool {
+        self.offline.is_some()
+    }
+
+    fn allow_fetch(&self) -> anyhow::Result<()> {
+        if let Some(failure) = &self.offline {
+            return Err(failure.clone().into());
+        }
+        self.issued.admit()?;
+        Ok(())
     }
 
     pub fn id(&self) -> &ConnectionId {
@@ -202,9 +267,10 @@ impl ProviderRuntime {
             let prepare = |chunks: &[(NaiveDate, NaiveDate)]| {
                 let context = prepare_context(chunks);
                 move |span| {
-                    let fetched = self.adapter.collect(span, context.clone());
+                    let context = context.clone();
                     async move {
-                        let mut entries = fetched.await?;
+                        self.allow_fetch()?;
+                        let mut entries = self.adapter.collect(span, context).await?;
                         for entry in &mut entries {
                             entry.set_connection(name);
                         }
@@ -230,15 +296,20 @@ impl ProviderRuntime {
                 }
             }
         };
-        diagnostics::in_connection(self.id().clone(), collect).await
+        diagnostics::in_connection(self.id().clone(), self.issued.scope(collect)).await
     }
 
     /// Adds what its kind looks up now to this connection's collected `entries`
     /// ([`ProviderAdapter::annotate`]), its log lines shown under the connection.
     pub async fn annotate(&self, entries: &mut [ActivityEntry]) {
+        if self.offline() || self.issued.admit().is_err() {
+            return;
+        }
         diagnostics::in_connection(
             self.id().clone(),
-            self.adapter.annotate(entries, self.context.clone()),
+            self.issued.scope(async {
+                self.adapter.annotate(entries, self.context.clone()).await;
+            }),
         )
         .await;
     }
@@ -363,6 +434,10 @@ async fn check_provider(
         .await
     };
 
+    if Issued::current().is_some_and(|issued| issued.superseded()) {
+        diagnostics::info(connection.id.to_string(), "Startup check superseded");
+        return result;
+    }
     let status = result.outcome.status();
     let elapsed = started.elapsed().as_millis();
     let summary = match result.outcome.reason() {
