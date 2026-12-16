@@ -91,13 +91,12 @@ Event Log path works out of the box.
 - **Synced folder**: we use one-way `rsync` because VMware HGFS shared folders
   are unreliable on a Windows-on-ARM guest. SMB or provider-native shared
   folders are alternatives if you need two-way sync.
-- **GitHub Actions `windows-latest`**: wired up as
-  [`.github/workflows/windows.yml`](../.github/workflows/windows.yml) — runs
-  clippy + `cargo test` on real Windows for the whole workspace, the desktop
-  crate included, inside each Release on the release commit before its tag
-  is pushed, and by hand on any branch
-  (`gh workflow run windows.yml --ref <branch>`; a Windows minute costs two
-  Linux ones, so neither pull requests nor pushes to main run it; hosted runners
-  have no Outlook, so COM stays uncovered there). `.github/workflows/linux.yml`
-  does the same for Linux, the desktop's tests left out, on every push/PR.
+- The [Windows workflow](../.github/workflows/windows.yml) runs Clippy on
+  all targets and again with production dependencies, then the whole workspace
+  test suite and Credential Manager tests. Release runs it on the prepared
+  commit before signing. Run it on a branch with
+  `gh workflow run windows.yml --ref <branch>`. A Windows minute costs two
+  Linux ones, so neither pull requests nor pushes to main run it. Hosted runners
+  have no Outlook, so COM stays uncovered there. Linux CI includes desktop
+  tests on every pull request, push to main and manual run.
 - **Self-hosted Windows runner with Outlook**: would enable automated COM tests.

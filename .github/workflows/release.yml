@@ -54,16 +54,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ $(git rev-parse refs/remotes/origin/main) != "$GITHUB_SHA" ]]; then
+          actual=$(git rev-parse --verify refs/remotes/origin/main)
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
             echo "::error::main advanced. Dispatch Release from its new head."
             exit 1
           fi
-          count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/linux.yml/runs" \
-            -f branch=main -f head_sha="$GITHUB_SHA" -f status=success --jq .total_count)
-          if [[ $count == 0 ]]; then
-            echo "::error::Linux CI must pass on main at $GITHUB_SHA before a release."
-            exit 1
-          fi
+          for event in push workflow_dispatch; do
+            count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/linux.yml/runs" \
+              -f branch=main -f head_sha="$GITHUB_SHA" -f event="$event" -f status=success \
+              --jq '.total_count | numbers')
+            [[ "$count" == 0 ]] && continue
+            if [[ ! "$count" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Invalid Linux workflow run count."
+              exit 1
+            fi
+            exit 0
+          done
+          echo "::error::Linux CI must pass on main at $GITHUB_SHA before a release."
+          exit 1
 
       - name: Install pinned Rust toolchain
         run: python3 scripts/setup_rust.py
@@ -93,13 +101,15 @@ jobs:
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "chore(release): $tag"
+          sha=$(git rev-parse --verify HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
           git bundle create "$dir/release.bundle" HEAD
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           cat "$dir/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.release.outputs.tag != ''
+        if: steps.release.outputs.tag != '' && steps.release.outputs.sha != ''
         with:
           name: release-input
           path: ${{ runner.temp }}/release-input/
@@ -108,20 +118,27 @@ jobs:
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.tag != ''
+    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       release_sha: ${{ needs.prepare.outputs.sha }}
 
   windows:
     needs: prepare
-    if: needs.prepare.outputs.tag != ''
+    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
     uses: ./.github/workflows/windows.yml
     with:
       release_sha: ${{ needs.prepare.outputs.sha }}
 
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.sha != ''
+    uses: ./.github/workflows/macos.yml
+    with:
+      release_sha: ${{ needs.prepare.outputs.sha }}
+
   assemble:
-    needs: [prepare, build, windows]
+    needs: [prepare, build, windows, macos]
     if: github.ref == 'refs/heads/main'
     environment: release
     runs-on: ubuntu-latest
@@ -195,7 +212,7 @@ jobs:
           overwrite: true
 
   assemble-disposable:
-    needs: [prepare, build, windows]
+    needs: [prepare, build, windows, macos]
     if: github.ref != 'refs/heads/main' && inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 15
