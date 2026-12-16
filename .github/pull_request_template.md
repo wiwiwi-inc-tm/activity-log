@@ -1,5 +1,5 @@
 <!--
-Read CONTRIBUTING.md first. One problem per pull request; a conventional title in plain words,
+Read CONTRIBUTING.md. Cover one problem per pull request. Use a conventional title,
 such as "fix(gitlab): a refused token no longer hides the other connections".
 -->
 
@@ -14,7 +14,7 @@ part is needed. -->
 
 ## Verification
 
-<!-- What you ran and what you saw: `pnpm verify`, the tests that fail without the change, manual
+<!-- List the results of `pnpm verify`, the tests that fail without the change, manual
 checks and on which system. For UI changes, before and after screenshots with demo data. Say what
 you could not check (for example Windows-only code). -->
 

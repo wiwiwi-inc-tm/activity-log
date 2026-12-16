@@ -1,6 +1,6 @@
 # dashboard/AGENTS.md
 
-Path-specific rules for `dashboard/`. Root [AGENTS.md](../AGENTS.md) applies too.
+Apply [root rules](../AGENTS.md) and these rules together.
 
 ## Types and contract
 
@@ -14,7 +14,7 @@ Path-specific rules for `dashboard/`. Root [AGENTS.md](../AGENTS.md) applies too
 - Keep existing Angular patterns unless the task asks for a redesign. Use Angular Material, CDK or a maintained library before a custom component
 - State that survives a reload or is linkable lives in the URL: routes for views, query parameters for filter, range and settings. Components navigate and services read the router. Transient UI state stays in services
 - Browser APIs, observers, listeners, timers and router state use `@signality/core`. Hand-write only where it has no composable, with a comment saying why. It is pinned exactly while 0.x; read the release notes before bumping
-- One root date adapter, `provideDashboardDates()`. No component provides its own
+- Provide `provideDashboardDates()` once at the root. Never override it in a component.
 - Path URLs, not hash URLs
 - Deep links are untrusted. Open them through `DeepLinkService.open`, which validates them; they only navigate
 - Plain flow lists use `appAutoAnimate`. Keyed, code-placed items use `components/list-motion/`. Motion runs only under `prefers-reduced-motion: no-preference`

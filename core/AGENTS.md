@@ -1,12 +1,12 @@
 # core/AGENTS.md
 
-Path-specific rules for `core/`. Root [AGENTS.md](../AGENTS.md) applies too.
+Apply [root rules](../AGENTS.md) and these rules together.
 
 ## Remote APIs
 
 - Jira, GitLab, GitHub and Figma reach their servers only through their `*Api` types over `provider/remote_api::RemoteClient`
 - Each value is one path segment (`path_segments_mut`) and query values go through `query_pairs_mut`, never `format!`
-- Credentials go only to the configured origin: same scheme, host and port. A redirect is followed only within that origin, so `http` stays within an `http` origin and an `https` origin never moves to `http`. Any other redirect stops. A request to another origin is never sent
+- Send credentials and follow redirects only within the configured origin (scheme, host and port). Stop before sending any request to another origin.
 - GitHub derives and pins its REST and GraphQL origins from the configured web origin ([ADR 0007](../docs/adr/0007-github-api-origin.md))
 - A URL holding user info leaves the connection not configured, and no request is sent
 - A server's error text reaches people only through `remote_error`'s sanitizer (`clean_message`: `remote_message` for an error body, `QueryRefusal.message` for GraphQL errors, whose typed codes and paths stay in `QueryRefusal.errors`). Read at most part of the body, keep only the server's explanation fields, redact secrets, drop credentials, query and fragment from URLs, escape control and bidirectional characters, cut to 300 characters. Transport failures get fixed messages without the URL
@@ -31,7 +31,7 @@ Path-specific rules for `core/`. Root [AGENTS.md](../AGENTS.md) applies too.
 ## Files
 
 - Write private state only with `platform::private_file::Folder::replace`. A failed replace names its step and leaves the target as it was. Refuse an unprotectable location before writing
-- Keep each reader's own checks. `config.toml` is read whatever its owner: by `settings::read_config_bytes`, by `Folder::read` under the write lock, and by `Folder::read` for the `config edit` snapshot. Each calls `warn_if_shared`. Only the first successful read per process, including an editor read, checks access. It warns only if `readable_by_others` returns `Ok(true)`. Owner-only reads (`Folder::read_owner_only`) for the key file and the Figma book. `cache/state_file` for the cache. `private_file::owned_by_user` on the opened handle for the 0.0.7 import. Bounded, non-following, owner-checked reads (`read_owned_input`) for Figma's desktop tab snapshot
+- Keep each reader's own checks. `config.toml` is read whatever its owner: by `settings::read_config_bytes`, by `Folder::read` under the write lock, and by `Folder::read` for the `config edit` snapshot. Each calls `warn_if_shared`. Only the first successful read per process, including an editor read, checks access. It warns only if `readable_by_others` returns `Ok(true)`. Owner-only reads (`Folder::read_owner_only`) for the key file and the Figma book. `cache/state_file` for the cache. `private_file::owned_by_user` on the opened `.env` file handle. Bounded, non-following, owner-checked reads (`read_owned_input`) for Figma's desktop tab snapshot
 
 ## Settings (`settings/`)
 

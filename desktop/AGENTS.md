@@ -1,6 +1,6 @@
 # desktop/AGENTS.md
 
-Path-specific rules for `desktop/`. Root [AGENTS.md](../AGENTS.md) applies too.
+Apply [root rules](../AGENTS.md) and these rules together.
 
 ## Capabilities
 
@@ -11,7 +11,7 @@ Path-specific rules for `desktop/`. Root [AGENTS.md](../AGENTS.md) applies too.
 
 - `open_local_fix` decodes its request strictly (typed connection and target, no URL or argument) and acts only in the main window on macOS, only for the exact action the host currently publishes for that connection
 - It runs `/usr/bin/open` with constant arguments: the Automation and Files & Folders panes, or Outlook's bundle ID
-- Activation is an explicit button. Rechecking stays manual
+- Require a button click for activation. Keep rechecks manual.
 
 ## Updates (`src/updater/`)
 
@@ -21,7 +21,7 @@ Path-specific rules for `desktop/`. Root [AGENTS.md](../AGENTS.md) applies too.
 - Only the owning worker can publish progress or settle its operation. An observer handles a failed join. A safe install failure (including `PreviousAppNotRestored`, with details in Logs) keeps the offer for an explicit new download. A panic or cancellation after installer entry, or a deb/rpm I/O error that could follow launch, leaves `Phase::InstallUncertain` for the process lifetime. Its visible failure carries no offer and all checks, downloads and installs are refused as busy.
 - The bytes are verified against the one `plugins.updater.pubkey`, with `requireSignedVersion: true`, on download and again on install. No second key
 - `check-update-files` (`cli/src/bin/`) must pass against the staged files: exactly the five platforms, each URL under the release tag's asset prefix (`core/src/update/`) naming its own target's installer, each signature verifying for that version. Release workflow and checker edits keep this
-- Signing with the production key runs only on `main` in the `release` environment. Branch dry runs use a throwaway key ([README.md#update-signing](../README.md#update-signing))
+- Signing with the production key runs only on `main` in the `release` environment. Branch dry runs use a throwaway key ([RELEASING.md#update-signing](../RELEASING.md#update-signing))
 - Logs carry no addresses or signatures. Failures are mapped by variant, never by text
 
 ## Windows installer (`installer/`)

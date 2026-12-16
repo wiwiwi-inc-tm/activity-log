@@ -64,7 +64,6 @@ pub(crate) fn problem_terms(problem: ProviderProblem) -> (&'static str, Effect) 
     }
 }
 
-/// The README uses the same words, checked against the rendered help.
 pub(crate) fn exit_status_help() -> StyledStr {
     let terms_for = |wanted| {
         ProviderProblem::iter()

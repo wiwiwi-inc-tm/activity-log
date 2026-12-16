@@ -1,6 +1,6 @@
 # Activity Log
 
-Activity Log collects activity from multiple providers and presents a unified timeline. This glossary captures the project-specific terms that define how providers are checked and when collection actually happens.
+Activity Log checks each provider before collecting its entries for the timeline.
 
 ## Language
 
@@ -25,7 +25,7 @@ A provider integration that embeds a Rust or domain library directly for collect
 _Avoid_: shell path, native desktop provider
 
 **PowerShell compatibility path**:
-The former Windows-specific **Command-based provider integration** that existed as a temporary compatibility step before the native Rust implementation landed.
+The former Windows-specific **Command-based provider integration** that existed as a temporary step before native Rust support.
 _Avoid_: current Windows integration, preferred Windows path
 
 **Command-exception provider**:
@@ -67,10 +67,10 @@ _Avoid_: any Windows version, legacy Windows support
 
 ## Flagged ambiguities
 
-- "startup" was used to mean both **Provider startup check** and **Collection run** — resolved: these are distinct concepts.
-- "native" was used to mean both "not PowerShell" and "direct platform APIs" — resolved: use **Native provider integration** only for direct Rust-to-platform API work.
-- "embedded library" did not fit the earlier command-vs-native wording — resolved: use **Library-backed provider integration** for providers like **Git** that embed a domain library directly.
-- "temporary shell support" was vague — resolved: **Outlook** and **System** used to be **Command-exception providers**, but both now use **Native provider integrations**.
-- "fix Windows collection" was ambiguous — resolved: the **Visibility fix phase** and the **Native migration phase** are separate decisions.
-- "weaker integration" was clarified as **Stability-first migration** — reliability on supported modern Windows versions matters more than immediate parity.
-- "modern Windows systems" was ambiguous — resolved: the current **Native Windows baseline** is **Windows 11**.
+- "startup" was used to mean both **Provider startup check** and **Collection run**. Keep the terms separate.
+- "native" was used to mean both "not PowerShell" and "direct platform APIs". Use **Native provider integration** only for direct Rust-to-platform API work.
+- "embedded library" did not fit the earlier command-vs-native wording. Use **Library-backed provider integration** for providers like **Git** that embed a domain library directly.
+- "temporary shell support" was vague. **Outlook** and **System** used to be **Command-exception providers**, but both now use **Native provider integrations**.
+- "fix Windows collection" was ambiguous. The **Visibility fix phase** and the **Native migration phase** are separate decisions.
+- "weaker integration" was clarified as **Stability-first migration**. Reliability on supported modern Windows versions matters more than immediate parity.
+- "modern Windows systems" was ambiguous. The current **Native Windows baseline** is **Windows 11**.

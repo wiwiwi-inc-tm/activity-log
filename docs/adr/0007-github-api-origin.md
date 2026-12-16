@@ -2,10 +2,7 @@
 
 **Status** Accepted
 
-A GitHub connection has one optional URL field, `https://github.com` when empty (the key's
-declared default, shown as the field's placeholder and never written into the file). It takes the
-web URL a person uses. The token is sealed against the origin of the URL in effect, the default
-when the field is empty, using [ADR 0006](0006-secure-secrets.md).
+Enter the GitHub web URL in the connection's optional URL field. A blank field uses `https://github.com`. The field shows this default as a placeholder and leaves it out of the file. [ADR 0006](0006-secure-secrets.md) binds the sealed token to the effective web origin.
 
 | Configured web URL           | REST base                              | GraphQL endpoint                            |
 | ---------------------------- | -------------------------------------- | ------------------------------------------- |

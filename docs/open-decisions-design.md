@@ -1,6 +1,13 @@
 # Open decisions, 17 November 2026
 
-Decisions taken in one question round after the progressive collection, the calendar recurrence fix, the date index rail and the read/write action design ([provider-actions.md](plans/provider-actions.md)). They settle what is built next and in which order: first the uncommitted work is committed in topic chunks that are reviewed one by one, then the version becomes 1.0.0, then the calendar work (meeting time, busy status, a current-time line), then the generic read step of the action system for Jira and GitLab, laid out as direction A of the UI mockups with the calendar look of direction C. The local API server stays local without a Host check. The mockups are in [mockups/ui-directions/](mockups/ui-directions/index.html).
+After progressive collection, the calendar recurrence fix, the date index rail and the [read and write action design](plans/provider-actions.md), we agreed on this order in one round.
+
+1. Commit pending work by topic and review each change separately.
+2. Set the version to 1.0.0.
+3. Add meeting time, busy status and a current-time line to the calendar.
+4. Add the generic read step for Jira and GitLab. Use [mockup A](mockups/ui-directions/index.html) with the calendar styling from C.
+
+The local API stays local without a Host check.
 
 ## Terms
 

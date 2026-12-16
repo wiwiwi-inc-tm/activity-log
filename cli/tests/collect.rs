@@ -242,15 +242,16 @@ fn listing_into_a_closed_pipe_ends_quietly() {
     }
 }
 
-/// `--help` and the README say the same about the exit status.
+/// `--help` and the CLI reference say the same about the exit status.
 #[test]
-fn the_readme_says_what_help_says_about_the_exit_status() {
+fn the_reference_says_what_help_says_about_the_exit_status() {
     let dir = tempfile::tempdir().unwrap();
     let help = text(&cli(dir.path()).arg("--help").output().unwrap().stdout);
-    let readme = include_str!("../../README.md");
+    let reference = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference.md"))
+        .expect("generate cli/reference.md with pnpm cli:reference:generate");
     let said = help
         .lines()
         .find(|line| line.starts_with("Exit status:"))
         .expect("--help states the exit status");
-    assert!(readme.contains(said), "{said}");
+    assert!(reference.contains(said), "{said}");
 }

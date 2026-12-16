@@ -1,6 +1,6 @@
 # 0008. Figma finds activity in known files
 
-Figma's REST API lists a file's versions and comments. The user can enter file links or keys, including branch links, or team links or IDs from their own organization. Figma provides no list of the user's teams. Drafts belong to no team. The token's identity determines whose versions and comments are collected.
+Figma's REST API lists versions and comments by file. Enter file links or keys (including branch links), or team links or IDs from your organization. Figma can't list your teams, and drafts have no team. Activity Log collects versions and comments by the token owner.
 
 A desktop tab is a discovery hint. After it verifies the account, the check accepts pasted files, configured teams, matching open tabs on macOS or Windows, or a live tab-discovered record in the file book for that account. The connection needs configuration when none are available. A run reads the tabs once on its first cache miss and shares that snapshot across connections. Each connection uses only its own account's tabs. Older cached days can take up to seven days to refresh and include a newly discovered file.
 
