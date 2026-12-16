@@ -1,12 +1,12 @@
 use chrono::{TimeZone, Utc};
 
-use super::super::{gitlab_push, id};
+use super::super::{gitlab_push, id, stored_batch};
 use crate::{
     model::{
         ActivityEntry, CalendarEntry, CalendarTag, CollectOptions, GitEntry, MeetingBody,
         MeetingWeight, Source, Timestamp,
     },
-    runtime::{CollectionKey, Outcome, RunReport, Slot, Stored},
+    runtime::{Outcome, RunReport, Slot},
 };
 
 fn timestamp(i: usize) -> Timestamp {
@@ -58,29 +58,29 @@ fn push(i: usize) -> ActivityEntry {
     ActivityEntry::GitLab(push)
 }
 
-fn stored(entries: Vec<ActivityEntry>) -> Stored {
-    Stored {
-        key: CollectionKey::UNKEYED,
-        entries: entries.into(),
-    }
-}
-
 pub(super) fn input() -> (RunReport, CollectOptions) {
     let mut slots = vec![
         (
             id(Source::Git, "git"),
-            Slot::Settled(Outcome::Collected(stored(
+            Slot::Settled(Outcome::Collected(stored_batch(
                 (0..10_000).map(commit).collect(),
+                None,
             ))),
         ),
         (
             id(Source::Gitlab, "gitlab"),
-            Slot::Settled(Outcome::Collected(stored((0..8_000).map(push).collect()))),
+            Slot::Settled(Outcome::Collected(stored_batch(
+                (0..8_000).map(push).collect(),
+                None,
+            ))),
         ),
     ];
     for n in 0..26 {
         let name = format!("team-{n}");
-        let stored = stored((0..1_000).map(|i| meeting(i + 1000 * n, &name)).collect());
+        let stored = stored_batch(
+            (0..1_000).map(|i| meeting(i + 1000 * n, &name)).collect(),
+            None,
+        );
         let slot = if n < 22 {
             Slot::Settled(Outcome::Collected(stored))
         } else {

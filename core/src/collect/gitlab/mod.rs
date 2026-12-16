@@ -4,7 +4,9 @@ use serde::Deserialize;
 
 use crate::{
     diagnostics,
-    model::{CollectOptions, GitLabEntry, GitLabTag, GitLabType, Timestamp},
+    model::{
+        CollectOptions, GitLabEntry, GitLabTag, GitLabType, IncompleteReason, Omissions, Timestamp,
+    },
     provider::{
         gitlab::{
             GitLabConfig,
@@ -35,6 +37,13 @@ pub async fn collect_gitlab(
     options: &CollectOptions,
     context: &ProviderContext,
 ) -> Result<Vec<GitLabEntry>> {
+    Ok(collect_with_omissions(options, context).await?.0)
+}
+
+pub(crate) async fn collect_with_omissions(
+    options: &CollectOptions,
+    context: &ProviderContext,
+) -> Result<(Vec<GitLabEntry>, Omissions)> {
     let config = context.config::<GitLabConfig>()?;
     if !is_path_segment(&config.user) {
         bail!("GITLAB_USER must be a GitLab user name");
@@ -77,13 +86,15 @@ pub async fn collect_gitlab(
         }
     }
 
+    let mut omissions = Omissions::default();
     if skipped > 0 {
+        omissions.record(options, IncompleteReason::Unreadable);
         diagnostics::warn(
             "gitlab",
             format!("Skipped {skipped} GitLab events that could not be read"),
         );
     }
-    Ok(entries)
+    Ok((entries, omissions))
 }
 
 /// One event of `GET /users/:user/events`, with the fields an entry takes from it. GitLab sends

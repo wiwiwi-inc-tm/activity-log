@@ -2,7 +2,12 @@ import { HttpClient } from '@angular/common/http'
 import { inject, resource, type ResourceRef, Service } from '@angular/core'
 import { catchError, firstValueFrom, fromEvent, map, merge } from 'rxjs'
 import type { ExportOutcome, ExportRequest, OutputFormat } from '../../generated/activity'
-import { type BackendOperation, BackendOperations, type ReadOperation } from './backend-contract'
+import {
+  type BackendOperation,
+  BackendOperations,
+  checkedResponse,
+  type ReadOperation,
+} from './backend-contract'
 import { BackendFailure, httpFailureOf, unsupportedIn } from './backend-failure'
 import type { BackendTransport } from './backend-transport'
 import { openEventStream } from './http-runtime-stream'
@@ -42,7 +47,8 @@ export class HttpBackendTransport implements BackendTransport {
     const answer = this.http.request<Res>(http.method, http.url, { body: request }).pipe(
       catchError((error: unknown) => {
         throw httpFailureOf(error)
-      })
+      }),
+      map(response => checkedResponse(operation, response, 'backend'))
     )
     if (signal === undefined) return firstValueFrom(answer)
     // Unsubscribing on abort cancels the browser's request.

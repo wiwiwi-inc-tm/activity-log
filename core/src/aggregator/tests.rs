@@ -4,8 +4,9 @@ use super::{
     carried_for, collect_activity_from_results, fold_hosted_commits, make_ids_unique, within,
 };
 use crate::model::{
-    ActivityEntry, CalendarEntry, CollectOptions, ConnectionId, GitEntry, GitLabEntry, GitLabType,
-    MeetingWeight, Source,
+    ActivityEntry, ActivityLog, CalendarEntry, CollectOptions, CollectedBatch, ConnectionId,
+    GitEntry, GitLabEntry, GitLabType, IncompleteConnection, IncompleteReason, MeetingWeight,
+    Source,
 };
 
 fn push(commit_to: &str) -> ActivityEntry {
@@ -495,19 +496,30 @@ fn push_in(connection: &str, commit_to: &str, timestamp: &str) -> ActivityEntry 
     entry
 }
 
+fn stored_batch(
+    entries: Vec<ActivityEntry>,
+    reason: Option<IncompleteReason>,
+) -> crate::runtime::Stored {
+    let mut batch = CollectedBatch::from(entries);
+    if let Some(reason) = reason {
+        batch.omissions.record(&march(), reason);
+    }
+    crate::runtime::Stored {
+        key: crate::runtime::CollectionKey::UNKEYED,
+        batch: batch.into(),
+    }
+}
+
 /// A run with every kind of slot: repeated ids, ties in time (one written with an offset, two
 /// unfolded pushes of two connections),
 /// carried entries (one a finished connection has too), a push folded into a carried commit, a
 /// second push of a folded commit, a failed, a skipped and a kept connection.
-fn projected_fixture() -> String {
-    use crate::runtime::report::{CollectFailure, CollectionKey, Outcome, RunReport, Slot, Stored};
+fn projected_fixture(reason: Option<IncompleteReason>) -> ActivityLog {
+    use crate::runtime::report::{CollectFailure, CollectionKey, Outcome, RunReport, Slot};
 
     let stored = |mut entries: Vec<ActivityEntry>| {
         make_ids_unique(&mut entries);
-        Stored {
-            key: CollectionKey::UNKEYED,
-            entries: entries.into(),
-        }
+        stored_batch(entries, reason)
     };
     let report = RunReport {
         slots: vec![
@@ -582,13 +594,21 @@ fn projected_fixture() -> String {
     };
     let mut log = report.project(march()).log;
     log.meta.generated = "generated".to_string();
-    serde_json::to_string_pretty(&log).unwrap() + "\n"
+    log
 }
 
 /// The projection's bytes, entry order included, as they were before its rework (step 12).
 #[test]
 fn a_projection_keeps_its_bytes_and_its_order() {
-    assert_eq!(projected_fixture(), include_str!("projection.golden.json"));
+    let golden = include_str!("projection.golden.json");
+    let bytes = |log: &ActivityLog| serde_json::to_string_pretty(log).unwrap() + "\n";
+    assert_eq!(bytes(&projected_fixture(None)), golden);
+
+    let mut partial = projected_fixture(Some(IncompleteReason::SourceLimit));
+    // Five collected or kept and two pending. The failed and skipped slots have no carry.
+    assert_eq!(partial.meta.incomplete.len(), 7);
+    partial.meta.incomplete.clear();
+    assert_eq!(bytes(&partial), golden);
 }
 
 /// `make_ids_unique` as it was before it kept a counter per id (step 12): the oracle the
@@ -873,6 +893,57 @@ fn mirrors_fold_one_event_per_host_into_one_row_and_count_once() {
         let exported: crate::model::ActivityLog = serde_json::from_str(&file.content).unwrap();
         assert_eq!(exported.summary.merged_count, 1);
     }
+}
+
+#[test]
+fn folded_host_events_keep_each_connections_warning_in_plan_order() {
+    use crate::runtime::{Outcome, RunReport, Slot};
+    use IncompleteReason::{AccessRestricted, SourceLimit};
+
+    const AT: &str = "2026-03-10T09:00:00Z";
+    let git = id(Source::Git, "work");
+    let github = id(Source::Github, "oss");
+    let gitlab = id(Source::Gitlab, "work");
+    let carried = stored_batch(
+        vec![hosted_github_commit(MIRROR_SHA, "oss", "C_carried", AT)],
+        Some(SourceLimit),
+    );
+    let local = stored_batch(vec![commit_in("work", MIRROR_SHA, AT)], None);
+    let kept = stored_batch(
+        vec![push_in("work", MIRROR_SHA, AT)],
+        Some(AccessRestricted),
+    );
+    let report = RunReport {
+        slots: vec![
+            (
+                github.clone(),
+                Slot::Pending {
+                    carried: Some(carried),
+                },
+            ),
+            (git.clone(), Slot::Settled(Outcome::Collected(local))),
+            (gitlab.clone(), Slot::Kept(Outcome::Collected(kept))),
+        ],
+    };
+    let log = report.project(march()).log;
+    assert_eq!(log.entries.len(), 1);
+    assert_eq!(log.summary.merged_count, 1);
+    assert_eq!(log.summary.connections.len(), 2);
+    assert_eq!(log.summary.entry_count_for(&git), 1);
+    assert_eq!(log.summary.entry_count_for(&gitlab), 0);
+    assert_eq!(
+        log.meta.incomplete,
+        [
+            IncompleteConnection {
+                connection: github,
+                reasons: vec![SourceLimit]
+            },
+            IncompleteConnection {
+                connection: gitlab,
+                reasons: vec![AccessRestricted]
+            },
+        ]
+    );
 }
 
 #[test]

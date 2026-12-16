@@ -1,6 +1,6 @@
 use crate::{
-    collect::system::collect_system,
-    model::{IntoActivityEntries, Source, SupportedOs},
+    collect::system::collect_with_omissions,
+    model::{CollectedBatch, IntoActivityEntries, Source, SupportedOs},
     provider::provider_check_result::ProviderCheckResult,
 };
 
@@ -34,8 +34,8 @@ crate::provider! {
         }
 
         async fn collect(&self, options, _context) {
-            let entries = collect_system(&options).await?;
-            Ok(entries.into_activity_entries())
+            let (entries, omissions) = collect_with_omissions(&options).await?;
+            Ok(CollectedBatch { entries: entries.into_activity_entries(), omissions })
         }
 
         fn description(&self) -> &'static str {

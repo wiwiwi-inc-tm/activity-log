@@ -9,7 +9,9 @@ use std::{future::Future, sync::Arc};
 
 use crate::{
     collect::figma::{FigmaCollection, collect_figma, file_book, local_tabs},
-    model::{IdentityEvidence, IntoActivityEntries, ProviderProblem, Source, SupportedOs},
+    model::{
+        CollectedBatch, IdentityEvidence, IntoActivityEntries, ProviderProblem, Source, SupportedOs,
+    },
     provider::{
         connection::Instances,
         provider_adapter::CollectionState,
@@ -31,9 +33,8 @@ crate::provider! {
         }
 
         async fn collect(&self, options, context) {
-            collect_figma(&options, &context)
-                .await
-                .map(|entries| entries.into_activity_entries())
+            let (entries, omissions) = collect_figma(&options, &context).await?;
+            Ok(CollectedBatch { entries: entries.into_activity_entries(), omissions })
         }
 
         fn credential_setup(

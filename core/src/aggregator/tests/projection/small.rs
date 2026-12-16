@@ -4,9 +4,9 @@ use super::super::{commit_in, hosted_github_commit, id, march, meeting_in, push_
 use super::{GENERATED, row_counts, settle};
 use crate::{
     model::{
-        ActivityEntry, ActivityLog, ActivityState, ConnectionId, IdentityEvidence, OsStoreState,
-        ProviderInfo, ProviderStatus, ProvidersResponse, RemoteIdentity, SecretStoreInfo, Source,
-        SupportedOs,
+        ActivityEntry, ActivityLog, ActivityState, CollectedBatch, ConnectionId, IdentityEvidence,
+        OsStoreState, ProviderInfo, ProviderStatus, ProvidersResponse, RemoteIdentity,
+        SecretStoreInfo, Source, SupportedOs,
     },
     provider::{connection::Connection, provider_check_result::CheckOutcome},
     runtime::{
@@ -45,7 +45,7 @@ fn identity(account: &str) -> IdentityEvidence {
 pub(super) struct Replay {
     keys: KeyTable,
     report: RunReport,
-    refreshed: Arc<[ActivityEntry]>,
+    refreshed: Arc<CollectedBatch>,
 }
 
 pub(super) fn input() -> Replay {
@@ -97,7 +97,7 @@ pub(super) fn input() -> Replay {
         .map(|(id, entries)| {
             let stored = Stored {
                 key: keys.key(&id).unwrap(),
-                entries: entries.into(),
+                batch: Arc::new(entries.into()),
             };
             (id, Slot::Settled(Outcome::Collected(stored)))
         })
@@ -116,7 +116,7 @@ pub(super) fn input() -> Replay {
     Replay {
         keys,
         report: RunReport { slots },
-        refreshed: github("new").into(),
+        refreshed: Arc::new(github("new").into()),
     }
 }
 
@@ -165,7 +165,7 @@ impl Replay {
         report.slots[3].1 = Slot::Settled(Outcome::Failed {
             key: calendar.key,
             failure: CollectFailure::timed_out(crate::COLLECT_TIMEOUT),
-            carried: Some(calendar.entries.clone()),
+            carried: Some(calendar.batch.clone()),
         });
         // Host::progress projects before taking the state lock, then again on eviction.
         project(Phase::Discarded, &report);
@@ -174,7 +174,7 @@ impl Replay {
 
         report.slots[2].1 = Slot::Settled(Outcome::Collected(Stored {
             key,
-            entries: refreshed,
+            batch: refreshed,
         }));
         project(Phase::Ready, &report);
         assert!(!evict(&mut report, &keys));

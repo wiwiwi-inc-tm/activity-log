@@ -15,10 +15,11 @@ use futures::{
 use super::{HostWork, RunSpawner, config::ReadFailure};
 use crate::{
     model::{
-        ActivityState, CollectOptions, ConnectionId, LogLevel, ProviderInfo, ProvidersResponse,
-        RunId, SecretStoreInfo, SupportedOs,
+        ActivityState, CollectMode, CollectOptions, ConnectionId, LogLevel, ProviderInfo,
+        ProvidersResponse, RunId, SecretStoreInfo, SupportedOs,
     },
     provider::{
+        backoff::Issued,
         connection::Connection,
         fix_action::{self, FixSurface},
         provider_check_result::CheckOutcome,
@@ -78,6 +79,10 @@ pub(super) struct ConnectionCheck {
     pub(super) checking: ProviderInfo,
     /// Host-wide, so a check of a replaced config or an earlier recheck is never current.
     pub(super) generation: u64,
+    pub(super) issued: Issued,
+    /// Retained through overlapping checks only while the collection key matches.
+    pub(super) fallback: Option<Box<Checked>>,
+    pub(super) recheck_after_wait: bool,
     pub(super) state: CheckState,
 }
 
@@ -89,6 +94,13 @@ pub(super) enum CheckState {
 impl ConnectionCheck {
     pub(super) fn id(&self) -> &ConnectionId {
         &self.connection.id
+    }
+
+    pub(super) fn usable_fallback(&self) -> Option<&Checked> {
+        match &self.state {
+            CheckState::Recorded(checked) => checked.runtime.usable().then_some(checked),
+            CheckState::Running(_) => self.fallback.as_deref(),
+        }
     }
 
     /// Whether a collection starting now waits for it: still checking, or usable.
@@ -114,6 +126,7 @@ pub(super) enum Shown {
     Running {
         run: RunId,
         options: CollectOptions,
+        mode: CollectMode,
         abort: AbortHandle,
         /// The connections it collects; the others it keeps.
         collects: BTreeSet<ConnectionId>,
@@ -188,6 +201,8 @@ impl HostState {
                 };
                 if info.usable
                     && let Some(failure) = self.failures.get(check.id())
+                    && !(check.recheck_after_wait
+                        && failure.problem() == crate::model::ProviderProblem::Throttled)
                 {
                     let classification = failure.classification();
                     CheckOutcome::Degraded {

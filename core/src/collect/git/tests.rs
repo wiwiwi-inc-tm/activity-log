@@ -241,6 +241,7 @@ fn history(label: &str, email: Option<&str>, commits: Vec<GitEntry>) -> RepoHist
 #[test]
 fn own_commits_match_every_known_email_case_insensitively() {
     let (found, own, ignored) = own_commits(RepoCommits {
+        omissions: Default::default(),
         repos: vec![
             history(
                 "api",
@@ -277,6 +278,7 @@ fn own_commits_match_every_known_email_case_insensitively() {
 #[test]
 fn own_commits_keep_nothing_without_any_identity() {
     let (found, own, ignored) = own_commits(RepoCommits {
+        omissions: Default::default(),
         repos: vec![
             history("api", None, vec![entry("api", "a", "me@example.com")]),
             history("web", None, Vec::new()),
@@ -915,8 +917,11 @@ async fn refs_of_the_stash_are_no_history() {
     run_git(repo.path(), &["stash", "clear"]);
     run_git(repo.path(), &["update-ref", "refs/stash/backup", &stash]);
 
-    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
-
+    let read = collect_git(&march(), &config_of(&repo), ConnectionLocation::Local)
+        .await
+        .unwrap();
+    assert!(read.omissions.0.is_empty());
+    let (_, entries, _) = own_commits(read);
     assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
     assert!(stashes(&entries).is_empty());
 }
@@ -975,8 +980,14 @@ async fn an_unreadable_stash_keeps_the_commits() {
     lines.push('\n');
     fs::write(&reflog, lines).unwrap();
 
-    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
-
+    let read = collect_git(&march(), &config_of(&repo), ConnectionLocation::Local)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.omissions.0[&march().start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
+    let (_, entries, _) = own_commits(read);
     assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
     assert!(stashes(&entries).is_empty());
 }
@@ -1045,6 +1056,10 @@ fn a_broken_stash_ref_keeps_the_history() {
         })
         .unwrap();
 
+        assert_eq!(
+            read.omissions.0[&march().start.date_naive()],
+            [crate::model::IncompleteReason::Unreadable].into()
+        );
         let entries = read
             .repos
             .into_iter()
@@ -1142,6 +1157,10 @@ fn a_stash_whose_base_is_gone_keeps_the_history() {
         super::collect_local_repos(&march(), &config_of(&repo), &Default::default())
     })
     .unwrap();
+    assert_eq!(
+        read.omissions.0[&march().start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
     let entries = read
         .repos
         .into_iter()

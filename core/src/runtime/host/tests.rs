@@ -18,9 +18,9 @@ use super::{
 };
 use crate::{
     model::{
-        ActivityEntry, ActivityState, CollectOptions, ConnectionId, IdentityEvidence, ProviderInfo,
-        ProviderProblem, ProviderStatus, RemoteIdentity, RunEnd, RunId, RunOutcome, Source,
-        SupportedOs, SystemEntry, SystemEntryType,
+        ActivityEntry, ActivityState, CollectOptions, CollectedBatch, ConnectionId,
+        IdentityEvidence, ProviderInfo, ProviderProblem, ProviderStatus, RemoteIdentity, RunEnd,
+        RunId, RunOutcome, Source, SupportedOs, SystemEntry, SystemEntryType,
     },
     provider::{
         connection::{Connection, ConnectionLocation, ConnectionValues},
@@ -39,6 +39,8 @@ use crate::{
 };
 
 mod denial;
+mod refresh;
+mod retry_after;
 
 pub(super) fn march() -> CollectOptions {
     CollectOptions {
@@ -78,6 +80,9 @@ fn http_error(status: reqwest::StatusCode, refusal: Option<OAuthRefusal>) -> Api
 /// gate is set for it.
 #[derive(Default)]
 struct World {
+    identity_url: Option<String>,
+    cached: Mutex<Option<crate::cache::CachePolicy>>,
+    annotation_calls: AtomicUsize,
     identities: Mutex<BTreeMap<ConnectionId, IdentityEvidence>>,
     check_outcomes:
         Mutex<BTreeMap<ConnectionId, crate::provider::provider_check_result::CheckOutcome>>,
@@ -89,7 +94,7 @@ struct World {
     collected: Mutex<Vec<(ConnectionId, CollectOptions)>>,
     checks: AtomicUsize,
     /// What a connection's collection gives instead of its labelled entry.
-    entries: Mutex<BTreeMap<ConnectionId, Vec<ActivityEntry>>>,
+    batches: Mutex<BTreeMap<ConnectionId, CollectedBatch>>,
     /// Connections whose collected entries are annotated (their labels marked) once this gate
     /// lets them.
     annotate_gates: Mutex<BTreeMap<ConnectionId, Arc<Semaphore>>>,
@@ -180,12 +185,19 @@ impl ProviderAdapter for Fake {
         &[SupportedOs::Windows, SupportedOs::Macos, SupportedOs::Linux]
     }
 
+    fn cache_policy(&self) -> Option<crate::cache::CachePolicy> {
+        *self.world.cached.lock().unwrap()
+    }
+
     fn startup_check(&self, context: ProviderContext) -> BoxFuture<'_, ProviderCheckResult> {
         let id = context.connection().unwrap().id.clone();
         Box::pin(async move {
             self.world.checks.fetch_add(1, Ordering::SeqCst);
             let gate = self.world.check_gates.lock().unwrap().get(&id).cloned();
             pass(gate).await;
+            if let Some(url) = &self.world.identity_url {
+                return retry_after::identity(url).await;
+            }
             let identity = self
                 .world
                 .identities
@@ -206,7 +218,7 @@ impl ProviderAdapter for Fake {
         &self,
         options: CollectOptions,
         context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         let id = context.connection().unwrap().id.clone();
         Box::pin(async move {
             self.world
@@ -225,14 +237,19 @@ impl ProviderAdapter for Fake {
                     error: error.clone(),
                 });
             }
-            if let Some(entries) = self.world.entries.lock().unwrap().get(&id) {
-                return Ok(entries.clone());
+            if let Some(batch) = self.world.batches.lock().unwrap().get(&id) {
+                return Ok(batch.clone());
             }
-            let account = match self.world.identities.lock().unwrap().get(&id) {
-                Some(IdentityEvidence::Verified(identity)) => identity.id.clone(),
-                _ => "nobody".to_string(),
+            let account = match context.identity() {
+                IdentityEvidence::Verified(identity) if self.world.identity_url.is_some() => {
+                    identity.id.clone()
+                }
+                _ => match self.world.identities.lock().unwrap().get(&id) {
+                    Some(IdentityEvidence::Verified(identity)) => identity.id.clone(),
+                    _ => "nobody".to_string(),
+                },
             };
-            Ok(vec![entry(&format!("{} as {account}", id.name))])
+            Ok(vec![entry(&format!("{} as {account}", id.name))].into())
         })
     }
 
@@ -243,6 +260,7 @@ impl ProviderAdapter for Fake {
     ) -> BoxFuture<'a, ()> {
         let id = context.connection().unwrap().id.clone();
         Box::pin(async move {
+            self.world.annotation_calls.fetch_add(1, Ordering::SeqCst);
             let Some(gate) = self.world.annotate_gates.lock().unwrap().get(&id).cloned() else {
                 return;
             };
@@ -285,12 +303,15 @@ fn entry(label: &str) -> ActivityEntry {
     })
 }
 
-fn labels(state: &ActivityState) -> Vec<String> {
-    let log = match state {
+fn shown_log(state: &ActivityState) -> &crate::model::ActivityLog {
+    match state {
         ActivityState::Running { log } | ActivityState::Ready { log } => log,
         other => panic!("expected a log, got {other:?}"),
-    };
-    let mut labels = log
+    }
+}
+
+fn labels(state: &ActivityState) -> Vec<String> {
+    let mut labels = shown_log(state)
         .entries
         .iter()
         .map(|entry| match entry {
@@ -394,6 +415,10 @@ fn web_host_with_collector(
 
 fn host_of(world: &Arc<World>, connections: &[Connection]) -> (Host, Spawned) {
     let (spawner, spawned) = spawner();
+    (host_with_spawner(world, connections, spawner), spawned)
+}
+
+fn host_with_spawner(world: &Arc<World>, connections: &[Connection], spawner: RunSpawner) -> Host {
     let host = Host::build_with(
         None,
         crate::vault::Secrets::none(),
@@ -404,7 +429,7 @@ fn host_of(world: &Arc<World>, connections: &[Connection]) -> (Host, Spawned) {
         current_os(),
     );
     host.install(connections.to_vec(), None);
-    (host, spawned)
+    host
 }
 
 #[tokio::test]
@@ -1218,6 +1243,24 @@ async fn a_label_edit_while_a_run_waits_for_a_check_runs_whole_on_the_new_config
     .await
     .unwrap();
     assert!(!host.is_current(waiting));
+
+    // The label edit preserved the key, so only the run ID excludes stale progress.
+    let mut batch = CollectedBatch::default();
+    batch
+        .omissions
+        .record(&march(), crate::model::IncompleteReason::AccessRestricted);
+    let stale = Stored {
+        key: host.lock().keys.key(&gitlab()).unwrap(),
+        batch: batch.into(),
+    };
+    host.progress(
+        waiting,
+        march(),
+        RunReport {
+            slots: vec![(gitlab(), Slot::Settled(Outcome::Collected(stale)))],
+        },
+    );
+    assert!(shown_log(&host.activity()).meta.incomplete.is_empty());
     gate.add_permits(2);
 
     let stopped = spawned.end().await;
@@ -1353,6 +1396,60 @@ async fn a_token_edit_shows_nothing_of_the_old_account() {
 }
 
 #[tokio::test]
+async fn a_successful_refresh_replaces_the_connections_previous_omissions() {
+    use crate::model::{IncompleteConnection, IncompleteReason};
+
+    let world = World::shared();
+    let id = jira();
+    let (host, mut spawned) = host_of(&world, &[connection(&id, &[])]);
+    let mut batch = CollectedBatch::default();
+    let first = march().start.date_naive();
+    batch
+        .omissions
+        .record_day(first, IncompleteReason::PartialResponse);
+    batch
+        .omissions
+        .record_day(first.succ_opt().unwrap(), IncompleteReason::Unreadable);
+    world
+        .batches
+        .lock()
+        .unwrap()
+        .insert(id.clone(), batch.clone());
+    host.collect(march());
+    spawned.end().await;
+    assert_eq!(status(&host, &id), ProviderStatus::Available);
+    let initial = shown_log(&host.activity()).meta.incomplete.clone();
+    assert_eq!(
+        initial,
+        [IncompleteConnection {
+            connection: id.clone(),
+            reasons: vec![
+                IncompleteReason::PartialResponse,
+                IncompleteReason::Unreadable
+            ],
+        }]
+    );
+
+    batch.omissions.0.remove(&first);
+    world.batches.lock().unwrap().insert(id.clone(), batch);
+    let pending = host.collect(march()).value;
+    assert_eq!(shown_log(&pending).meta.incomplete, initial);
+    spawned.end().await;
+    assert_eq!(
+        shown_log(&host.activity()).meta.incomplete,
+        [IncompleteConnection {
+            connection: id.clone(),
+            reasons: vec![IncompleteReason::Unreadable],
+        }]
+    );
+
+    world.batches.lock().unwrap().remove(&id);
+    host.collect(march());
+    spawned.end().await;
+    assert!(shown_log(&host.activity()).meta.incomplete.is_empty());
+}
+
+#[tokio::test]
 async fn another_account_behind_the_same_settings_drops_the_old_ones_entries() {
     let world = World::shared();
     world.name(&jira(), "a");
@@ -1383,7 +1480,7 @@ async fn another_account_behind_the_same_settings_drops_the_old_ones_entries() {
     let run = shown_run(&host).unwrap();
     let stale = Stored {
         key: old_key,
-        entries: vec![entry("work as a")].into(),
+        batch: Arc::new(vec![entry("work as a")].into()),
     };
     host.progress(
         run,
@@ -1757,7 +1854,7 @@ async fn a_report_of_the_kept_kind_keeps_its_stored_entries() {
         .and_then(|store| store.outcome(&jira()).cloned());
     assert!(matches!(
         kept,
-        Some(Outcome::Collected(Stored { entries, .. })) if entries.len() == 1
+        Some(Outcome::Collected(Stored { batch, .. })) if batch.entries.len() == 1
     ));
     assert_eq!(collected_since(&world, 2), [gitlab()]);
 }
@@ -1802,16 +1899,17 @@ async fn both_pushes_of_one_commit_survive_a_recheck_of_either_kind() {
     };
     let world = World::shared();
     world
-        .entries
+        .batches
         .lock()
         .unwrap()
-        .insert(git.clone(), vec![ActivityEntry::Git(commit)]);
-    world.entries.lock().unwrap().insert(
+        .insert(git.clone(), vec![ActivityEntry::Git(commit)].into());
+    world.batches.lock().unwrap().insert(
         gitlab(),
         vec![
             push("first", "2026-03-05T10:00:00Z"),
             push("second", "2026-03-05T11:00:00Z"),
-        ],
+        ]
+        .into(),
     );
     let (host, mut spawned) = host_of(&world, &[connection(&git, &[]), connection(&gitlab(), &[])]);
     let pushes = |host: &Host| {

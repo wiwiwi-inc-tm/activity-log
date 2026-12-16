@@ -19,7 +19,7 @@ fn reordering_or_removing_connections_affects_their_kind() {
             id,
             Slot::Settled(Outcome::Collected(Stored {
                 key,
-                entries: Vec::new().into(),
+                batch: Default::default(),
             })),
         )
     };

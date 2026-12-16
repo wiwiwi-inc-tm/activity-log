@@ -6,7 +6,8 @@ use chrono::{DateTime, Days, FixedOffset};
 use crate::{
     diagnostics,
     model::{
-        CollectOptions, IdentityEvidence, JiraEntry, JiraEntryType, JiraTag, RemoteIdentity,
+        CollectOptions, IdentityEvidence, IncompleteReason, JiraEntry, JiraEntryType, JiraTag,
+        Omissions, RemoteIdentity,
         jira::{jira_changelog::JiraChangelog, jira_issue::JiraIssue},
     },
     provider::{
@@ -76,6 +77,13 @@ pub async fn collect_jira(
     options: &CollectOptions,
     context: &ProviderContext,
 ) -> Result<Vec<JiraEntry>> {
+    Ok(collect_with_omissions(options, context).await?.0)
+}
+
+pub(crate) async fn collect_with_omissions(
+    options: &CollectOptions,
+    context: &ProviderContext,
+) -> Result<(Vec<JiraEntry>, Omissions)> {
     let config = context.config::<JiraConfig>()?;
     let api = JiraApi::new(config).map_err(|error| error.into_error())?;
     collect_with(&api, options, context.identity()).await
@@ -86,7 +94,7 @@ pub(crate) async fn collect_with(
     api: &JiraApi,
     options: &CollectOptions,
     identity: &IdentityEvidence,
-) -> Result<Vec<JiraEntry>> {
+) -> Result<(Vec<JiraEntry>, Omissions)> {
     // JQL dates are read in the Jira user's timezone, which can be a day behind UTC; the exact
     // range is applied to every entry in `map_jira_issues`.
     let since = (options.start.date_naive() - Days::new(1))
@@ -94,9 +102,9 @@ pub(crate) async fn collect_with(
         .to_string();
     let jql = jira_search_jql(&since);
 
-    let issues = match api.deployment() {
+    let (issues, missing_page) = match api.deployment() {
         JiraDeployment::DataCenter => search_data_center(api, &jql).await?,
-        JiraDeployment::Cloud => search_cloud(api, &jql, identity).await?,
+        JiraDeployment::Cloud => (search_cloud(api, &jql, identity).await?, false),
     };
 
     let partial = partial_changelogs(&issues);
@@ -110,7 +118,11 @@ pub(crate) async fn collect_with(
         );
     }
 
-    Ok(map_jira_issues(&issues, options))
+    let (entries, mut omissions) = map_jira_issues(&issues, options);
+    if missing_page {
+        omissions.record(options, IncompleteReason::PartialResponse);
+    }
+    Ok((entries, omissions))
 }
 
 fn search_failure(error: JiraResponseError) -> anyhow::Error {
@@ -124,7 +136,7 @@ fn search_failure(error: JiraResponseError) -> anyhow::Error {
 }
 
 /// Every issue of a Data Center search, paged by offset.
-async fn search_data_center(api: &JiraApi, jql: &str) -> Result<Vec<JiraIssue>> {
+async fn search_data_center(api: &JiraApi, jql: &str) -> Result<(Vec<JiraIssue>, bool)> {
     let mut issues = Vec::new();
     let mut seen = HashSet::new();
     let mut start_at = 0;
@@ -150,7 +162,13 @@ async fn search_data_center(api: &JiraApi, jql: &str) -> Result<Vec<JiraIssue>> 
         issues.extend(fresh);
         match next_start(start_at, received, page.total, page.is_last) {
             Some(next) => start_at = next,
-            None => return Ok(issues),
+            None => {
+                let missing_page = received == 0
+                    && page.is_last != Some(true)
+                    && (page.is_last == Some(false)
+                        || page.total.is_some_and(|total| total > start_at));
+                return Ok((issues, missing_page));
+            }
         }
     }
 }
@@ -276,12 +294,29 @@ pub(crate) fn jira_search_jql(since: &str) -> String {
     format!("updatedDate >= \"{since}\" AND (assignee = currentUser() OR reporter = currentUser())")
 }
 
-fn map_jira_issues(issues: &[JiraIssue], options: &CollectOptions) -> Vec<JiraEntry> {
-    let in_range = |raw: &str| parse_jira_timestamp(raw).filter(|at| options.contains(at.to_utc()));
+fn map_jira_issues(issues: &[JiraIssue], options: &CollectOptions) -> (Vec<JiraEntry>, Omissions) {
     let mut entries = Vec::new();
+    let mut omissions = Omissions::default();
 
     for issue in issues {
-        if let Some(created) = in_range(&issue.fields.created) {
+        let created = parse_jira_timestamp(&issue.fields.created);
+        let updated = parse_jira_timestamp(&issue.fields.updated);
+        // Jira's search has no upper bound. Only days in this issue's
+        // lifetime could have lost a creation, update or status change.
+        let span = CollectOptions {
+            start: created.map_or(options.start, |at| options.start.max(at.to_utc())),
+            ..*options
+        };
+        let mut missing = |reason| {
+            crate::collect::record_through(
+                &mut omissions,
+                &span,
+                updated.map(|at| at.to_utc()),
+                reason,
+            );
+        };
+        let mut unreadable = created.is_none() || updated.is_none();
+        if let Some(created) = created.filter(|at| options.contains(at.to_utc())) {
             entries.push(JiraEntry {
                 source: JiraTag,
                 connection: crate::model::ConnectionName::unstamped(),
@@ -298,16 +333,23 @@ fn map_jira_issues(issues: &[JiraIssue], options: &CollectOptions) -> Vec<JiraEn
         }
 
         if let Some(changelog) = &issue.changelog {
+            if changelog.is_partial() {
+                missing(IncompleteReason::SourceLimit);
+            }
             for history in &changelog.histories {
-                let Some(changed) = in_range(&history.created) else {
+                let mut statuses = history
+                    .items
+                    .iter()
+                    .filter(|item| item.field.eq_ignore_ascii_case("status"));
+                let Some(changed) = parse_jira_timestamp(&history.created) else {
+                    unreadable |= statuses.next().is_some();
                     continue;
                 };
+                if !options.contains(changed.to_utc()) {
+                    continue;
+                }
 
-                for item in &history.items {
-                    if !item.field.eq_ignore_ascii_case("status") {
-                        continue;
-                    }
-
+                for item in statuses {
                     entries.push(JiraEntry {
                         source: JiraTag,
                         connection: crate::model::ConnectionName::unstamped(),
@@ -336,7 +378,10 @@ fn map_jira_issues(issues: &[JiraIssue], options: &CollectOptions) -> Vec<JiraEn
             }
         }
 
-        if let Some(updated) = in_range(&issue.fields.updated)
+        if unreadable {
+            missing(IncompleteReason::Unreadable);
+        }
+        if let Some(updated) = updated.filter(|at| options.contains(at.to_utc()))
             && issue.fields.updated != issue.fields.created
             && !is_status_change(issue, updated)
         {
@@ -358,7 +403,7 @@ fn map_jira_issues(issues: &[JiraIssue], options: &CollectOptions) -> Vec<JiraEn
         }
     }
 
-    entries
+    (entries, omissions)
 }
 
 /// Whether the issue's latest change, `updated`, is a status change, which is shown already:

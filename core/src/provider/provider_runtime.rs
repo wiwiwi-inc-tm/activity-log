@@ -1,5 +1,6 @@
 use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
+use chrono::{NaiveDate, Utc};
 use futures::{
     FutureExt,
     future::{BoxFuture, join_all},
@@ -8,8 +9,9 @@ use futures::{
 use crate::{
     diagnostics,
     model::{
-        ActivityEntry, CollectOptions, ConnectionId, ConnectionStamp, IdentityEvidence, LogLevel,
-        ProviderInfo, ProviderProblem, ProviderStatus, Source, SupportedOs,
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, ConnectionStamp,
+        IdentityEvidence, LogLevel, ProviderInfo, ProviderProblem, ProviderStatus, Source,
+        SupportedOs,
     },
     utils::now_iso,
     vault::{
@@ -22,12 +24,13 @@ use crate::cache::Uncached;
 
 use super::{
     adapter,
+    backoff::Issued,
     connection::{Connection, ConnectionLocation},
     current_os,
     provider_adapter::{CollectionState, ProviderAdapter},
-    provider_check_result::ProviderCheckResult,
+    provider_check_result::{CheckOutcome, ProviderCheckResult},
     provider_context::ProviderContext,
-    source_failure::{ClassifiedProblem, FixCause},
+    source_failure::{ClassifiedProblem, FixCause, SourceFailure},
 };
 
 // A hung OS integration (Outlook dialog, unreachable host, huge directory walk)
@@ -40,6 +43,9 @@ pub struct ProviderRuntime {
     context: ProviderContext,
     info: ProviderInfo,
     fix_cause: Option<FixCause>,
+    issued: Issued,
+    // A snapshot for a check that failed. Expiry cannot make this snapshot online.
+    offline: Option<SourceFailure>,
 }
 
 impl ProviderRuntime {
@@ -52,6 +58,8 @@ impl ProviderRuntime {
         connection: &Connection,
         secrets: &Secrets,
     ) -> Self {
+        let host = Issued::current();
+        let issued = host.clone().unwrap_or_default();
         let requirements = adapter.config_requirements();
         let supported = adapter.supported_os().contains(&current_os());
         let (result, context) = diagnostics::in_connection(connection.id.clone(), async {
@@ -75,13 +83,28 @@ impl ProviderRuntime {
                 ),
             };
             context.set_state_dir(adapter.cache_policy().map(|_| crate::cache::cache_dir()));
-            let result = check_provider(adapter.as_ref(), connection, &mut context, unopened).await;
+            let result = issued
+                .scope(check_provider(
+                    adapter.as_ref(),
+                    connection,
+                    &mut context,
+                    unopened,
+                ))
+                .await;
             (result, context)
         })
         .await;
 
+        // The CLI owns this check. A host accepts evidence under its state lock.
+        let issued = if host.is_none() {
+            issued.verified(&result.identity)
+        } else {
+            issued
+        };
         let info = provider_info(adapter.as_ref(), connection);
         let mut runtime = Self {
+            issued,
+            offline: None,
             adapter,
             context,
             info,
@@ -101,11 +124,55 @@ impl ProviderRuntime {
             Default::default(),
         );
         Self {
+            issued: Issued::default(),
+            offline: None,
             adapter: Arc::new(Recorded(info.connection.source.clone())),
             context: ProviderContext::for_connection(&connection, &[]),
             info,
             fix_cause: None,
         }
+    }
+
+    pub(crate) fn accept_identity(&mut self, issued: &Issued) {
+        self.issued = issued.verified(self.identity());
+    }
+
+    pub(crate) fn offline_for(mut self, failed: &Self) -> Self {
+        let Some(reason) = failed.info.reason.clone() else {
+            return failed.clone();
+        };
+        self.issued = failed.issued.clone();
+        self.info = failed.info.clone();
+        CheckOutcome::Degraded {
+            problem: ClassifiedProblem::plain(ProviderProblem::Throttled),
+            reason,
+        }
+        .apply_to(&mut self.info);
+        self.fix_cause = None;
+        self.offline = Some(SourceFailure::throttled(
+            "Request not sent. The account check was throttled.".into(),
+        ));
+        self
+    }
+
+    pub(crate) fn superseded(&self) -> bool {
+        self.issued.superseded()
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        self.issued.waiting()
+    }
+
+    pub(crate) fn offline(&self) -> bool {
+        self.offline.is_some()
+    }
+
+    fn allow_fetch(&self) -> anyhow::Result<()> {
+        if let Some(failure) = &self.offline {
+            return Err(failure.clone().into());
+        }
+        self.issued.admit()?;
+        Ok(())
     }
 
     pub fn id(&self) -> &ConnectionId {
@@ -164,9 +231,10 @@ impl ProviderRuntime {
     pub async fn collect(
         &self,
         options: CollectOptions,
+        mode: CollectMode,
         state: Option<CollectionState>,
-    ) -> anyhow::Result<Vec<ActivityEntry>> {
-        self.collect_in(&crate::cache::cache_dir(), options, state)
+    ) -> anyhow::Result<CollectedBatch> {
+        self.collect_in(&crate::cache::cache_dir(), options, mode, state)
             .await
     }
 
@@ -175,8 +243,9 @@ impl ProviderRuntime {
         &self,
         cache_dir: &Path,
         options: CollectOptions,
+        mode: CollectMode,
         state: Option<CollectionState>,
-    ) -> anyhow::Result<Vec<ActivityEntry>> {
+    ) -> anyhow::Result<CollectedBatch> {
         // Collectors know no connection: their entries are stamped here, before the day cache
         // stores them, so none is stored or sent without one. A connection's name is a slug of
         // its label, never empty.
@@ -194,42 +263,64 @@ impl ProviderRuntime {
                         None
                     }
                 });
-            let mut context = self.context.clone().with_collection_state(state);
+            let mut context = self.context.clone();
             context.set_state_dir(cache.map(|_| cache_dir.to_owned()));
-            let fetch = |span| {
-                let fetched = self.adapter.collect(span, context.clone());
-                async move {
-                    let mut entries = fetched.await?;
-                    for entry in &mut entries {
-                        entry.set_connection(name);
+            let prepare_context =
+                context.prepare_collection(state, options, Utc::now().date_naive());
+            let prepare = |chunks: &[(NaiveDate, NaiveDate)]| {
+                let context = prepare_context(chunks);
+                move |span| {
+                    let context = context.clone();
+                    async move {
+                        self.allow_fetch()?;
+                        let mut batch = self.adapter.collect(span, context).await?;
+                        for entry in &mut batch.entries {
+                            entry.set_connection(name);
+                        }
+                        Ok(batch)
                     }
-                    Ok(entries)
                 }
             };
             match cache {
                 Some((policy, scope)) => {
+                    // A blocked refresh can still read fresh days for this account.
+                    let mode = match mode {
+                        CollectMode::Force if self.offline() || self.waiting() => {
+                            CollectMode::Normal
+                        }
+                        mode => mode,
+                    };
                     crate::cache::collect_with_day_cache(
                         cache_dir,
                         self.id(),
                         scope,
                         &options,
+                        mode,
                         policy,
-                        fetch,
+                        prepare,
                     )
                     .await
                 }
-                None => fetch(options).await,
+                None => {
+                    let fetch = prepare(&[options.utc_days()]);
+                    fetch(options).await
+                }
             }
         };
-        diagnostics::in_connection(self.id().clone(), collect).await
+        diagnostics::in_connection(self.id().clone(), self.issued.scope(collect)).await
     }
 
     /// Adds what its kind looks up now to this connection's collected `entries`
     /// ([`ProviderAdapter::annotate`]), its log lines shown under the connection.
     pub async fn annotate(&self, entries: &mut [ActivityEntry]) {
+        if self.offline() || self.issued.admit().is_err() {
+            return;
+        }
         diagnostics::in_connection(
             self.id().clone(),
-            self.adapter.annotate(entries, self.context.clone()),
+            self.issued.scope(async {
+                self.adapter.annotate(entries, self.context.clone()).await;
+            }),
         )
         .await;
     }
@@ -259,8 +350,8 @@ impl ProviderAdapter for Recorded {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
+        Box::pin(async { Ok(CollectedBatch::default()) })
     }
 }
 
@@ -354,6 +445,10 @@ async fn check_provider(
         .await
     };
 
+    if Issued::current().is_some_and(|issued| issued.superseded()) {
+        diagnostics::info(connection.id.to_string(), "Startup check superseded");
+        return result;
+    }
     let status = result.outcome.status();
     let elapsed = started.elapsed().as_millis();
     let summary = match result.outcome.reason() {

@@ -1,3 +1,4 @@
+pub(crate) mod backoff;
 pub mod calendar;
 pub mod connection;
 pub(crate) mod figma;
@@ -118,7 +119,7 @@ macro_rules! provider {
                 &self,
                 options: $crate::model::CollectOptions,
                 context: $crate::provider::provider_context::ProviderContext,
-            ) -> futures::future::BoxFuture<'_, anyhow::Result<Vec<$crate::model::ActivityEntry>>>
+            ) -> futures::future::BoxFuture<'_, anyhow::Result<$crate::model::CollectedBatch>>
             {
                 let $collect_options = options;
                 let $collect_ctx = context;

@@ -1286,8 +1286,8 @@ mat-card {
     100dvh - 32px - 2 *
       max(var(--window-controls-height), env(safe-area-inset-top), env(safe-area-inset-bottom))
   );
-  // The phone's bottom bar with the views and Settings (`SidebarComponent`).
-  --phone-nav-height: calc(64px + env(safe-area-inset-bottom));
+  // SidebarComponent's phone tabs are 52px tall, with 6px padding on each side and a 1px top border.
+  --phone-nav-height: calc(65px + env(safe-area-inset-bottom));
 }
 
 html.tauri {

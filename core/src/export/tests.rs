@@ -139,6 +139,7 @@ fn renders_a_collected_log_for_any_zone() {
             start: "2026-10-23T22:00:00Z".to_string(),
             end: "2026-10-25T23:00:00Z".to_string(),
             pending: Vec::new(),
+            incomplete: Vec::new(),
         },
         summary: Default::default(),
         entries: vec![git("2026-10-24T22:30:00Z")],
