@@ -1,8 +1,15 @@
 use std::fs;
 
-use crate::collect::git::tests::{
-    collect, commit_file, commit_hashes, config_of, detach_head, git_output, init_repo, march,
-    repo_with_base, run_git, set_repo_email, stash_push, stashes, utc_time,
+use crate::{
+    collect::git::{
+        collect_git,
+        identity::own_commits,
+        tests::{
+            collect, commit_file, commit_hashes, config_of, detach_head, git_output, init_repo,
+            march, repo_with_base, run_git, set_repo_email, stash_push, stashes, utc_time,
+        },
+    },
+    provider::connection::ConnectionLocation,
 };
 
 #[tokio::test]
@@ -251,8 +258,14 @@ async fn an_unreadable_stash_keeps_the_commits() {
     lines.push('\n');
     fs::write(&reflog, lines).unwrap();
 
-    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
-
+    let read = collect_git(&march(), &config_of(&repo), ConnectionLocation::Local)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.omissions.0[&march().start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
+    let (_, entries, _) = own_commits(read);
     assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
     assert!(stashes(&entries).is_empty());
 }

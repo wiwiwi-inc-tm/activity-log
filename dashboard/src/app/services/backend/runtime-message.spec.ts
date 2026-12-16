@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderFixAction } from '../../generated/activity'
-import { activityLog, collectingLog, MockBackendTransport } from '../../testing/activity-fixtures'
-import { decodeRuntimeMessage } from './runtime-message'
+import {
+  activityLog,
+  collectingLog,
+  incompleteLog,
+  MockBackendTransport,
+} from '../../testing/activity-fixtures'
+import { decodeRuntimeMessage, isCollectAnswer } from './runtime-message'
 
 const { activity, providers } = new MockBackendTransport().runtimeState()
 const running = { ...activity, state: { kind: 'running', log: collectingLog } }
@@ -168,6 +173,53 @@ describe('decodeRuntimeMessage', () => {
   ])('refuses pending connections that are %s', (_name, pending) => {
     const meta = { ...activityLog.meta, pending }
     expect(decodeRuntimeMessage('activity', withLog({ ...activityLog, meta }))).toBeNull()
+  })
+
+  describe('incomplete activity', () => {
+    const { epoch, authority, revision } = activity
+    const stamp = { epoch, authority, revision }
+    const connection = { source: 'git', name: 'default' }
+    const item = { connection, reasons: ['unreadable'] }
+
+    it.each([activityLog, incompleteLog, collectingLog])(
+      'accepts the same log in commands and events',
+      log => {
+        expect(isCollectAnswer({ stamp, kind: 'running', ...log })).toBe(true)
+        expect(isCollectAnswer({ stamp, kind: 'ready', ...log })).toBe(true)
+        expect(decodeRuntimeMessage('activity', withLog(log))).not.toBeNull()
+        expect(decodeRuntimeMessage('state', { activity: withLog(log), providers })).not.toBeNull()
+      }
+    )
+
+    it.each([
+      ['null', null],
+      ['a single object', item],
+      ['a null item', [null]],
+      ['a missing connection', [{ reasons: ['partialResponse'] }]],
+      ['an unknown source', [{ ...item, connection: { source: 'later', name: 'test' } }]],
+      ['a blank name', [{ ...item, connection: { ...connection, name: '' } }]],
+      ['a repeated connection', [item, item]],
+      ['missing reasons', [{ connection }]],
+      ['no reasons', [{ connection, reasons: [] }]],
+      ['a single string', [{ connection, reasons: 'sourceLimit' }]],
+      ['an unknown reason', [{ connection, reasons: ['sourceLimit', 'later'] }]],
+      ['a repeated reason', [{ connection, reasons: ['unreadable', 'unreadable'] }]],
+    ])('refuses %s across commands, pairs and activity updates', (_name, incomplete) => {
+      const log = { ...activityLog, meta: { ...activityLog.meta, incomplete } }
+      expect(isCollectAnswer({ stamp, kind: 'running', ...log })).toBe(false)
+      expect(isCollectAnswer({ stamp, kind: 'ready', ...log })).toBe(false)
+      expect(decodeRuntimeMessage('activity', withLog(log))).toBeNull()
+      expect(decodeRuntimeMessage('state', { activity: withLog(log), providers })).toBeNull()
+    })
+
+    it('keeps a failed Collect answer distinct from a log', () => {
+      const { start, end } = activityLog.meta
+      const failed = { stamp, kind: 'failed', start, end, error: 'Collection failed' }
+      expect(isCollectAnswer(failed)).toBe(true)
+      expect(isCollectAnswer({ ...failed, error: null })).toBe(false)
+      expect(isCollectAnswer({ ...failed, stamp: null })).toBe(false)
+      expect(isCollectAnswer({ ...failed, kind: 'ready' })).toBe(false)
+    })
   })
 
   it('refuses a connection of a source this dashboard does not know', () => {

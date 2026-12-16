@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{Host, check::new_check, run::start_run, state::Shown, transition::Applied};
 use crate::{
-    model::{ConnectionId, ProvidersResponse, Source},
+    model::{CollectMode, ConnectionId, ProvidersResponse, Source},
     provider::connection::Connection,
     runtime::result_store::{ResultStore, Scope},
     settings::ContentId,
@@ -49,6 +49,11 @@ impl Host {
                 .map(|check| check.id().clone())
                 .collect::<Vec<_>>();
             let changed = state.keys.install(&connections);
+            for old in &state.checks {
+                if !connections.iter().any(|new| new.id == *old.id()) {
+                    old.issued.retire();
+                }
+            }
             let checks = connections
                 .iter()
                 .map(|connection| new_check(inner, state, connection))
@@ -75,7 +80,7 @@ impl Host {
                 Shown::Ready { .. } | Shown::Empty => None,
             };
             if let Some((options, scope)) = run {
-                start_run(inner, state, options, scope);
+                start_run(inner, state, options, scope, CollectMode::Normal);
             }
             InstallOutcome::Shown(state.providers_response())
         })

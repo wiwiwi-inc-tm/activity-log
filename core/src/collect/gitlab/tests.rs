@@ -203,10 +203,16 @@ async fn a_row_that_is_no_event_is_skipped_and_the_others_kept() {
         )
     });
 
-    let entries = collect_gitlab(&march(), &context(&server.url, "jdoe"))
-        .await
-        .unwrap();
+    let (entries, omissions) =
+        super::collect_with_omissions(&march(), &context(&server.url, "jdoe"))
+            .await
+            .unwrap();
 
+    assert_eq!(omissions.0.len(), 31);
+    assert_eq!(
+        omissions.0[&march().start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
     assert_eq!(
         entries
             .iter()

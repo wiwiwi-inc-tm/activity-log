@@ -31,7 +31,9 @@ fn api(server: &TestServer) -> GitHubApi {
 }
 
 async fn collect(api: &GitHubApi, options: CollectOptions) -> Result<Vec<GitHubEntry>> {
-    super::collect(api, options, &Default::default()).await
+    super::collect(api, options, &Default::default())
+        .await
+        .map(|(entries, _)| entries)
 }
 
 fn options() -> CollectOptions {
@@ -606,9 +608,19 @@ async fn discovery_below_the_cap_warns_and_keeps_available_commits() {
     });
     let connection = ConnectionId::new(Source::Github, "short-discovery");
     let scope = connection.to_string();
-    let entries = diagnostics::in_connection(connection, collect(&api(&server), options()))
-        .await
-        .unwrap();
+    let (entries, omissions) = diagnostics::in_connection(
+        connection,
+        super::collect(&api(&server), options(), &ConnectionRun::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(omissions.0.len(), 20);
+    assert!(
+        omissions
+            .0
+            .values()
+            .all(|reasons| *reasons == [IncompleteReason::AccessRestricted].into())
+    );
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].id, "C_start");
     assert_eq!(
@@ -620,6 +632,55 @@ async fn discovery_below_the_cap_warns_and_keeps_available_commits() {
         [
             "GitHub listed 2 fewer repositories than it reported in a commit contribution window. Check repository access."
         ],
+    );
+}
+
+#[tokio::test]
+async fn a_discovery_gap_and_malformed_rows_both_reach_the_empty_days() {
+    let server = TestServer::start(|request| {
+        let body = request_body(request);
+        match body["query"].as_str().unwrap() {
+            OPENED_ISSUES => answer(contributions(vec![Value::Null], None)),
+            commits::REPOSITORIES => answer(commit_discovery(&[], 1)),
+            query => standard_query(query).expect("unexpected operation"),
+        }
+    });
+    let (entries, omissions) = super::collect(&api(&server), options(), &ConnectionRun::default())
+        .await
+        .unwrap();
+    assert!(entries.is_empty());
+    assert_eq!(omissions.0.len(), 20);
+    assert!(omissions.0.values().all(|reasons| {
+        *reasons
+            == [
+                IncompleteReason::AccessRestricted,
+                IncompleteReason::Unreadable,
+            ]
+            .into()
+    }));
+}
+
+#[tokio::test]
+async fn a_discovery_gap_with_restricted_contributions_keeps_normal_expiry() {
+    let server = TestServer::start(|request| {
+        let body = request_body(request);
+        match body["query"].as_str().unwrap() {
+            commits::REPOSITORIES => {
+                let mut data = commit_discovery(&[], 1);
+                data["viewer"]["contributionsCollection"]["restrictedContributionsCount"] =
+                    json!(1);
+                answer(data)
+            }
+            query => standard_query(query).expect("unexpected operation"),
+        }
+    });
+    let (entries, omissions) = super::collect(&api(&server), options(), &ConnectionRun::default())
+        .await
+        .unwrap();
+    assert!(entries.is_empty());
+    assert_eq!(
+        omissions.0[&options().start.date_naive()],
+        [IncompleteReason::AccessRestricted].into()
     );
 }
 
@@ -784,7 +845,7 @@ async fn conversation_comments_resume_one_walk_across_chunks_and_select_by_creat
     let state = GitHubCollection::default();
     let connection = ConnectionId::new(Source::Github, "example");
     let walk = state.run(&connection);
-    let recent = super::collect(&api, options(), &walk).await.unwrap();
+    let (recent, _) = super::collect(&api, options(), &walk).await.unwrap();
     let [comment] = recent.as_slice() else {
         panic!("expected one recent comment");
     };
@@ -796,7 +857,7 @@ async fn conversation_comments_resume_one_walk_across_chunks_and_select_by_creat
     ));
     assert_eq!(comment_requests(&server).len(), 1);
 
-    let older = super::collect(
+    let (older, _) = super::collect(
         &api,
         CollectOptions {
             start: OLDER_START.parse().unwrap(),
@@ -851,6 +912,7 @@ async fn conversation_comments_skip_refused_rows_and_warn_once_across_chunks() {
                         vec![
                             conversation("readable", START, START, false, "Read this"),
                             conversation("refused", START, START, false, "Omit this"),
+                            Value::Null,
                             conversation(
                                 "previous-chunk",
                                 EARLIER,
@@ -894,12 +956,20 @@ async fn conversation_comments_skip_refused_rows_and_warn_once_across_chunks() {
     {
         let state = GitHubCollection::default();
         let walk = state.run(&connection);
-        let recent = super::collect(&api, options(), &walk).await.unwrap();
+        let (recent, omissions) = super::collect(&api, options(), &walk).await.unwrap();
+        assert_eq!(
+            omissions.0[&options().start.date_naive()],
+            [
+                IncompleteReason::AccessRestricted,
+                IncompleteReason::Unreadable
+            ]
+            .into()
+        );
         assert_eq!(
             recent.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
             ["readable"]
         );
-        let earlier = super::collect(
+        let (earlier, omissions) = super::collect(
             &api,
             CollectOptions {
                 start: EARLIER.parse().unwrap(),
@@ -909,6 +979,14 @@ async fn conversation_comments_skip_refused_rows_and_warn_once_across_chunks() {
         )
         .await
         .unwrap();
+        assert_eq!(
+            omissions.0[&Timestamp::from(EARLIER).utc().date_naive()],
+            [
+                IncompleteReason::AccessRestricted,
+                IncompleteReason::Unreadable
+            ]
+            .into()
+        );
         assert_eq!(
             earlier
                 .iter()
@@ -983,7 +1061,7 @@ async fn a_retried_comment_page_counts_its_refused_row_once() {
         let remote = error.downcast_ref::<RemoteFailure>().unwrap();
         assert_eq!(remote.error.problem(), Some(ProviderProblem::Throttled));
 
-        let recent = super::collect(&api, options(), &run).await.unwrap();
+        let (recent, _) = super::collect(&api, options(), &run).await.unwrap();
         assert_eq!(
             recent
                 .iter()
@@ -991,7 +1069,7 @@ async fn a_retried_comment_page_counts_its_refused_row_once() {
                 .collect::<Vec<_>>(),
             ["recent"]
         );
-        let earlier = super::collect(
+        let (earlier, _) = super::collect(
             &api,
             CollectOptions {
                 start: OLDER.parse().unwrap(),
@@ -1197,9 +1275,14 @@ async fn inline_continuation_uses_repository_refusal_policy() {
                 query => standard_query(query).expect("unexpected query"),
             }
         });
-        let result = collect(&api(&server), options()).await;
+        let result = super::collect(&api(&server), options(), &ConnectionRun::default()).await;
         if kind == QueryErrorKind::Forbidden {
-            let entries = result.unwrap();
+            let (entries, omissions) = result.unwrap();
+            assert_eq!(omissions.0.len(), 1);
+            assert_eq!(
+                omissions.0[&Timestamp::from(IN_RANGE).utc().date_naive()],
+                [IncompleteReason::AccessRestricted].into()
+            );
             assert_eq!(
                 entries
                     .iter()
@@ -1232,13 +1315,10 @@ async fn an_older_chunk_can_fill_the_memo_before_a_newer_chunk() {
             ISSUE_COMMENTS => {
                 assert_eq!(body["variables"]["after"], "boundary");
                 conversations(
-                    vec![conversation(
-                        "same-instant",
-                        EARLIER,
-                        EARLIER,
-                        false,
-                        "Also old",
-                    )],
+                    vec![
+                        conversation("same-instant", EARLIER, EARLIER, false, "Also old"),
+                        Value::Null,
+                    ],
                     None,
                 )
             }
@@ -1248,7 +1328,7 @@ async fn an_older_chunk_can_fill_the_memo_before_a_newer_chunk() {
     });
     let api = api(&server);
     let walk = ConnectionRun::default();
-    let older = super::collect(
+    let (older, omissions) = super::collect(
         &api,
         CollectOptions {
             start: EARLIER.parse().unwrap(),
@@ -1258,11 +1338,17 @@ async fn an_older_chunk_can_fill_the_memo_before_a_newer_chunk() {
     )
     .await
     .unwrap();
+    assert_eq!(omissions.0.len(), 1);
+    assert_eq!(
+        omissions.0[&Timestamp::from(EARLIER).utc().date_naive()],
+        [IncompleteReason::Unreadable].into()
+    );
     assert_eq!(
         older.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         ["older", "same-instant"],
     );
-    let newer = super::collect(&api, options(), &walk).await.unwrap();
+    let (newer, omissions) = super::collect(&api, options(), &walk).await.unwrap();
+    assert!(omissions.0.is_empty());
     assert_eq!(newer.len(), 1);
     assert_eq!(newer[0].id, "newer");
     assert_eq!(comment_requests(&server), [Value::Null, json!("boundary")]);
@@ -1315,7 +1401,7 @@ async fn a_comment_order_failure_discards_the_memo_and_restarts_at_the_first_pag
             error.downcast_ref::<CollectionError>(),
             Some(&CollectionError::CommentOrder)
         );
-        let older = super::collect(
+        let (older, _) = super::collect(
             &api,
             CollectOptions {
                 start: EARLIER.parse().unwrap(),

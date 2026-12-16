@@ -334,7 +334,13 @@ fn cancelled_history_and_stash_walks_return_stopped() {
     let opened = super::open_repo_strict(repo.path()).unwrap();
     let cancelled = AtomicBool::new(true);
     for result in [
-        super::collect_repo_entries(&opened, "repo", &march(), &cancelled),
+        super::collect_repo_entries(
+            &opened,
+            "repo",
+            &march(),
+            &cancelled,
+            &mut Default::default(),
+        ),
         super::collect_stashes(&opened, "repo", &march(), &cancelled),
     ] {
         let error = result.unwrap_err();

@@ -2,7 +2,7 @@
 //! series expanded into their occurrences in the requested range.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     str::FromStr,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -12,7 +12,7 @@ use calcard::{common::timezone::Tz, icalendar::ICalendar};
 use chrono::{DateTime, Days, Utc};
 
 use crate::{
-    model::{CalendarEntry, CollectOptions},
+    model::{CalendarEntry, CollectOptions, Omissions},
     platform::blocking::{Stopped, blocking_until_dropped},
 };
 
@@ -36,6 +36,13 @@ use overrides::moves_back;
 use prepare::{end_open_series, prepare_expansion};
 
 pub async fn collect_calendar(raw: &str, options: &CollectOptions) -> Result<Vec<CalendarEntry>> {
+    Ok(collect_with_omissions(raw, options).await?.0)
+}
+
+pub(crate) async fn collect_with_omissions(
+    raw: &str,
+    options: &CollectOptions,
+) -> Result<(Vec<CalendarEntry>, Omissions)> {
     let text = read_feed(raw).await?;
     let options = *options;
     // A large feed takes a while to expand: the other connections go on meanwhile, and a
@@ -63,7 +70,7 @@ pub(crate) fn parse_events(
     options: &CollectOptions,
     floating_zone: Tz,
 ) -> Result<Vec<CalendarEntry>> {
-    parse_events_until(text, options, floating_zone, &AtomicBool::new(false))
+    Ok(parse_events_until(text, options, floating_zone, &AtomicBool::new(false))?.0)
 }
 
 /// How many events are read between two looks at the cancel flag.
@@ -76,11 +83,13 @@ pub(crate) fn parse_events_until(
     options: &CollectOptions,
     floating_zone: Tz,
     cancelled: &AtomicBool,
-) -> Result<Vec<CalendarEntry>> {
-    Ok(entries_with_ends(text, options, floating_zone, cancelled)?
+) -> Result<(Vec<CalendarEntry>, Omissions)> {
+    let mut omissions = Omissions::default();
+    let entries = entries_with_ends(text, options, floating_zone, cancelled, &mut omissions)?
         .into_iter()
         .map(|(entry, _)| entry)
-        .collect())
+        .collect();
+    Ok((entries, omissions))
 }
 
 /// [`parse_events_until`], each entry with the instant it ends (the entry has whole minutes).
@@ -89,6 +98,7 @@ pub(crate) fn entries_with_ends(
     options: &CollectOptions,
     floating_zone: Tz,
     cancelled: &AtomicBool,
+    omissions: &mut Omissions,
 ) -> Result<Vec<(CalendarEntry, DateTime<Utc>)>> {
     let mut calendar = ICalendar::parse(text)
         .map_err(|_| anyhow!("The link does not return an iCalendar feed"))?;
@@ -99,7 +109,17 @@ pub(crate) fn entries_with_ends(
     let moved_back = moves_back(&calendar, &resolver);
     end_open_series(&mut calendar, options.end + Days::new(1), &moved_back);
     prepare_expansion(&mut calendar, floating_zone);
-    let occurrences = expand(&mut calendar, floating_zone, &resolver, cancelled)?;
+    let mut reasons = BTreeSet::new();
+    let occurrences = expand(
+        &mut calendar,
+        floating_zone,
+        &resolver,
+        cancelled,
+        &mut reasons,
+    )?;
+    for reason in reasons {
+        omissions.record(options, reason);
+    }
 
     // What every occurrence of a component shares is read once per component, and only for
     // components with an occurrence in the range.

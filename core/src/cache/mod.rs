@@ -1,7 +1,7 @@
 //! Per-day disk cache for providers that call remote APIs.
 //!
-//! A provider opts in by declaring a [`CachePolicy`]; the provider runtime then serves days it
-//! already has and asks only for missing or stale days, in bounded chunks from newest to oldest.
+//! A provider opts in by declaring a [`CachePolicy`]. Normal runs fetch missing or stale days.
+//! Forced runs fetch every requested day. Both use bounded chunks from newest to oldest.
 //! One file per connection and principal (the scope); a connection whose check named no
 //! principal is not cached. Writers fetch without a lock, then merge only the days they
 //! fetched into the file as it is under its lock, and publish it as a new owner-only file.
@@ -11,7 +11,7 @@
 //! days, so widening the date range or reopening the app costs one small request.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     future::Future,
     io,
@@ -26,7 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     diagnostics,
-    model::{ActivityEntry, CollectOptions, ConnectionId},
+    model::{
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, IncompleteReason,
+    },
     platform::private_file::{Folder, create_private_folder, open_folder},
 };
 
@@ -43,6 +45,7 @@ const FILE_VERSION: u32 = 8;
 const SETTLE_GRACE: Duration = Duration::from_secs(60 * 60);
 /// Days not refreshed for this long are dropped from the file.
 pub(crate) const PRUNE_AFTER: Duration = Duration::from_secs(60 * 24 * 60 * 60);
+const PARTIAL_RESPONSE_TTL: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_MAX_RUN_DAYS: NonZeroUsize = NonZeroUsize::new(92).unwrap();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,26 +117,28 @@ impl Uncached {
     }
 }
 
-/// Collects `options` for a connection, reusing cached days in `dir` and fetching only the
-/// stale ones.
+/// Collects `options` for a connection. A forced refresh fetches every requested day
+/// through the same chunking and write path as stale days.
 ///
 /// `scope` separates caches of different principals and settings behind the same connection
-/// name. `fetch` receives contiguous whole UTC days at a time, up to the policy's maximum,
-/// newest chunk first.
+/// name. On a miss, `prepare` receives every span to fetch, newest first, as inclusive UTC
+/// dates. Its fetcher receives those whole-day chunks in order. Without a usable cache,
+/// preparation covers the original range and the fetcher gets its exact instants.
 pub(crate) async fn collect_with_day_cache<F, Fut>(
     dir: &Path,
     connection: &ConnectionId,
     scope: u64,
     options: &CollectOptions,
+    mode: CollectMode,
     policy: CachePolicy,
-    fetch: F,
-) -> Result<Vec<ActivityEntry>>
+    prepare: impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F,
+) -> Result<CollectedBatch>
 where
     F: Fn(CollectOptions) -> Fut,
-    Fut: Future<Output = Result<Vec<ActivityEntry>>>,
+    Fut: Future<Output = Result<CollectedBatch>>,
 {
     let path = dir.join(file_name(connection, scope));
-    collect_with_day_cache_at(&path, connection, options, policy, Utc::now, fetch).await
+    collect_with_day_cache_at(&path, connection, options, mode, policy, Utc::now, prepare).await
 }
 
 pub(crate) fn file_name(connection: &ConnectionId, scope: u64) -> String {
@@ -150,14 +155,15 @@ pub(crate) async fn collect_with_day_cache_at<C, F, Fut>(
     path: &Path,
     connection: &ConnectionId,
     options: &CollectOptions,
+    mode: CollectMode,
     policy: CachePolicy,
     clock: C,
-    fetch: F,
-) -> Result<Vec<ActivityEntry>>
+    prepare: impl FnOnce(&[(NaiveDate, NaiveDate)]) -> F,
+) -> Result<CollectedBatch>
 where
     C: Fn() -> DateTime<Utc>,
     F: Fn(CollectOptions) -> Fut,
-    Fut: Future<Output = Result<Vec<ActivityEntry>>>,
+    Fut: Future<Output = Result<CollectedBatch>>,
 {
     let scope = connection.to_string();
     let now = clock();
@@ -169,13 +175,14 @@ where
     .ok()
     .flatten();
     let Some(mut file) = loaded else {
+        let fetch = prepare(&[options.utc_days()]);
         return fetch(*options).await;
     };
 
     let (first_day, last_day) = options.utc_days();
     let requested: Vec<NaiveDate> = days(first_day, last_day).collect();
     let chunks: Vec<_> = requested
-        .rsplit(|day| file.is_fresh(*day, policy, now))
+        .rsplit(|day| mode == CollectMode::Normal && file.is_fresh(*day, policy, now))
         .flat_map(|run| {
             let size = policy
                 .max_run_days
@@ -189,18 +196,21 @@ where
             &scope,
             format!("All {} days served from cache", requested.len()),
         );
-        return Ok(file.entries_for(options));
+        return Ok(file.batch_for(options));
     };
 
+    let fetch = prepare(&chunks);
     for &(first, last) in &chunks {
         let (Some(start), Some(end)) = (start_of_day(first), end_of_day(last)) else {
             anyhow::bail!("{first} to {last} is out of range");
         };
         let started = clock();
-        let entries = fetch(CollectOptions { start, end }).await?;
-        let fetched = fetched_days(first, last, entries, started);
+        let batch = fetch(CollectOptions { start, end }).await?;
+        let fetched = fetched_days(first, last, batch, started);
         // Each chunk is written as soon as it is in, so a later fetch that fails or is cut off by
         // the connection's deadline does not cost the ones before it.
+        #[cfg(test)]
+        let _ = TEST_CACHE.try_with(|cache| cache.stores.lock().unwrap().push(path.to_owned()));
         let stored = blocking({
             let (path, fetched, scope) = (path.to_path_buf(), fetched.clone(), scope.clone());
             move || store(&path, fetched, now, &scope)
@@ -228,26 +238,29 @@ where
             requested.len() - stale
         ),
     );
-    Ok(file.entries_for(options))
+    Ok(file.batch_for(options))
 }
 
-/// The days `first..=last` as fetched at `started`, each holding the fetched entries of its
-/// UTC day.
+/// Entries and omissions for each fetched UTC day, including empty days.
 fn fetched_days(
     first: NaiveDate,
     last: NaiveDate,
-    fetched: Vec<ActivityEntry>,
+    mut fetched: CollectedBatch,
     started: DateTime<Utc>,
 ) -> BTreeMap<NaiveDate, CachedDay> {
     let fetched_at = started.timestamp_millis();
-    let empty = || CachedDay {
-        fetched_at,
-        entries: Vec::new(),
-    };
-    let mut days: BTreeMap<NaiveDate, CachedDay> =
-        days(first, last).map(|day| (day, empty())).collect();
+    let mut days: BTreeMap<_, _> = days(first, last)
+        .map(|day| {
+            let cached = CachedDay {
+                fetched_at,
+                entries: Vec::new(),
+                partial: fetched.omissions.0.remove(&day).unwrap_or_default(),
+            };
+            (day, cached)
+        })
+        .collect();
 
-    for entry in fetched {
+    for entry in fetched.entries {
         // Outside the run: the widened fetch overlaps neighbouring days, which are either
         // cached already or outside the requested range.
         if let Some(cached) = days.get_mut(&entry.timestamp().utc().date_naive()) {
@@ -269,6 +282,9 @@ struct CachedDay {
     fetched_at: i64,
     /// Each entry as it is sent: its `source` says its kind.
     entries: Vec<ActivityEntry>,
+    /// An absent field gives no evidence about omissions in an older day.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    partial: BTreeSet<IncompleteReason>,
 }
 
 impl Default for CacheFile {
@@ -289,11 +305,14 @@ impl CacheFile {
             return false;
         };
         let settled = end_of_day(day).is_some_and(|end| fetched_at >= end + SETTLE_GRACE);
-        let ttl = if settled {
+        let mut ttl = if settled {
             policy.settled_ttl
         } else {
             policy.recent_ttl
         };
+        if cached.partial.iter().any(|reason| reason.is_temporary()) {
+            ttl = ttl.min(PARTIAL_RESPONSE_TTL);
+        }
         now.signed_duration_since(fetched_at)
             .to_std()
             .is_ok_and(|age| age <= ttl)
@@ -329,13 +348,22 @@ impl CacheFile {
         self.days.len() != before
     }
 
-    fn entries_for(&self, options: &CollectOptions) -> Vec<ActivityEntry> {
+    fn batch_for(&self, options: &CollectOptions) -> CollectedBatch {
         let (first, last) = options.utc_days();
-        self.days
-            .range(first..=last)
-            .flat_map(|(_, cached)| cached.entries.iter().cloned())
-            .filter(|entry| options.contains(entry.timestamp().utc()))
-            .collect()
+        let mut batch = CollectedBatch::default();
+        for (&day, cached) in self.days.range(first..=last) {
+            if !cached.partial.is_empty() {
+                batch.omissions.0.insert(day, cached.partial.clone());
+            }
+            batch.entries.extend(
+                cached
+                    .entries
+                    .iter()
+                    .filter(|entry| options.contains(entry.timestamp().utc()))
+                    .cloned(),
+            );
+        }
+        batch
     }
 }
 
@@ -460,9 +488,26 @@ fn cache_folder_is_private(folder: &Folder, scope: &str) -> bool {
     }
 }
 
+// Scoped to a test host's work, so parallel tests never share paths or writes.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct TestCache {
+    pub(crate) dir: PathBuf,
+    pub(crate) stores: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_CACHE: TestCache;
+}
+
 /// OS cache directory, never the working directory: an app started from the Start menu or
 /// Finder runs in a folder it cannot write to. `ACTIVITY_LOG_CACHE_DIR` overrides it.
 pub fn cache_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Ok(dir) = TEST_CACHE.try_with(|cache| cache.dir.clone()) {
+        return dir;
+    }
     if let Some(dir) = crate::platform::dirs::env_path("ACTIVITY_LOG_CACHE_DIR") {
         return dir;
     }

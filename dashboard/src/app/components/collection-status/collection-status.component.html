@@ -1,8 +1,17 @@
 <!--
-  Everything here floats over the main panel: a collection that starts or ends
-  must never push the timeline around.
+  Progress and actions float above the view. A persistent warning has its own space
+  so the last activity remains reachable.
 -->
 <div class="live-region" appAutoAnimate role="status" aria-live="polite">
+  @if (incomplete(); as sources) {
+    <div class="incomplete" data-tone="warn" tabindex="0">
+      <mat-icon>warning_amber</mat-icon>
+      <div>
+        <strong>Incomplete activity.</strong> Check the original sources or collect again later.
+        {{ sources }}
+      </div>
+    </div>
+  }
   @if (banner(); as banner) {
     @if (banner.busy) {
       <div #shown class="sync-pill" [attr.data-tone]="banner.tone" [title]="banner.message">

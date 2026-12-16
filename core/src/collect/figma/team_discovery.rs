@@ -110,10 +110,10 @@ pub(super) async fn refresh(
     principal: &str,
     teams: &[(usize, FigmaTeamId)],
     recent_range: bool,
-) -> Result<()> {
+) -> Result<Option<DateTime<Utc>>> {
     let book = &run.book;
     let mut listed = BTreeMap::new();
-    let mut invalid_keys = 0;
+    let mut invalid_keys = InvalidKeys::default();
     for (position, team) in teams {
         let failed = |cause| TeamDiscoveryError {
             position: *position,
@@ -160,13 +160,22 @@ pub(super) async fn refresh(
         book.remember_team(team.clone(), Some(discovered), files, Utc::now())
             .await?;
     }
-    if invalid_keys > 0 {
+    if invalid_keys.count > 0 {
         diagnostics::warn(
             Source::Figma.as_ref(),
-            format!("Skipped invalid file keys from Figma team folders ({invalid_keys} affected)"),
+            format!(
+                "Skipped invalid file keys from Figma team folders ({} affected)",
+                invalid_keys.count
+            ),
         );
     }
-    Ok(())
+    Ok(invalid_keys.latest)
+}
+
+#[derive(Default)]
+struct InvalidKeys {
+    count: usize,
+    latest: Option<DateTime<Utc>>,
 }
 
 async fn discover_folders(
@@ -200,7 +209,7 @@ async fn list_files(
     api: &FigmaApi,
     folders: &BTreeSet<FigmaFolderId>,
     listed: &mut BTreeMap<FigmaFolderId, Vec<(FigmaFileKey, DateTime<Utc>)>>,
-    invalid_keys: &mut usize,
+    invalid_keys: &mut InvalidKeys,
 ) -> Result<FileTimes, TeamFailure> {
     let mut sightings = FileTimes::new();
     for folder in folders {
@@ -213,7 +222,11 @@ async fn list_files(
                     .into_iter()
                     .filter_map(|file| {
                         let key = file.key.as_str().and_then(FigmaFileKey::from_key);
-                        *invalid_keys += usize::from(key.is_none());
+                        if key.is_none() {
+                            invalid_keys.count += 1;
+                            invalid_keys.latest =
+                                invalid_keys.latest.max(Some(file.last_modified.utc()));
+                        }
                         key.map(|key| (key, file.last_modified.utc()))
                     })
                     .collect();

@@ -176,6 +176,26 @@ export const githubPullRequestEntry = {
   },
 } satisfies GitHubEntry
 
+export const incompleteLog: ActivityLog = {
+  ...activityLog,
+  meta: {
+    ...activityLog.meta,
+    incomplete: [
+      { connection: providerInfo[0].connection, reasons: ['unreadable'] },
+      {
+        connection: providerInfo[1].connection,
+        reasons: ['partialResponse', 'accessRestricted', 'sourceLimit'],
+      },
+    ],
+  },
+}
+
+export const incompleteAnswer = {
+  ...incompleteLog,
+  kind: 'ready',
+  stamp: { epoch: 'a', authority: '1', revision: 1 },
+} satisfies CollectAnswer
+
 /** `activityLog` while its collection still runs: Git is in, Jira is pending. */
 export const collectingLog: ActivityLog = {
   meta: { ...activityLog.meta, pending: [{ source: 'jira', name: 'default' }] },

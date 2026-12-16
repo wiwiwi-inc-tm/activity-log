@@ -97,6 +97,7 @@ fn history(label: &str, email: Option<&str>, commits: Vec<GitEntry>) -> RepoHist
 #[test]
 fn own_commits_match_every_known_email_case_insensitively() {
     let (found, own, ignored) = own_commits(RepoCommits {
+        omissions: Default::default(),
         repos: vec![
             history(
                 "api",
@@ -133,6 +134,7 @@ fn own_commits_match_every_known_email_case_insensitively() {
 #[test]
 fn own_commits_keep_nothing_without_any_identity() {
     let (found, own, ignored) = own_commits(RepoCommits {
+        omissions: Default::default(),
         repos: vec![
             history("api", None, vec![entry("api", "a", "me@example.com")]),
             history("web", None, Vec::new()),

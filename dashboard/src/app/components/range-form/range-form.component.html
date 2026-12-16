@@ -53,4 +53,18 @@
     </span>
     <app-key-tag shortcut="app.collect" />
   </button>
+  <button
+    appButton
+    type="button"
+    variant="secondary"
+    size="lg"
+    icon="cloud_sync"
+    class="btn-refresh"
+    aria-label="Refresh visible range"
+    matTooltip="Refresh the visible dates directly from sources. Access limits and retry delays for missing Figma files or busy servers still apply."
+    [disabled]="!data.refreshableRange()"
+    (click)="data.forceCollectShownRange()"
+  >
+    <span class="btn-refresh-label">Refresh</span>
+  </button>
 </form>

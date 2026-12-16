@@ -491,11 +491,19 @@ threadNumber?: number, });
 
 export type ActivityEntry = GitEntry | GitLabEntry | GitHubEntry | JiraEntry | OutlookEntry | SystemEntry | CalendarEntry | FigmaEntry;
 
+export type IncompleteReason = "partialResponse" | "accessRestricted" | "sourceLimit" | "unreadable";
+
+export type IncompleteConnection = { connection: ConnectionId, reasons: Array<IncompleteReason>, };
+
 export type ActivityLogMeta = { generated: string, start: string, end: string,
 /**
- * Connections still being checked or collected: the log is partial until this is empty.
+ * Connections still being checked or collected.
  */
-pending?: Array<ConnectionId>, };
+pending?: Array<ConnectionId>,
+/**
+ * Connections with known omissions in the activity shown, including carried results.
+ */
+incomplete?: Array<IncompleteConnection>, };
 
 export type ConnectionCount = { connection: ConnectionId, count: number, };
 
@@ -507,7 +515,9 @@ mergedCount: number, };
 
 export type ActivityLog = { meta: ActivityLogMeta, summary: CollectedActivitySummary, entries: Array<ActivityEntry>, };
 
-export type CollectRequest = { start: string, end: string, };
+export type CollectMode = "normal" | "force";
+
+export type CollectRequest = { start: string, end: string, mode?: CollectMode, };
 
 export type CollectionFailedResponse = { start: string, end: string, error: string, };
 

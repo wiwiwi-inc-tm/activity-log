@@ -4,14 +4,15 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     collect::git::{
-        collect_local_repos,
+        collect_git, collect_local_repos,
+        identity::own_commits,
         tests::{
             collect, commit_file, commit_hashes, config_of, detach_head, git_output, git_time,
             init_repo, march, options, repo_with_base, run_git, run_git_with_env, set_repo_email,
             stash_push, stashes, utc_time,
         },
     },
-    provider::git::GitConfig,
+    provider::{connection::ConnectionLocation, git::GitConfig},
 };
 
 #[tokio::test]
@@ -269,8 +270,11 @@ async fn refs_of_the_stash_are_no_history() {
     run_git(repo.path(), &["stash", "clear"]);
     run_git(repo.path(), &["update-ref", "refs/stash/backup", &stash]);
 
-    let entries = collect(&march(), &config_of(&repo)).await.unwrap();
-
+    let read = collect_git(&march(), &config_of(&repo), ConnectionLocation::Local)
+        .await
+        .unwrap();
+    assert!(read.omissions.0.is_empty());
+    let (_, entries, _) = own_commits(read);
     assert_eq!(commit_hashes(&entries), vec![base.as_str()]);
     assert!(stashes(&entries).is_empty());
 }
@@ -356,6 +360,10 @@ fn a_broken_stash_ref_keeps_the_history() {
         })
         .unwrap();
 
+        assert_eq!(
+            read.omissions.0[&march().start.date_naive()],
+            [crate::model::IncompleteReason::Unreadable].into()
+        );
         let entries = read
             .repos
             .into_iter()
@@ -416,6 +424,10 @@ fn a_stash_whose_base_is_gone_keeps_the_history() {
         collect_local_repos(&march(), &config_of(&repo), &Default::default())
     })
     .unwrap();
+    assert_eq!(
+        read.omissions.0[&march().start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
     let entries = read
         .repos
         .into_iter()

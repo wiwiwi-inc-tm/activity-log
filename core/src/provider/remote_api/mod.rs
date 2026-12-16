@@ -14,9 +14,10 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::{
     model::{IdentityEvidence, ProviderProblem, RemoteIdentity},
     provider::{
+        backoff::{Issued, Receipt},
         provider_check_result::ProviderCheckResult,
         provider_runtime::check_time_left,
-        remote_error::{ApiError, QueryAnswer, Quota, busy, query_data, retry_after},
+        remote_error::{ApiError, QueryAnswer, busy, retry_after},
     },
 };
 
@@ -117,6 +118,7 @@ enum Request {
 }
 
 pub(crate) struct RemoteClient {
+    issued: Option<Issued>,
     base: Url,
     client: Client,
     auth_name: HeaderName,
@@ -141,12 +143,17 @@ impl RemoteClient {
         let mut auth_value = HeaderValue::from_str(auth_value).map_err(|_| SetupError::Token)?;
         auth_value.set_sensitive(true);
         let home = base.clone();
+        let issued = Issued::current();
+        let hops = issued.clone();
         let client = builder
-            .redirect(Policy::custom(move |attempt| redirect(&home, attempt)))
+            .redirect(Policy::custom(move |attempt| {
+                redirect(&home, hops.as_ref(), attempt)
+            }))
             .build()
             .map_err(|_| SetupError::Client)?;
 
         Ok(Self {
+            issued,
             base,
             client,
             auth_name,
@@ -199,7 +206,9 @@ impl RemoteClient {
         url: Url,
         retry: Retry,
     ) -> Result<(T, reqwest::header::HeaderMap), ApiError> {
-        self.request_json(Request::Get, url, retry).await
+        self.request_json(Request::Get, url, retry)
+            .await
+            .map(|(value, headers, _)| (value, headers))
     }
 
     /// Sends a JSON request through the same origin and retry checks as a GET. Use
@@ -209,11 +218,11 @@ impl RemoteClient {
         url: Url,
         body: &B,
         retry: Retry,
-    ) -> Result<T, PostJsonError> {
+    ) -> Result<(T, Receipt), PostJsonError> {
         let body = serde_json::to_vec(body).map_err(PostJsonError::Encode)?;
         self.request_json(Request::PostJson(body), url, retry)
             .await
-            .map(|(value, _)| value)
+            .map(|(value, _, receipt)| (value, receipt))
             .map_err(PostJsonError::from)
     }
 
@@ -224,8 +233,10 @@ impl RemoteClient {
         body: &B,
         retry: Retry,
     ) -> Result<T, PostJsonError> {
-        let response = self.post_json(url, body, retry).await?;
-        query_data(response, &self.secrets()).map_err(PostJsonError::from)
+        self.post_graphql_answer(url, body, retry)
+            .await?
+            .complete()
+            .map_err(PostJsonError::from)
     }
 
     /// Gives a provider its response envelope to apply its own partial-answer policy.
@@ -235,8 +246,10 @@ impl RemoteClient {
         body: &B,
         retry: Retry,
     ) -> Result<QueryAnswer, PostJsonError> {
-        let response = self.post_json(url, body, retry).await?;
-        QueryAnswer::read(response, &self.secrets()).map_err(PostJsonError::from)
+        let (response, receipt) = self.post_json(url, body, retry).await?;
+        let answer = QueryAnswer::read(response, &self.secrets())?;
+        receipt.query(self.issued.as_ref(), &answer);
+        Ok(answer)
     }
 
     /// [`Self::get_json_with_headers`], with `check` run on a successful answer's headers before
@@ -248,7 +261,9 @@ impl RemoteClient {
         retry: Retry,
         check: impl FnOnce(&HeaderMap) -> Result<(), E>,
     ) -> Result<Result<(T, HeaderMap), E>, ApiError> {
-        self.request_checked(Request::Get, url, retry, check).await
+        self.request_checked(Request::Get, url, retry, check)
+            .await
+            .map(|result| result.map(|(value, headers, _)| (value, headers)))
     }
 
     async fn request_json<T: DeserializeOwned>(
@@ -256,7 +271,7 @@ impl RemoteClient {
         request: Request,
         url: Url,
         retry: Retry,
-    ) -> Result<(T, HeaderMap), ApiError> {
+    ) -> Result<(T, HeaderMap, Receipt), ApiError> {
         let Ok(answer) = self
             .request_checked(request, url, retry, |_| Ok::<(), Infallible>(()))
             .await?;
@@ -269,15 +284,15 @@ impl RemoteClient {
         url: Url,
         retry: Retry,
         check: impl FnOnce(&HeaderMap) -> Result<(), E>,
-    ) -> Result<Result<(T, HeaderMap), E>, ApiError> {
+    ) -> Result<Result<(T, HeaderMap, Receipt), E>, ApiError> {
         // Only `endpoint` builds URLs, so this holds; it keeps the credentials at home if a
         // caller ever changes that.
         if url.origin() != self.base.origin() {
             return Err(ApiError::Unreachable);
         }
 
-        let response = self.send(&request, &url).await?;
-        let received_at = Utc::now();
+        let (response, receipt) = self.send(&request, &url).await?;
+        let received_at = receipt.wall;
         let budget = check_time_left().map(|left| left.saturating_sub(CHECK_MARGIN));
         if retry == Retry::OnceShort
             && let Some(wait) = retry_wait(response.status(), response.headers(), received_at)
@@ -297,8 +312,8 @@ impl RemoteClient {
             drop(response);
             let retried = async {
                 tokio::time::sleep(wait).await;
-                let response = self.send(&request, &url).await?;
-                self.read_response(response, Utc::now(), check).await
+                let (response, receipt) = self.send(&request, &url).await?;
+                self.read_response(response, receipt, check).await
             };
             return match fallback {
                 Some((left, busy)) => tokio::time::timeout(left, retried)
@@ -307,10 +322,10 @@ impl RemoteClient {
                 None => retried.await,
             };
         }
-        self.read_response(response, received_at, check).await
+        self.read_response(response, receipt, check).await
     }
 
-    async fn send(&self, request: &Request, url: &Url) -> Result<Response, ApiError> {
+    async fn send(&self, request: &Request, url: &Url) -> Result<(Response, Receipt), ApiError> {
         let builder = match request {
             Request::Get => self.client.get(url.clone()),
             Request::PostJson(body) => self
@@ -319,19 +334,24 @@ impl RemoteClient {
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.clone()),
         };
-        builder
+        if let Some(issued) = &self.issued {
+            issued.admit().map_err(|refusal| refusal.into_error())?;
+        }
+        let response = builder
             .header(&self.auth_name, &self.auth_value)
             .send()
             .await
-            .map_err(|err| ApiError::from_transport(&err))
+            .map_err(|err| ApiError::from_transport(&err))?;
+        let receipt = Receipt::headers(self.issued.as_ref(), response.status(), response.headers());
+        Ok((response, receipt))
     }
 
     async fn read_response<T: DeserializeOwned, E>(
         &self,
         response: Response,
-        received_at: DateTime<Utc>,
+        receipt: Receipt,
         check: impl FnOnce(&HeaderMap) -> Result<(), E>,
-    ) -> Result<Result<(T, HeaderMap), E>, ApiError> {
+    ) -> Result<Result<(T, HeaderMap, Receipt), E>, ApiError> {
         let status = response.status();
         let headers = response.headers().clone();
         if !status.is_success() {
@@ -339,7 +359,7 @@ impl RemoteClient {
             return Err(ApiError::from_status(
                 status,
                 &headers,
-                received_at,
+                receipt.wall,
                 &body,
                 &self.secrets(),
             ));
@@ -347,12 +367,16 @@ impl RemoteClient {
         if let Err(refused) = check(&headers) {
             return Ok(Err(refused));
         }
+        #[cfg(test)]
+        if let Ok(delay) = test_server::BODY_DELAY.try_with(|delay| *delay) {
+            tokio::time::advance(delay).await;
+        }
         let body = response
             .bytes()
             .await
             .map_err(|err| ApiError::from_transport(&err))?;
         let value = serde_json::from_slice(&body).map_err(|_| ApiError::Decode)?;
-        Ok(Ok((value, headers)))
+        Ok(Ok((value, headers, receipt)))
     }
 }
 
@@ -414,13 +438,17 @@ async fn read_prefix(mut response: Response, limit: usize) -> (Vec<u8>, bool) {
 
 /// A redirect is followed only to the configured origin: same scheme, host and port. reqwest
 /// strips `Authorization` on such a change, but never `PRIVATE-TOKEN`.
-fn redirect(base: &Url, attempt: Attempt) -> Action {
+fn redirect(base: &Url, issued: Option<&Issued>, attempt: Attempt) -> Action {
     if attempt.previous().len() > MAX_REDIRECTS {
         attempt.error("too many redirects")
-    } else if follows(base, attempt.url()) {
-        attempt.follow()
-    } else {
+    } else if !follows(base, attempt.url()) {
         attempt.stop()
+    } else if let Some(issued) = issued
+        && let Err(refusal) = issued.admit()
+    {
+        attempt.error(refusal)
+    } else {
+        attempt.follow()
     }
 }
 
@@ -431,8 +459,7 @@ fn follows(base: &Url, next: &Url) -> bool {
 /// How long to wait before the one retry of a busy answer, if it gets one.
 fn retry_wait(status: StatusCode, headers: &HeaderMap, now: DateTime<Utc>) -> Option<u64> {
     let wait = retry_after(headers, now)?;
-    (busy(status, Some(wait), Quota::from_headers(headers)) && wait <= MAX_RETRY_WAIT_SECONDS)
-        .then_some(wait)
+    (busy(status, Some(wait), None) && wait <= MAX_RETRY_WAIT_SECONDS).then_some(wait)
 }
 
 /// A startup check's answer from its identity request (Jira `/myself`, GitLab `/user`):

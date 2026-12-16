@@ -92,16 +92,15 @@ mod processes {
         time::{Duration, Instant},
     };
 
-    use super::{super::run_cancellable, Stopped, cancel_after};
+    use rustix::process::{Pid, test_kill_process};
 
-    fn alive(pid: i32) -> bool {
-        unsafe { libc::kill(pid, 0) == 0 }
-    }
+    use super::{super::run_cancellable, Stopped, cancel_after};
 
     /// Until `pid` is gone, at most 2 s.
     fn ends(pid: i32) -> bool {
         let started = Instant::now();
-        while alive(pid) {
+        let pid = Pid::from_raw(pid).unwrap();
+        while test_kill_process(pid).is_ok() {
             if started.elapsed() > Duration::from_secs(2) {
                 return false;
             }

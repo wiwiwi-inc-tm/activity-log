@@ -19,7 +19,7 @@ use gix::bstr::{BStr, ByteSlice};
 
 use crate::{
     diagnostics,
-    model::{CollectOptions, GitEntry},
+    model::{CollectOptions, GitEntry, IncompleteReason, Omissions},
     platform::blocking::{Stopped, blocking_until_dropped},
     provider::{connection::ConnectionLocation, git::GitConfig},
 };
@@ -76,6 +76,7 @@ pub(crate) struct WslTarget {
 #[derive(Debug, Default)]
 pub(crate) struct RepoCommits {
     pub repos: Vec<RepoHistory>,
+    pub omissions: Omissions,
     /// Emails configured outside any repository, such as a WSL distribution's global config.
     pub identities: Vec<String>,
 }
@@ -126,6 +127,7 @@ pub(crate) fn collect_local_repos(
         return Err(stopped());
     }
     let mut repos = Vec::new();
+    let mut omissions = Omissions::default();
     let mut via_cli = 0;
     let mut seen = HashSet::new();
     let mut worktrees = 0;
@@ -138,6 +140,7 @@ pub(crate) fn collect_local_repos(
         let repo = match open_repo_strict(&repo_path) {
             Ok(repo) => repo,
             Err(err) => {
+                omissions.record(options, IncompleteReason::Unreadable);
                 diagnostics::warn(
                     "git",
                     format!("Skipped {}: cannot open: {err}", repo_path.display()),
@@ -158,31 +161,36 @@ pub(crate) fn collect_local_repos(
             via_cli += 1;
             Some(email)
         });
-        let mut entries = match collect_repo_entries(&repo, &repo_name, options, cancelled) {
-            Ok(commits) => commits,
-            Err(_) if cancelled.load(Ordering::Relaxed) => return Err(stopped()),
-            Err(err) => {
-                diagnostics::warn(
-                    "git",
-                    format!(
-                        "Skipped {}: reading history failed: {err}",
-                        repo_path.display()
-                    ),
-                );
-                Vec::new()
-            }
-        };
+        let mut entries =
+            match collect_repo_entries(&repo, &repo_name, options, cancelled, &mut omissions) {
+                Ok(commits) => commits,
+                Err(_) if cancelled.load(Ordering::Relaxed) => return Err(stopped()),
+                Err(err) => {
+                    omissions.record(options, IncompleteReason::Unreadable);
+                    diagnostics::warn(
+                        "git",
+                        format!(
+                            "Skipped {}: reading history failed: {err}",
+                            repo_path.display()
+                        ),
+                    );
+                    Vec::new()
+                }
+            };
         // Apart from the history: stashes that cannot be read never cost its commits.
         match collect_stashes(&repo, &repo_name, options, cancelled) {
             Ok(stashes) => entries.extend(stashes),
             Err(_) if cancelled.load(Ordering::Relaxed) => return Err(stopped()),
-            Err(err) => diagnostics::warn(
-                "git",
-                format!(
-                    "Skipped the stashes of {}: reading them failed: {err}",
-                    repo_path.display()
-                ),
-            ),
+            Err(err) => {
+                omissions.record(options, IncompleteReason::Unreadable);
+                diagnostics::warn(
+                    "git",
+                    format!(
+                        "Skipped the stashes of {}: reading them failed: {err}",
+                        repo_path.display()
+                    ),
+                );
+            }
         }
         repos.push(RepoHistory {
             label: repo_name,
@@ -205,6 +213,7 @@ pub(crate) fn collect_local_repos(
     }
     Ok(RepoCommits {
         repos,
+        omissions,
         identities: Vec::new(),
     })
 }

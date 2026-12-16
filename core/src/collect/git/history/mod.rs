@@ -10,7 +10,7 @@ use gix::{ObjectId, Repository, revision::walk::Sorting};
 use super::{bstr_to_string, gix_time_to_rfc3339, stash::STASH_REF};
 use crate::{
     diagnostics,
-    model::{CollectOptions, GitEntry, Timestamp},
+    model::{CollectOptions, GitEntry, IncompleteReason, Omissions, Timestamp},
     platform::blocking::Stopped,
 };
 
@@ -36,6 +36,7 @@ pub(super) fn collect_repo_entries(
     repo_name: &str,
     options: &CollectOptions,
     cancelled: &AtomicBool,
+    omissions: &mut Omissions,
 ) -> Result<Vec<GitEntry>> {
     let head = head_target(repo);
     let cutoff = history_cutoff(options).timestamp();
@@ -68,6 +69,7 @@ pub(super) fn collect_repo_entries(
     let mut starts = Vec::new();
     let roots = walk_roots(repo)?;
     if let Some(first) = &roots.unreadable {
+        omissions.record(options, IncompleteReason::Unreadable);
         warn_unreadable_refs(repo_name, roots.skipped, first);
     }
     for tip in roots.tips {
@@ -208,8 +210,16 @@ fn walk_roots(repo: &Repository) -> Result<WalkRoots> {
                 continue;
             }
         };
+        let object = match repo.find_object(id) {
+            Ok(object) => object,
+            Err(error) => {
+                roots.skipped += 1;
+                roots.unreadable.get_or_insert(error.into());
+                continue;
+            }
+        };
         // A ref of a tag or a tree names no history.
-        let Ok(commit) = repo.find_commit(id) else {
+        let Ok(commit) = object.try_into_commit() else {
             continue;
         };
         let root = if stash {

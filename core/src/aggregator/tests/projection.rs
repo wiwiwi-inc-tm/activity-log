@@ -31,11 +31,11 @@ fn row_counts(report: &RunReport, log: &ActivityLog) -> (usize, usize) {
         .iter()
         .map(|(_, slot)| match slot {
             Slot::Settled(outcome) | Slot::Kept(outcome) => {
-                outcome.entries().map_or(0, |v| v.len())
+                outcome.batch().map_or(0, |batch| batch.entries.len())
             }
             Slot::Pending {
                 carried: Some(stored),
-            } => stored.entries.len(),
+            } => stored.batch.entries.len(),
             _ => 0,
         })
         .sum();

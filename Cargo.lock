@@ -1059,6 +1059,7 @@ dependencies = [
  "oo7",
  "rcgen",
  "reqwest",
+ "rustix",
  "rustls",
  "security-framework",
  "serde",

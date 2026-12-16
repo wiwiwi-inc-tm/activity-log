@@ -133,6 +133,43 @@ fn parses_namespaced_windows_event_xml() {
 }
 
 #[test]
+fn missing_windows_event_time_marks_the_query_without_losing_other_rows() {
+    let (start, end) = tenth_of_november();
+    let (events, omissions) = super::windows::parse_log(
+        vec![
+            "<Event><EventID>6005</EventID></Event>".into(),
+            "<Event><EventID>6006</EventID><TimeCreated SystemTime='2026-11-10T08:00:00Z'/></Event>".into(),
+        ],
+        &crate::model::CollectOptions { start, end },
+    ).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].id, 6006);
+    assert_eq!(
+        omissions.0[&start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
+}
+
+#[test]
+fn missing_windows_event_id_affects_only_its_known_utc_day() {
+    let (start, end) = tenth_of_november();
+    let (events, omissions) = super::windows::parse_log(
+        vec![
+            "<Event><TimeCreated SystemTime='2026-11-10T00:15:00+01:00'/></Event>".into(),
+            "<Event><TimeCreated SystemTime='2026-11-10T23:00:00Z'/></Event>".into(),
+        ],
+        &crate::model::CollectOptions { start, end },
+    )
+    .unwrap();
+    assert!(events.is_empty());
+    assert_eq!(omissions.0.len(), 1);
+    assert_eq!(
+        omissions.0[&start.date_naive()],
+        [crate::model::IncompleteReason::Unreadable].into()
+    );
+}
+
+#[test]
 fn ignores_windows_event_xml_missing_timestamp() {
     let event =
         parse_event_xml(r#"<Event><System><EventID>6005</EventID></System></Event>"#).unwrap();
@@ -191,6 +228,28 @@ fn parses_macos_last_output() {
     assert_eq!(
         entries[1].timestamp.to_string(),
         local_rfc3339(2026, 5, 13, 17, 23)
+    );
+}
+
+#[test]
+fn a_failed_power_log_keeps_boot_entries_and_both_causes() {
+    let (start, end) = tenth_of_november();
+    let boots = parse_last_output("reboot time Tue Nov 10 2026 10:00".into(), start, end, Utc);
+    let (entries, omissions) = super::macos::combine_logs(
+        &crate::model::CollectOptions { start, end },
+        (boots, true),
+        Err(anyhow::anyhow!("pmset failed")),
+    );
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].entry_type, SystemEntryType::Boot);
+    use crate::model::IncompleteReason;
+    assert_eq!(
+        omissions.0[&start.date_naive()],
+        [
+            IncompleteReason::PartialResponse,
+            IncompleteReason::Unreadable
+        ]
+        .into()
     );
 }
 
@@ -369,6 +428,11 @@ fn stops_at_the_first_sleep_or_wake_after_the_range() {
     assert!(matches!(
         classify_power_line(&before, start, end),
         PowerLine::Skip
+    ));
+    let unreadable = power_line("2026-11-99 00:00:00 +0100", "Wake", "Wake from Deep Idle");
+    assert!(matches!(
+        classify_power_line(&unreadable, start, end),
+        PowerLine::Unreadable
     ));
     for junk in [
         "",

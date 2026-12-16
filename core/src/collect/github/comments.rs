@@ -11,7 +11,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::{
     diagnostics,
     model::{
-        ConnectionId, Timestamp,
+        ConnectionId, IncompleteReason, Timestamp,
         github::{CommentTarget, GitHubAction, IssueRef},
     },
     provider::{
@@ -115,6 +115,7 @@ struct ConnectionState {
 
 struct ConversationWalk {
     pager: Pager,
+    missing_through: BTreeMap<IncompleteReason, Option<DateTime<Utc>>>,
     oldest_update: Option<DateTime<Utc>>,
     comments: BTreeMap<DateTime<Utc>, Vec<ConversationComment>>,
     refused_comments: usize,
@@ -124,6 +125,7 @@ impl Default for ConversationWalk {
     fn default() -> Self {
         Self {
             pager: Pager::new(),
+            missing_through: BTreeMap::new(),
             oldest_update: None,
             comments: BTreeMap::new(),
             refused_comments: 0,
@@ -189,6 +191,7 @@ impl Collection<'_> {
             .oldest_update
             .is_none_or(|update| update >= self.options.start)
         {
+            let mut denied = 0;
             let Some(batch) = walk
                 .pager
                 .next::<_, anyhow::Error>(
@@ -203,7 +206,7 @@ impl Collection<'_> {
                             &[QueryErrorKind::Forbidden, QueryErrorKind::NotFound],
                         )
                         .map_err(GitHubApi::failure)?;
-                        walk.refused_comments += refused;
+                        denied = refused;
                         Ok(response.viewer.issue_comments)
                     },
                     |row: &ConversationComment| &row.id,
@@ -213,6 +216,19 @@ impl Collection<'_> {
                 break;
             };
             self.skipped += batch.skipped;
+            walk.refused_comments += denied;
+            // Pages descend by update time. An unreadable comment can have been
+            // created no later than the previous page's last readable update.
+            for (count, reason) in [
+                (denied, IncompleteReason::AccessRestricted),
+                (batch.skipped, IncompleteReason::Unreadable),
+            ] {
+                if count > 0 {
+                    walk.missing_through
+                        .entry(reason)
+                        .or_insert(walk.oldest_update);
+                }
+            }
             // Save the entire page, including rows that belong to a later, older chunk.
             for comment in batch.rows {
                 let created_at = comment.created_at.utc();
@@ -227,6 +243,9 @@ impl Collection<'_> {
             }
         }
 
+        for (&reason, &latest) in &walk.missing_through {
+            crate::collect::record_through(&mut self.omissions, &self.options, latest, reason);
+        }
         for (_, comments) in walk.comments.range(self.options.start..self.options.end) {
             for comment in comments {
                 self.conversation_comment(comment);
@@ -256,6 +275,10 @@ impl Collection<'_> {
             )
         } else {
             self.skipped += 1;
+            self.omissions.record_day(
+                comment.created_at.utc().date_naive(),
+                IncompleteReason::Unreadable,
+            );
             return;
         };
         self.entries.push(entry(
@@ -296,6 +319,10 @@ impl Collection<'_> {
                     {
                         RepositoryNode::Readable(page) => Ok(Some(page)),
                         RepositoryNode::Unavailable => {
+                            self.omissions.record_day(
+                                submitted_at.utc().date_naive(),
+                                IncompleteReason::AccessRestricted,
+                            );
                             self.unreadable_comment_repositories
                                 .insert(item.repository.name_with_owner.clone());
                             Ok(None)
@@ -306,7 +333,13 @@ impl Collection<'_> {
             )
             .await?
         {
-            self.skipped += batch.skipped;
+            if batch.skipped > 0 {
+                self.skipped += batch.skipped;
+                self.omissions.record_day(
+                    submitted_at.utc().date_naive(),
+                    IncompleteReason::Unreadable,
+                );
+            }
             for comment in batch.rows {
                 let web_url = self.shown_url(item.url.as_deref());
                 self.entries.push(entry(
