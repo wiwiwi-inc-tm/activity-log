@@ -21,7 +21,7 @@ pub(crate) enum Transport {
     /// Every request and redirect is `https`, the download URL from the unsigned manifest too.
     HttpsOnly,
     /// The tests' loopback server.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     LoopbackHttp,
 }
 
@@ -30,7 +30,11 @@ pub(crate) fn updater<R: Runtime>(
     endpoint: Url,
     transport: Transport,
 ) -> tauri_plugin_updater::Result<Updater> {
-    let https_only = transport == Transport::HttpsOnly;
+    let https_only = match transport {
+        Transport::HttpsOnly => true,
+        #[cfg(test)]
+        Transport::LoopbackHttp => false,
+    };
     app.updater_builder()
         .endpoints(vec![endpoint])?
         .version_comparator(|installed, release| stable_newer(&installed, &release.version))

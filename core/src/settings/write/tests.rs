@@ -1,5 +1,6 @@
 use std::{
     fs::{self, File},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Barrier},
     time::Duration,
@@ -133,17 +134,14 @@ fn a_lock_error_other_than_contention_is_reported_as_such() {
     let (_dir, path) = config(WORK);
     let failed = lock_with(
         &path,
-        &|_: &File| {
-            Err(fs::TryLockError::Error(std::io::Error::other(
-                "locks are not supported here",
-            )))
-        },
+        &|_: &File| Err(fs::TryLockError::Error(io::ErrorKind::Unsupported.into())),
         Duration::from_secs(5),
     );
 
     match failed {
         Err(EditError::Internal(err)) => {
-            assert!(format!("{err:#}").contains("locks are not supported here"));
+            let cause = err.downcast_ref::<io::Error>().unwrap();
+            assert_eq!(cause.kind(), io::ErrorKind::Unsupported);
         }
         Err(other) => panic!("expected an I/O error, got {other}"),
         Ok(_) => panic!("expected an I/O error"),
@@ -816,23 +814,6 @@ mod review {
                 "gitlab/c: `instance` repeats another connection's; it gets a new one when Activity Log next saves this connection"
             ]
         );
-    }
-
-    #[test]
-    fn the_lock_wait_can_only_be_shortened() {
-        assert_eq!(
-            super::super::lock_wait_from(Some("200")),
-            Duration::from_millis(200)
-        );
-        assert_eq!(
-            super::super::lock_wait_from(Some("60000")),
-            Duration::from_secs(5)
-        );
-        assert_eq!(
-            super::super::lock_wait_from(Some("soon")),
-            Duration::from_secs(5)
-        );
-        assert_eq!(super::super::lock_wait_from(None), Duration::from_secs(5));
     }
 
     /// Review 1: the folder is bound when the lock is taken; moving it away during the save

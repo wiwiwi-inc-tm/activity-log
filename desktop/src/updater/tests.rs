@@ -896,6 +896,35 @@ async fn https_only_refuses_a_plain_http_endpoint() {
     assert_eq!(fixture.server.requests.lock().unwrap().len(), 0);
 }
 
+/// The plugin applies the same HTTPS policy to the asset URL from the unsigned manifest.
+#[tokio::test]
+async fn https_only_refuses_a_plain_http_asset() {
+    let _log = DIAGNOSTICS.lock().await;
+    let fixture = Fixture::new(Ok(UpdateDelivery::InPlace), Transport::HttpsOnly, io_error).await;
+    let url = format!("{}/update", fixture.server.url);
+    let signature = fixture.signature(PAYLOAD, Signed::For(NEXT));
+    fixture.server.route("/update", Reply::ok(PAYLOAD));
+
+    // Restore the offer locally so only the asset URL is exercised.
+    let endpoint = update::manifest_url();
+    let update = plugin::updater(fixture.app.handle(), endpoint, Transport::HttpsOnly)
+        .unwrap()
+        .restore_update(manifest(NEXT, &url, &signature, None))
+        .unwrap()
+        .unwrap();
+    let error = timeout(TEST_WAIT, update.download(|_, _| {}, || {}))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::Reqwest(e) if e.is_builder()
+            && e.url().is_some_and(|rejected| rejected.as_str() == url.as_str())
+    ));
+    assert_eq!(failure_of(&error), UpdateFailure::Unavailable);
+    assert_eq!(fixture.server.requests.lock().unwrap().len(), 0);
+}
+
 /// Redaction is the product here, so the logged text is asserted.
 #[tokio::test]
 async fn logs_carry_no_address_or_signature() {
