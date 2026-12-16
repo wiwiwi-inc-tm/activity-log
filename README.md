@@ -17,7 +17,6 @@ time you spent in meetings or export the result as Markdown or JSON.
 ## Getting started
 
 1. Install the [desktop app](desktop/README.md) from [GitHub Releases](https://github.com/wiwiwi-inc-tm/activity-log/releases) when available, or [build it from source](desktop/README.md#build-from-source).
-   If you're upgrading from 0.0.7, read about the [one-time import](core/README.md#upgrading-from-007) before adding a source.
 2. On a fresh install, try **Add source → Git**. No token is needed. Adding Git can start a scan
    of your home folder immediately, up to four levels deep with [some folders skipped](core/README.md#git).
    Replace the default in **Git Dirs** with the full path of one small, readable repository and choose **Save settings**.

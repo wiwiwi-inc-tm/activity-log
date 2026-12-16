@@ -18,7 +18,7 @@ The default port is `3000`. [The launcher](src/main.rs) reads `PORT` and takes o
 argument, `--config <path>`, after Cargo's `--` (for example `cargo run --release -p api -- --config /srv/demo/config.toml`). A missing file means no sources. A read or
 parse error at startup stops the server. Configure connections with the [CLI](../cli/README.md)
 or desktop app. The API watches for edits and starts collecting the last 30 days on launch.
-It never imports legacy settings or serves Angular assets.
+The API does not serve Angular assets.
 
 For the [web dashboard](../dashboard/README.md), `pnpm dev` runs both servers, with the API
 on port `3001` and Angular on `3200`. The development proxy forwards `/api` including the event stream.

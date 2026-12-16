@@ -165,8 +165,7 @@ enum ConfigCommand {
     /// Edit the config file in $VISUAL or $EDITOR. The editor gets a private copy, which is
     /// saved when it changed and the file did not change meanwhile.
     Edit,
-    /// Give up importing Activity Log 0.0.7's settings, which waits (for the keychain, or a file
-    /// to be fixed): commands that write the settings then work again.
+    /// Permanently skip pending settings and allow configuration changes.
     SkipImport,
 }
 

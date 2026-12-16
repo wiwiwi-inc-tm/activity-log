@@ -43,7 +43,7 @@ Domain words: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). The p
 ## Security
 
 - Never log, print or return a secret, token, configured feed URL or user info. A server's error text reaches people only through `remote_error`'s sanitizer ([core/AGENTS.md](core/AGENTS.md))
-- No binary reads `.env`; environment variables never configure a source. Only the 0.0.7 import reads `.env`, as data
+- Environment variables never configure a source. Treat `.env` as data and never load it into the process environment.
 - Tests must never access the user's secret store. Only the dedicated real-store tests may use an isolated test item under the conditions in `core/AGENTS.md`
 - Webview permissions, update trust and local actions follow [desktop/AGENTS.md](desktop/AGENTS.md)
 

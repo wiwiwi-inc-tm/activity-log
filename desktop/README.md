@@ -32,7 +32,7 @@ them. After fixing the problem, choose **Check again** yourself and inspect **Se
 - **Git on macOS.** If the system denies access to a root folder, choose **Open Files & Folders settings** when offered. Grant access to that folder or choose a readable [Git root](../core/README.md#git).
 - **Outlook on macOS.** For an Automation refusal, open Automation settings from the source card and allow Activity Log to control Outlook. For a stopped app, choose **Open Outlook**. Wait for Outlook and its signed-in Exchange account to be ready.
 - **Outlook on Windows.** Open classic Outlook from Start. Run both apps without elevation at the same privilege level. New Outlook lacks COM support. Use a published [Calendar feed](../core/README.md#calendar) instead.
-- **Secrets.** For a locked or unavailable secure store, see [key storage and recovery](../core/README.md#secrets). If an [import from 0.0.7](../core/README.md#upgrading-from-007) is waiting, decide whether to complete it before adding a source.
+- **Secrets.** For a locked or unavailable secure store, see [key storage and recovery](../core/README.md#secrets).
 
 ## Deep links
 

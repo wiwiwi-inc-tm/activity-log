@@ -24,7 +24,7 @@ Path-specific rules for `core/`. Root [AGENTS.md](../AGENTS.md) applies too.
 ## Files
 
 - Write private state only with `platform::private_file::Folder::replace`. A failed replace names its step and leaves the target as it was. Refuse an unprotectable location before writing
-- Keep each reader's own checks. `config.toml` is read whatever its owner: by `settings::read_config_bytes`, by `Folder::read` under the write lock, and by `Folder::read` for the `config edit` snapshot. Each calls `warn_if_shared`. Only the first successful read per process, including an editor read, checks access. It warns only if `readable_by_others` returns `Ok(true)`. Owner-only reads (`Folder::read_owner_only`) for the key file and the Figma book. `cache/state_file` for the cache. `private_file::owned_by_user` on the opened handle for the 0.0.7 import. Bounded, non-following, owner-checked reads (`read_owned_input`) for Figma's desktop tab snapshot
+- Keep each reader's own checks. `config.toml` is read whatever its owner: by `settings::read_config_bytes`, by `Folder::read` under the write lock, and by `Folder::read` for the `config edit` snapshot. Each calls `warn_if_shared`. Only the first successful read per process, including an editor read, checks access. It warns only if `readable_by_others` returns `Ok(true)`. Owner-only reads (`Folder::read_owner_only`) for the key file and the Figma book. `cache/state_file` for the cache. `private_file::owned_by_user` on the opened `.env` file handle. Bounded, non-following, owner-checked reads (`read_owned_input`) for Figma's desktop tab snapshot
 
 ## Settings (`settings/`)
 

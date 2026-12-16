@@ -17,8 +17,7 @@ For development use `pnpm cli:collect` in place of `activity-log` to work with t
 
 ## Add a source
 
-If you used 0.0.7, check the [import rules](../core/README.md#upgrading-from-007) first.
-For a fresh configuration, choose a local repository with a commit that matches your Git email.
+Choose a local repository with a commit that matches your Git email.
 At the `dirs` prompt, enter its full path. Enter alone accepts the [home folder scan](../core/README.md#git).
 The second command lists connection IDs, startup status and any web recovery links.
 
@@ -116,14 +115,6 @@ The editor (`$VISUAL` or `$EDITOR`) gets a private copy. If another writer chang
 in the meantime, reopen it and reapply your edits. When the key is unavailable, newly typed secrets
 can be saved **in plain text** with a warning. A changed binding can leave an old sealed value
 unusable. Restore [store access](../core/README.md#secrets) and enter the secret again.
-
-If the [0.0.7 import](../core/README.md#upgrading-from-007) is waiting, resolve the file or
-keychain problem and list sources again. Only if you want to give up that import and configure
-the sources yourself, run
-
-```sh
-activity-log config skip-import
-```
 
 ## Development
 

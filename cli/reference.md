@@ -196,7 +196,7 @@ Usage: activity-log config [OPTIONS] <COMMAND>
 Commands:
   path         Print the config file's path
   edit         Edit the config file in $VISUAL or $EDITOR. The editor gets a private copy, which is saved when it changed and the file did not change meanwhile
-  skip-import  Give up importing Activity Log 0.0.7's settings, which waits (for the keychain, or a file to be fixed): commands that write the settings then work again
+  skip-import  Permanently skip pending settings and allow configuration changes
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -240,7 +240,7 @@ Options:
 ## `activity-log config skip-import`
 
 ```text
-Give up importing Activity Log 0.0.7's settings, which waits (for the keychain, or a file to be fixed): commands that write the settings then work again
+Permanently skip pending settings and allow configuration changes
 
 Usage: activity-log config skip-import [OPTIONS]
 
