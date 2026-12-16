@@ -21,7 +21,7 @@ export const UPDATES_OFF_TEXT: Readonly<Record<UpdatesOff, string>> = {
   notBundled: "This copy of Activity Log wasn't installed from a release, so it doesn't update.",
 }
 
-/** Settings › General's line about updates: where they stand now. */
+/** The Settings menu's line about updates: where they stand now. */
 export function updateStatusText(state: UpdateState): string {
   switch (state.state) {
     case 'off':
@@ -66,14 +66,14 @@ export function updateButtonText(state: UpdateState): string | null {
       return `Installing Activity Log ${state.offer.version}`
     case 'failed':
       if (state.failure === 'installUncertain')
-        return 'Update status uncertain. The installer may still be running.'
+        return `Update status uncertain\n${UPDATE_FAILURE_TEXT.installUncertain}`
       return state.offer === null
-        ? null
-        : `The update to Activity Log ${state.offer.version} didn't finish. ${UPDATE_FAILURE_TEXT[state.failure]}`
+        ? `Update check failed\n${UPDATE_FAILURE_TEXT[state.failure]}`
+        : `${updateAvailableText(state.offer.version)}\n${UPDATE_FAILURE_TEXT[state.failure]}`
   }
 }
 
-/** Settings › General's button for what can be done now. */
+/** Accessible action in both menus. */
 export function updateStepLabel(step: UpdateStep): string {
   switch (step.kind) {
     case 'download':
@@ -94,7 +94,6 @@ export function installConfirmation(offer: UpdateOffer): ConfirmDialogData {
   }
 }
 
-/** Agreed text: the update button's tooltip while an update waits. */
 function updateAvailableText(version: string): string {
-  return `Update available: Activity Log ${version}`
+  return `Update available: ${version}`
 }

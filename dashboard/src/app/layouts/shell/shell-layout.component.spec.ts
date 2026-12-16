@@ -212,7 +212,8 @@ describe('ShellLayoutComponent', APP_RENDER_TEST, () => {
     // The offer found before stays in reach, the failure in its tooltip.
     expect(
       await within(sidebar()).findByRole('button', {
-        name: /^The update to Activity Log 1\.4\.0 didn't finish\./,
+        name: 'Try again…',
+        description: /couldn't reach GitHub/,
       })
     ).toBeTruthy()
   })

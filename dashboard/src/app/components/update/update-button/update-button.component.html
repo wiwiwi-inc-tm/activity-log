@@ -1,30 +1,44 @@
-@if (text(); as text) {
+@if (settings() && info(); as app) {
+  <span class="update-label">Activity Log {{ app.installed }}</span>
+  <span class="announcement" aria-live="polite">
+    @if (refusal(); as error) {
+      <span role="alert">{{ error.message }}</span>
+    } @else {
+      {{ status(app.state) }}
+    }
+  </span>
+}
+@if (tooltip(); as text) {
   <!-- Disabled but interactive: the tooltip still says how far the update is. -->
   <button
     mat-icon-button
     type="button"
     class="update-button"
-    [class.is-rail]="rail()"
-    [attr.aria-label]="text"
-    [disabled]="step() === null"
+    [attr.aria-label]="label()"
+    [disabled]="!step() && !check()"
     disabledInteractive
     [matTooltip]="text"
-    matTooltipPosition="right"
+    matTooltipClass="update-tooltip"
+    [matTooltipPosition]="settings() ? 'above' : 'right'"
     (click)="run()"
   >
-    @if (working()) {
+    @if (check()) {
+      <mat-icon aria-hidden="true">refresh</mat-icon>
+    } @else if (working() || info()?.state.state === 'checking') {
       <mat-progress-spinner
-        aria-hidden="true"
+        aria-label="Update progress"
         [diameter]="18"
         [strokeWidth]="2.5"
         [mode]="percent() === null ? 'indeterminate' : 'determinate'"
         [value]="percent() ?? 0"
       />
-    } @else if (uncertain()) {
+    } @else if (info()?.state.state === 'off') {
+      <mat-icon aria-hidden="true">info</mat-icon>
+    } @else if (!step()) {
       <mat-icon aria-hidden="true">error</mat-icon>
     } @else {
       <mat-icon aria-hidden="true">{{
-        step()?.kind === 'install' ? 'install_desktop' : 'upgrade'
+        step()?.kind === 'install' ? 'install_desktop' : 'download_for_offline'
       }}</mat-icon>
     }
   </button>
