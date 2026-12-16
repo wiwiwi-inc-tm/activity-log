@@ -6,72 +6,47 @@
     {
       "term": "Collect",
       "def": "What Activity Log does today: your own activity in a time range, as timeline entries.",
-      "avoid": [
-        "sync",
-        "import"
-      ]
+      "avoid": ["sync", "import"]
     },
     {
       "term": "Work item",
       "def": "A thing in a remote system with a current state: a Jira issue, a GitLab issue or merge request, an Odoo task.",
-      "avoid": [
-        "ticket (for all sources)",
-        "entry"
-      ]
+      "avoid": ["ticket (for all sources)", "entry"]
     },
     {
       "term": "Time entry",
       "def": "Time booked against a work item: a Jira worklog, a GitLab timelog, an Odoo timesheet line.",
-      "avoid": [
-        "timesheet (for all sources)"
-      ]
+      "avoid": ["timesheet (for all sources)"]
     },
     {
       "term": "Action",
       "def": "Something done on a work item through a connection: search, read, create, comment, update, log time.",
-      "avoid": [
-        "command",
-        "operation"
-      ]
+      "avoid": ["command", "operation"]
     },
     {
       "term": "Agent",
       "def": "An AI assistant (Claude, Codex, …) that uses Activity Log through its MCP server, with its own permissions per connection.",
-      "avoid": [
-        "bot",
-        "AI user"
-      ]
+      "avoid": ["bot", "AI user"]
     },
     {
       "term": "Story",
       "def": "One GitHub issue sized for one agent session and one pull request that ships on its own.",
-      "avoid": [
-        "task",
-        "ticket"
-      ]
+      "avoid": ["task", "ticket"]
     },
     {
       "term": "Read phase",
       "def": "Search and open work items in the app; time entries and the Time view come later, with the writes.",
-      "avoid": [
-        "read step (for the whole phase)"
-      ]
+      "avoid": ["read step (for the whole phase)"]
     },
     {
       "term": "Permissions",
       "def": "Per-connection settings for what you and the agent may do: AI access (Off, Read only, Read and prepare changes) and whether writes are on.",
-      "avoid": [
-        "allow list (in the UI)",
-        "rights"
-      ]
+      "avoid": ["allow list (in the UI)", "rights"]
     },
     {
       "term": "Auto",
       "def": "Agent write level where the agent's writes apply without your confirmation; off by default, switched on per connection with a warning, every write audited and listed in Review.",
-      "avoid": [
-        "yolo (in the UI)",
-        "trusted"
-      ]
+      "avoid": ["yolo (in the UI)", "trusted"]
     }
   ],
   "questions": [
@@ -113,21 +88,13 @@
         }
       ],
       "rec": {
-        "options": [
-          "A",
-          "B",
-          "C"
-        ],
+        "options": ["A", "B", "C"],
         "why": "All three match what the draft decided and what you asked for today (a clear step-by-step path, no bulk implementation). C is the one that costs speed: every agent write waits for you in a Review view, which is slower for repetitive bookings but keeps a wrong write from ever leaving the app."
       },
       "deps": [],
       "answer": {
         "kind": "accept",
-        "options": [
-          "A",
-          "B",
-          "C"
-        ]
+        "options": ["A", "B", "C"]
       },
       "thread": [
         {
@@ -236,9 +203,7 @@
         "option": "A",
         "why": "A keeps your order intact and puts each half where it belongs: reading worklogs is a read, logging time is a write. It also makes log time the first write, a single simple change on one issue that exercises the whole confirm path without creating anything others see in their lists. Its weakest axis is none in particular; the cost is that the read phase grows by a few stories (worklog collection and the Time view)."
       },
-      "deps": [
-        "q2"
-      ],
+      "deps": ["q2"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -297,9 +262,7 @@
         "option": "A",
         "why": "A is one coherent release around the three hosts you already connect, and every story still ships on its own, so you can cut a release at any point. Its weakest axis is risk: three providers' writes are a wide surface to review. B finishes time tracking for an Odoo company but adds a whole new source to the same release. C ships soonest but leaves 'create and do stuff' mostly for later."
       },
-      "deps": [
-        "q2"
-      ],
+      "deps": ["q2"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -368,9 +331,7 @@
         "option": "A",
         "why": "A keeps one protocol end to end with tool schemas from the Rust types, and the desktop stays the one place that decides and confirms. Its weakest axis is that the desktop app must be running for the agent to work. B adds a second protocol to version and secure; C opens a local port that web pages can reach; D has no Review to confirm writes in, so it could only ever read, and tokens would leave the desktop."
       },
-      "deps": [
-        "q2"
-      ],
+      "deps": ["q2"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -434,10 +395,7 @@
         "option": "A",
         "why": "A keeps your order (permissions before writes) and still lets you choose per connection what an agent may read, which matters when one connection is a work Jira and another a private GitHub. Its weakest axis is none; it only means the AI access setting arrives in two steps (Off or Read only first, the write levels later). B is quicker but all-or-nothing across your connections; C builds write settings long before anything can write."
       },
-      "deps": [
-        "q2",
-        "q3"
-      ],
+      "deps": ["q2", "q3"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -496,9 +454,7 @@
         "option": "A",
         "why": "A builds the palette once, when it has both halves to show, which fits your 'no workaround stories' rule: B would ship a commands-only palette and rework it a few stories later. Writes join the palette as they land, each in its own write story. Its weakest axis is none; it simply waits for search."
       },
-      "deps": [
-        "q4"
-      ],
+      "deps": ["q4"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -557,9 +513,7 @@
         "option": "A",
         "why": "Value falls in that order: Jira has tickets and time, GitLab both, GitHub no time. Each provider's read story proves the shared core again before the next joins. Its weakest axis is none; if you use GitHub more than Jira day to day, C is the honest alternative."
       },
-      "deps": [
-        "q4"
-      ],
+      "deps": ["q4"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -607,9 +561,7 @@
         "option": "A",
         "why": "Typing the key is what makes it impossible to approve the wrong ticket by clicking through a queue of requests. Its weakest axis is speed: one more step per agent write. B is faster but easier to wave through; C breaks premise C, which you ticked."
       },
-      "deps": [
-        "q6"
-      ],
+      "deps": ["q6"],
       "answer": {
         "kind": "option",
         "option": "B"
@@ -668,10 +620,7 @@
         "option": "A",
         "why": "A is what you asked for, and the guardrails make it a deliberate choice per connection rather than a default: nothing is on unless you switch it, and every agent write is visible afterwards. Its weakest axis is risk in the 'could break' sense: an agent mistake on an Auto connection reaches other people before you see it, and Activity Log cannot undo it. B keeps the speed for the frequent, low-impact writes and still stops the visible ones (new tickets, moved statuses); C is the safest and slowest."
       },
-      "deps": [
-        "q9",
-        "q6"
-      ],
+      "deps": ["q9", "q6"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -719,9 +668,7 @@
         "option": "A",
         "why": "A gives the agent enough to pick the right connection and nothing about your setup it does not need. Its weakest axis is that an agent cannot explain why a source is broken; you see that in the app. B leaks server text into the agent's context; C lets one careless confirm widen the agent's own access."
       },
-      "deps": [
-        "q5"
-      ],
+      "deps": ["q5"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -769,9 +716,7 @@
         "option": "A",
         "why": "A works for every desktop user without a Rust toolchain, and the copyable snippet removes the fiddly part of agent setup. Its weakest axis is a bit more to build and sign per platform (one more binary in each installer). B leaves most users unable to connect; C collides with the single-instance and window start-up that every desktop launch goes through."
       },
-      "deps": [
-        "q5"
-      ],
+      "deps": ["q5"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -819,9 +764,7 @@
         "option": "A",
         "why": "2.0 is already wide (three providers, reads, writes, agent, ⌘K), and Confluence is a separate kind of thing to collect. Its weakest axis is that pages you wrote stay off the timeline until after 2.0. B fits the existing collector model well if you want it sooner; C needs a new item kind and its own design."
       },
-      "deps": [
-        "q4"
-      ],
+      "deps": ["q4"],
       "answer": {
         "kind": "accept",
         "option": "A"
@@ -851,10 +794,7 @@
         "option": "A",
         "why": "Matches the decided mockups and plans, and 2.0.0 signals the new job (working with the systems, not only collecting)."
       },
-      "deps": [
-        "q10",
-        "q12"
-      ],
+      "deps": ["q10", "q12"],
       "answer": {
         "kind": "accept",
         "option": "A"

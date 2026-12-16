@@ -6,26 +6,17 @@
     {
       "term": "Draft",
       "def": "A write prepared but not yet written, by the AI agent or saved by you with Save for later; kept locally for 7 days with its origin, prepared again with a fresh preview when opened, and written only once you confirm.",
-      "avoid": [
-        "pending plan",
-        "queued action"
-      ]
+      "avoid": ["pending plan", "queued action"]
     },
     {
       "term": "Review view",
       "def": "The view in the sidebar's Work group (from A) where drafts wait for your decision.",
-      "avoid": [
-        "inbox",
-        "tray"
-      ]
+      "avoid": ["inbox", "tray"]
     },
     {
       "term": "Direction mix",
       "def": "The recorded UI choice: A's backbone, C's calendar look, review cards and AI pieces, and B's ⌘K later; other picks recorded elsewhere.",
-      "avoid": [
-        "direction A",
-        "chosen mockup"
-      ]
+      "avoid": ["direction A", "chosen mockup"]
     }
   ],
   "questions": [
@@ -328,9 +319,7 @@
         "option": "B",
         "why": "Logging time happens in bursts (Friday afternoon), and a half-filled worklog you can park and confirm later is the same object as an agent draft with a different origin: one store, one Review list, one confirm. Its weakest axis is risk: your own drafts are text on disk for 7 days, like the agent's, which the record accepts for agent drafts."
       },
-      "deps": [
-        "q1"
-      ],
+      "deps": ["q1"],
       "answer": {
         "kind": "accept",
         "option": "B"
@@ -451,24 +440,13 @@
         }
       ],
       "rec": {
-        "options": [
-          "A",
-          "B",
-          "C"
-        ],
+        "options": ["A", "B", "C"],
         "why": "Each covers a real case: a draft that is almost right (Edit), one you don't want (Discard, logged so an agent's work never silently vanishes), and one the world overtook (invalid, typed so nothing reads its text). None adds a new store or dialog. Best on every axis."
       },
-      "deps": [
-        "q1",
-        "q7"
-      ],
+      "deps": ["q1", "q7"],
       "answer": {
         "kind": "accept",
-        "options": [
-          "A",
-          "B",
-          "C"
-        ]
+        "options": ["A", "B", "C"]
       },
       "thread": []
     },
@@ -513,9 +491,7 @@
         "option": "B",
         "why": "With the pattern grammar from your earlier answer, the meaning is already clear in one column, and overlapping activity and booked time is exactly what the sweep layout puts side by side. Lanes would halve the width in the Work week and Week views, where titles already truncate at 1440 px. Its weakest axis is ux: unlogged gaps are a little harder to see than in a dedicated lane. You liked C's calendar, so this is your call more than mine."
       },
-      "deps": [
-        "q2"
-      ],
+      "deps": ["q2"],
       "answer": {
         "kind": "option",
         "option": "A"
@@ -608,24 +584,13 @@
         }
       ],
       "rec": {
-        "options": [
-          "A",
-          "C",
-          "D"
-        ],
+        "options": ["A", "C", "D"],
         "why": "The legend is needed once the patterns change meaning. The Set up empty state is the only way in when no agent is connected. The badge keeps the agent's work visible, which the confirm-every-write model depends on. The status line needs a live connection state from the MCP side, which the first agent step doesn't build yet, so it fits with the deferred tray. Its weakest axis is ux: you can't see at a glance whether the agent is busy."
       },
-      "deps": [
-        "q1",
-        "q7"
-      ],
+      "deps": ["q1", "q7"],
       "answer": {
         "kind": "accept",
-        "options": [
-          "A",
-          "C",
-          "D"
-        ]
+        "options": ["A", "C", "D"]
       },
       "thread": []
     },
@@ -736,9 +701,7 @@
         "option": "A",
         "why": "A setting that does nothing invites the question \"why isn't it working?\". Storing it early still lets the policy and its tests land with the read step, and it appears together with the \"No agent connected · Set up\" state you just chose. Best on every axis."
       },
-      "deps": [
-        "q13"
-      ],
+      "deps": ["q13"],
       "answer": {
         "kind": "accept",
         "option": "A"

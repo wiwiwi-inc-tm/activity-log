@@ -3,6 +3,7 @@
 These decisions settle the points where the UI records were unclear or disagreed: U1–U19 in a private note, plus the browser shortcut design in a private note.
 
 The next version's UI is a **mix**, not one mockup:
+
 - **A** is the backbone.
 - **C** contributes its calendar look, review cards, draft screen and several agent pieces.
 - **B** contributes its selection bar now and ⌘K later.
@@ -12,9 +13,9 @@ The original A/B/C mockups in `docs/mockups/ui-directions/` and the record in `d
 
 ## Terms
 
-- **Draft**: a write that is prepared but not yet written. It comes from the AI agent or from you ("Save for later"). It is kept locally for 7 days with its origin, never with tokens. When opened, it is prepared again with a fresh preview, and it is written only once you confirm. *Avoid:* pending plan, queued action.
-- **Review view**: the view in the sidebar's Work group (from A) where drafts wait for a decision. Its nav item carries the badge. *Avoid:* inbox, tray.
-- **Direction mix**: the recorded UI choice: A's backbone with C's calendar look, review cards and AI pieces, and B's ⌘K later, plus the decisions below. *Avoid:* "direction A", "the chosen mockup".
+- **Draft**: a write that is prepared but not yet written. It comes from the AI agent or from you ("Save for later"). It is kept locally for 7 days with its origin, never with tokens. When opened, it is prepared again with a fresh preview, and it is written only once you confirm. _Avoid:_ pending plan, queued action.
+- **Review view**: the view in the sidebar's Work group (from A) where drafts wait for a decision. Its nav item carries the badge. _Avoid:_ inbox, tray.
+- **Direction mix**: the recorded UI choice: A's backbone with C's calendar look, review cards and AI pieces, and B's ⌘K later, plus the decisions below. _Avoid:_ "direction A", "the chosen mockup".
 
 ## Why
 
@@ -24,32 +25,35 @@ The app is growing from an activity log into a tool that searches and writes to 
 
 ### Q1: What moves from C into the Review view
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| Cards only | mixed | good | good | good |
-| **Cards plus C's draft-opening screen** | good | good | mixed | good |
-| All of C's review experience | good | mixed | poor | mixed |
+| Option                                  | User experience | Correctness | Risk  | Cost  |
+| --------------------------------------- | --------------- | ----------- | ----- | ----- |
+| Cards only                              | mixed           | good        | good  | good  |
+| **Cards plus C's draft-opening screen** | good            | good        | mixed | good  |
+| All of C's review experience            | good            | mixed       | poor  | mixed |
 
 **Decision: C's review cards plus C's draft-opening screen.**
+
 - **The cards:** what, where, why, who asked; Review / Discard.
 - **Opening a draft** highlights its sources on the calendar, shows the agent's reason labelled as model text, lists "Sources it used", and shows a re-checked preview.
 - **Waiting for the tray:** the agent activity feed, the status line and Pause stay with C's deferred docked tray.
 
 Why the other options lost:
+
 - **Cards only** loses the screen where you judge whether to trust the agent.
 - **All of C** brings supervision features (feed, status, Pause) that belong to the deferred tray. They need a live connection state the first agent step does not build.
 
 ### Q2: Calendar block patterns
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| **C's grammar wins; meetings get another mark** | good | good | mixed | good |
-| Keep meeting marks; other patterns for time | mixed | good | good | good |
-| Lanes separate the meanings | mixed | mixed | mixed | good |
+| Option                                          | User experience | Correctness | Risk  | Cost |
+| ----------------------------------------------- | --------------- | ----------- | ----- | ---- |
+| **C's grammar wins; meetings get another mark** | good            | good        | mixed | good |
+| Keep meeting marks; other patterns for time     | mixed           | good        | good  | good |
+| Lanes separate the meanings                     | mixed           | mixed       | mixed | good |
 
 **Decision: solid / hatched / dashed mean done / booked / drafted time everywhere.** Tentative meetings become a lighter fill with a small label. Free meetings get a faint outline without dashes. This replaces today's marks, where tentative is hatched and free is dashed (`_calendar-shared.scss:240–253`).
 
 Why the other options lost:
+
 - **Other patterns for time** break the consistency C's look was adopted for.
 - **Lanes** don't fix the pattern collision; see Q11 for lanes.
 
@@ -57,40 +61,43 @@ Risk: people relearn the tentative mark once.
 
 ### Q4: Browser keys
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| **Desktop chord without ⌘, plus P/N/T; no g sequences; no Export key** | good | good | good | good |
-| GitHub/Gmail style with g sequences | mixed | mixed | mixed | good |
-| The designer's table plus E for Export | mixed | good | mixed | good |
+| Option                                                                 | User experience | Correctness | Risk  | Cost |
+| ---------------------------------------------------------------------- | --------------- | ----------- | ----- | ---- |
+| **Desktop chord without ⌘, plus P/N/T; no g sequences; no Export key** | good            | good        | good  | good |
+| GitHub/Gmail style with g sequences                                    | mixed           | mixed       | mixed | good |
+| The designer's table plus E for Export                                 | mixed           | good        | mixed | good |
 
 **Decision: the designer's table.**
+
 - **The browser keys:**
 
-  | Command | Key |
-  |---|---|
-  | Collect | `R` |
-  | Timeline, Day, Work week, Week | `1`–`4` |
-  | Settings | `,` |
-  | Filter | `/` |
+  | Command                                                        | Key             |
+  | -------------------------------------------------------------- | --------------- |
+  | Collect                                                        | `R`             |
+  | Timeline, Day, Work week, Week                                 | `1`–`4`         |
+  | Settings                                                       | `,`             |
+  | Filter                                                         | `/`             |
   | Previous / next / today in the calendar (new `calendar` scope) | `P` / `N` / `T` |
-  | Previous / next event in the details (new `details` scope) | `P` / `N` |
+  | Previous / next event in the details (new `details` scope)     | `P` / `N`       |
 
 - **One table:** each is an alternate chord on the existing table entry. Every existing chord stays.
 - **Desktop app:** the same keys work there, and the macOS menu doesn't change.
 - **No key:** Back has none, because the browser's Back does it. Export and Copy Link have none, because a single press would write a file or overwrite the clipboard.
 
 Why the other options lost:
+
 - **Sequences** need a pending state, a timeout and a hint, and `aria-keyshortcuts` cannot express them.
 - **An Export key** risks writing files by accident.
 
 ### Q7: Whose drafts wait in Review
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| Agent drafts only | mixed | good | good | good |
-| **Both: Save for later in write dialogs, origin marked** | good | good | mixed | good |
+| Option                                                   | User experience | Correctness | Risk  | Cost |
+| -------------------------------------------------------- | --------------- | ----------- | ----- | ---- |
+| Agent drafts only                                        | mixed           | good        | good  | good |
+| **Both: Save for later in write dialogs, origin marked** | good            | good        | mixed | good |
 
 **Decision: both.**
+
 - Every write dialog gets "Save for later".
 - Review lists your drafts beside the agent's, each marked by origin.
 - Both share one draft store, the same 7-day expiry, the same fresh preview and the same confirm.
@@ -100,10 +107,10 @@ Why the other option lost: agent drafts only means two kinds of unfinished write
 
 ### Q9: "Not logged yet"
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| **Core computes it, DTO carries it** | good | good | good | good |
-| The dashboard computes it | good | mixed | mixed | good |
+| Option                               | User experience | Correctness | Risk  | Cost |
+| ------------------------------------ | --------------- | ----------- | ----- | ---- |
+| **Core computes it, DTO carries it** | good            | good        | good  | good |
+| The dashboard computes it            | good            | mixed       | mixed | good |
 
 **Decision: core computes "not logged yet" per day** from attendance and time entries, next to the time suggestions, and sends it in the DTO. The dashboard only shows it.
 
@@ -111,29 +118,32 @@ Why the other option lost: it combines sources, it would change with the source 
 
 ### Q11: Lanes in the calendar column
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| **Lanes in Week and Work week once Time exists; Day keeps one column** | good | mixed | mixed | good |
-| No lanes | mixed | good | good | good |
-| Lanes everywhere | mixed | mixed | mixed | good |
+| Option                                                                 | User experience | Correctness | Risk  | Cost |
+| ---------------------------------------------------------------------- | --------------- | ----------- | ----- | ---- |
+| **Lanes in Week and Work week once Time exists; Day keeps one column** | good            | mixed       | mixed | good |
+| No lanes                                                               | mixed           | good        | good  | good |
+| Lanes everywhere                                                       | mixed           | mixed       | mixed | good |
 
 **Decision (the user's call, against the recommendation of no lanes):**
+
 - Once the Time view exists, the Week and Work week views draw C's lanes: activity, plus booked time with its drafts.
 - The Day view keeps one wide column with the patterns only.
 - The step 11 grid needs a lane concept at that point.
 
 Why the other options lost:
+
 - **No lanes** makes unlogged gaps harder to see in the multi-day views.
 - **Lanes everywhere** wastes the Day view's width.
 
 ### Q14: Phone bar in the browser
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| **Grouped bar: Timeline · Calendar (switch inside) · Settings** | good | good | good | good |
-| Browser keeps today's five tabs | mixed | mixed | good | good |
+| Option                                                          | User experience | Correctness | Risk | Cost |
+| --------------------------------------------------------------- | --------------- | ----------- | ---- | ---- |
+| **Grouped bar: Timeline · Calendar (switch inside) · Settings** | good            | good        | good | good |
+| Browser keeps today's five tabs                                 | mixed           | mixed       | good | good |
 
 **Decision: the browser gets the grouped bar too.**
+
 - It shows Timeline · Calendar · Settings, with a Day / Work week / Week switch inside Calendar.
 - The desktop app adds Work when the Work group exists, giving Timeline · Calendar · Work · Settings (native 14).
 
@@ -141,17 +151,19 @@ Why the other option lost: it means two phone layouts and two ways to reach a vi
 
 ### Q17: Writes over plain http
 
-| Option | User experience | Correctness | Risk | Cost |
-|---|---|---|---|---|
-| Warning plus second confirmation | good | good | mixed | good |
-| **Writes refused on http, except localhost** | mixed | good | good | good |
-| No difference | good | mixed | poor | good |
+| Option                                       | User experience | Correctness | Risk  | Cost |
+| -------------------------------------------- | --------------- | ----------- | ----- | ---- |
+| Warning plus second confirmation             | good            | good        | mixed | good |
+| **Writes refused on http, except localhost** | mixed           | good        | good  | good |
+| No difference                                | good            | mixed       | poor  | good |
 
 **Decision: a connection whose URL is plain `http`, other than localhost, can read but never write.**
+
 - It is one typed rule with no new setting. The mockup's `insecure = true` is dropped.
 - The source's Access section says why writes are off.
 
 Why the other options lost:
+
 - **A warning** still lets a write be changed in transit.
 - **No difference** ignores that risk.
 
@@ -178,6 +190,7 @@ Cost: an internal http server needs TLS before writes work.
   - a "from agent" badge on agent drafts and on the agent's confirmed writes in the timeline.
 
   Not now: the agent status line, which waits with the tray.
+
 - **Q15, Access:** a section in the source pane, as generic read step choice 6 decided. There is no sidebar access summary; a small AI badge shows on the source chip only when AI access is on.
 - **Q16, AI access before any agent can connect:** stored and enforced from the first read step, but shown in Access only once an agent can connect (the MCP transport). Until then Access shows search, open and writes.
 - **Q18, names and look:** "Review" everywhere, with the badge on the Review nav item; "Inbox" leaves the plans. Multi-select uses B's selection bar look in every view.
@@ -221,6 +234,7 @@ Cost: an internal http server needs TLS before writes work.
 ## A2UI evaluation, 2026-11-22
 
 The user approved six additions from a private note §7. A2UI itself is not adopted (its §6). They are added to `docs/plans/provider-actions.md` (PA); nothing above changes.
+
 - **P1, reason and sources** (PA §5, "Agent requests in the desktop", item 7): `request_write` carries `reason` (plain text, 500 characters) and `sources: Vec<EntryRef>` (at most 20). Core resolves them against the agent's projection when it prepares and opens the draft; the draft DTO carries core's titles and times, never the agent's. They sit on `request_write`, not in `WriteRequest`, which every origin shares; `AgentEntry` needs an `id`.
 - **P2, "who asked" is agent text** (PA §7, Drafts and the Review view): "You asked: …" is shown in the "Text from the agent" styling; a draft you saved shows "Saved by you", from `origin`.
 - **P3, tool schemas from the Rust types** (PA §9, phase 1b): input and output schemas from `AgentRequest` and the agent response types, with a text fallback; check `rmcp`'s `schemars` first.
