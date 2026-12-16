@@ -14,7 +14,8 @@ use std::{
 use anyhow::anyhow;
 
 use super::{
-    ConfigEditError, ConfigError, ConfigFile, ContentId, NO_LOCATION, precondition, warn_if_shared,
+    CONFIG_LIMIT, ConfigEditError, ConfigError, ConfigFile, ContentId, LoadError, NO_LOCATION,
+    precondition, read_config_file,
 };
 use crate::{
     platform::private_file::{
@@ -61,6 +62,10 @@ pub enum EditError {
     /// The file as found, or the text the user edited, is not a valid configuration; nothing
     /// was written.
     Invalid(ConfigError),
+    /// Reading the existing settings failed before applying the edit.
+    Read(LoadError),
+    /// The proposed settings would exceed the reader's limit.
+    TooLarge,
     /// The location cannot hold private files; nothing was written.
     Unprotectable { location: PathBuf },
     /// The store this program seals new secrets with gave no key (missing, refusing or
@@ -97,6 +102,11 @@ impl std::fmt::Display for EditError {
             ),
             Self::Rejected(err) => write!(f, "{err}"),
             Self::Invalid(err) => write!(f, "{err}"),
+            Self::Read(err) => write!(f, "{err}"),
+            Self::TooLarge => write!(
+                f,
+                "The edited settings exceed {CONFIG_LIMIT} bytes. Reduce their size and try again."
+            ),
             Self::Internal(err) => write!(f, "{err:#}"),
             Self::SecretStore(err) => write!(f, "The secret was not saved: {err}"),
             Self::Unprotectable { location } => write!(
@@ -132,13 +142,10 @@ pub fn edit_config<T>(
 pub(in crate::settings) fn record_beside(
     path: &Path,
     name: &str,
+    limit: u32,
     bytes: &[u8],
 ) -> Result<(), EditError> {
-    let locked = lock(path)?;
-    locked.folder.replace(name, bytes).map_err(|err| match err {
-        ReplaceError::Unprotectable { location } => EditError::Unprotectable { location },
-        err @ ReplaceError::Failed { .. } => EditError::Internal(anyhow!(err)),
-    })
+    lock(path)?.record(name, limit, bytes)
 }
 
 /// [`edit_config`], then, once the file is published and with the lock still held, `record`'s
@@ -150,11 +157,12 @@ pub(in crate::settings) fn edit_config_recorded<T>(
     sealing: Option<&Sealer>,
     change: impl FnOnce(&mut ConfigFile) -> Result<T, ConfigEditError>,
     name: &str,
+    limit: u32,
     record: impl FnOnce(&T) -> Vec<u8>,
-) -> Result<(Edited<T>, Result<(), ReplaceError>), EditError> {
+) -> Result<(Edited<T>, Result<(), EditError>), EditError> {
     let locked = lock(path)?;
     let edited = edit_locked(&locked, precondition, sealing, change)?;
-    let recorded = locked.folder.replace(name, &record(&edited.value));
+    let recorded = locked.record(name, limit, &record(&edited.value));
     Ok((edited, recorded))
 }
 
@@ -230,6 +238,16 @@ fn edit_locked<T>(
     })
 }
 
+/// A writer's output must fit before we parse it, including when checking sealed values.
+fn parse_written(path: &Path, content: &[u8]) -> Result<ConfigFile, EditError> {
+    if content.len() > CONFIG_LIMIT as usize {
+        return Err(EditError::TooLarge);
+    }
+    ConfigFile::parse(path, content).map_err(|err| {
+        EditError::Internal(anyhow!(err).context("The written settings do not read back"))
+    })
+}
+
 /// Opens each value `sealer`'s key sealed in `content`, the bytes about to be published, for
 /// the binding that file names: one that does not open fails the edit, and nothing is written.
 /// Only values stored otherwise than in `before`, the file as read under the lock, are opened.
@@ -239,10 +257,8 @@ pub(super) fn check_sealed(
     sealer: &Sealer,
     before: Option<&ConfigFile>,
 ) -> Result<(), EditError> {
-    let file = ConfigFile::parse(path, content).map_err(|err| {
-        EditError::Internal(anyhow!(err).context("The written settings do not read back"))
-    })?;
-    file.check_opens(sealer, before)
+    parse_written(path, content)?
+        .check_opens(sealer, before)
         .map_err(|(connection, secret, why)| {
             EditError::Internal(anyhow!(
                 "{connection}: the sealed {} does not open before it is written ({why:?})",
@@ -283,16 +299,40 @@ pub(super) struct Locked {
     _lock: File,
 }
 
+pub(super) fn read_for_edit(
+    folder: &Folder,
+    name: &str,
+    path: &Path,
+) -> Result<Option<Vec<u8>>, EditError> {
+    let failed = |source| {
+        EditError::Read(LoadError::Read {
+            path: path.to_owned(),
+            source,
+        })
+    };
+    let Some(file) = folder.open_read(name).map_err(failed)? else {
+        return Ok(None);
+    };
+    read_config_file(path, file).map(Some).map_err(failed)
+}
+
 impl Locked {
+    fn record(&self, name: &str, limit: u32, bytes: &[u8]) -> Result<(), EditError> {
+        if bytes.len() > limit as usize {
+            return Err(EditError::Internal(anyhow!(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("{name} exceeds {limit} bytes")
+            ))));
+        }
+        self.folder.replace(name, bytes).map_err(|err| match err {
+            ReplaceError::Unprotectable { location } => EditError::Unprotectable { location },
+            err @ ReplaceError::Failed { .. } => EditError::Internal(anyhow!(err)),
+        })
+    }
+
     /// The file's bytes, `None` when it does not exist.
     pub(super) fn read(&self) -> Result<Option<Vec<u8>>, EditError> {
-        let bytes = self.folder.read(&self.name).map_err(|err| {
-            EditError::Internal(anyhow!(err).context(format!("Reading {}", self.path.display())))
-        })?;
-        if bytes.is_some() {
-            warn_if_shared(&self.path);
-        }
-        Ok(bytes)
+        read_for_edit(&self.folder, &self.name, &self.path)
     }
 
     /// Checks that `content` reads as a config and publishes it, unless the file already holds
@@ -302,11 +342,7 @@ impl Locked {
         found: Option<&[u8]>,
         content: Vec<u8>,
     ) -> Result<Written, EditError> {
-        // The writer made these bytes from text that parsed: one that does not read back is the
-        // writer's failure, not invalid input.
-        let file = ConfigFile::parse(&self.path, &content).map_err(|err| {
-            EditError::Internal(anyhow!(err).context("The written settings do not read back"))
-        })?;
+        let file = parse_written(&self.path, &content)?;
         let warnings = file.connections().warnings;
         if found != Some(content.as_slice()) {
             self.publish(&content)?;

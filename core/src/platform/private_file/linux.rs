@@ -58,7 +58,7 @@ pub(super) fn acl_grants_others_write(_folder: BorrowedFd) -> io::Result<bool> {
 }
 
 /// As for writing: the mode's group bits bound every ACL entry.
-pub(super) fn acl_grants_read(_path: &Path) -> io::Result<bool> {
+pub(super) fn acl_grants_read(_file: BorrowedFd) -> io::Result<bool> {
     Ok(false)
 }
 

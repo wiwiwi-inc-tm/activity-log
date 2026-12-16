@@ -4,7 +4,13 @@ use std::{
     sync::Arc,
 };
 
-use super::{Place, hint, import_once, marker::MARKER, runs_with};
+use super::{
+    Place,
+    files::LEGACY_LIMIT,
+    hint, import_once,
+    marker::{MARKER, MARKER_LIMIT},
+    runs_with,
+};
 use crate::{
     diagnostics,
     model::{LegacyImportReportDto, LegacySkipReason, LegacySource, LegacyStoreWait, Source},
@@ -15,7 +21,7 @@ use crate::{
     },
     settings::ConfigFile,
     vault::{
-        DataKey, FrontEnd, Interaction, MemoryStore, SecretStore, Secrets, StoreCall,
+        DataKey, FrontEnd, Interaction, MemoryStore, SecretStore, Secrets, StoreCall, StoreCalls,
         StoreErrorKind, StoreKind,
     },
 };
@@ -33,13 +39,11 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
-        let work = root.join("work");
         fs::create_dir_all(root.join("legacy")).unwrap();
-        fs::create_dir_all(&work).unwrap();
         let place = Place {
             config: root.join("config").join("config.toml"),
             settings: Some(root.join("legacy").join("settings.json")),
-            env_from: Some(work),
+            env_from: None,
             os: current_os(),
             wsl_distros: Vec::new,
         };
@@ -57,7 +61,8 @@ impl Fixture {
         path
     }
 
-    fn env(&self, text: &str) -> PathBuf {
+    fn env(&mut self, text: &str) -> PathBuf {
+        self.place.env_from = Some(self.root.clone());
         let path = self.root.join(".env");
         fs::write(&path, text).unwrap();
         path
@@ -200,7 +205,7 @@ async fn an_import_runs_only_where_it_is_due() {
 /// `settings.json` wins only where it sets a key 0.0.7 read; the other file is named.
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_json_wins_only_when_it_sets_a_key() {
-    let both = Fixture::new();
+    let mut both = Fixture::new();
     both.settings(serde_json::json!({ "GITLAB_USER": "from-settings" }));
     let env = both.env("GITLAB_USER=from-env\n");
     let (secrets, _, _) = secrets(FrontEnd::Cli, true, &both.root);
@@ -213,7 +218,7 @@ async fn settings_json_wins_only_when_it_sets_a_key() {
     assert_eq!(unused.unwrap().path, env.display().to_string());
     assert!(both.config().unwrap().contains("from-settings"));
 
-    let unset = Fixture::new();
+    let mut unset = Fixture::new();
     unset.settings(serde_json::json!({ "GITLAB_USER": null, "GITLAB_URL": " ", "OTHER": "x" }));
     unset.env("GITLAB_USER=from-env\n");
     let Some(LegacyImportReportDto::Imported { file, unused, .. }) =
@@ -224,6 +229,73 @@ async fn settings_json_wins_only_when_it_sets_a_key() {
     assert_eq!(file.source, LegacySource::Env);
     assert_eq!(unused.unwrap().source, LegacySource::Settings);
     assert!(unset.config().unwrap().contains("from-env"));
+}
+
+#[tokio::test]
+async fn oversized_legacy_inputs_never_publish_the_fallback_or_read_a_key() {
+    let mut fixture = Fixture::new();
+    let (secrets, os, key_file) = secrets(FrontEnd::Cli, true, &fixture.root);
+    let path = fixture.settings(gitlab_settings());
+    let mut json = fs::read(&path).unwrap();
+    let env = format!("GITLAB_URL={URL}\nGITLAB_TOKEN={TOKEN}\n#");
+    let limit = LEGACY_LIMIT as usize;
+    let over = limit + 1;
+    json.resize(over, b' ');
+    for source in [LegacySource::Settings, LegacySource::Env] {
+        match source {
+            LegacySource::Settings => {
+                fs::write(&path, &json).unwrap();
+                fixture.env(&env);
+            }
+            LegacySource::Env => {
+                fixture.settings(serde_json::json!({}));
+                fixture.env(&format!("{env}{}", "#".repeat(over - env.len())));
+            }
+        }
+        let Some(LegacyImportReportDto::Unreadable { file, message }) =
+            import_once(&fixture.place, &secrets, Interaction::Allowed).await
+        else {
+            panic!("expected a refused import");
+        };
+        assert_eq!(file.source, source);
+        assert!(!message.contains(TOKEN));
+        assert!(message.contains("skip-import"));
+        assert_eq!(os.calls(), StoreCalls::default());
+        assert_eq!(key_file.calls(), StoreCalls::default());
+        assert!(!fixture.place.config.parent().unwrap().exists());
+    }
+
+    // The repaired settings take precedence even with the oversized .env still there.
+    fs::write(&path, &json[..limit]).unwrap();
+    let Some(LegacyImportReportDto::Imported { file, unused, .. }) =
+        import_once(&fixture.place, &secrets, Interaction::Allowed).await
+    else {
+        panic!("expected the repaired settings");
+    };
+    assert_eq!(file.source, LegacySource::Settings);
+    assert_eq!(unused.unwrap().source, LegacySource::Env);
+    assert!(os.key().is_some());
+}
+
+#[tokio::test]
+async fn an_oversized_marker_suppresses_import_and_survives_skip() {
+    let fixture = Fixture::new();
+    fixture.settings(gitlab_settings());
+    let (secrets, os, _) = secrets(FrontEnd::Desktop, true, &fixture.root);
+    fs::create_dir_all(fixture.place.config.parent().unwrap()).unwrap();
+    let bytes = vec![b'#'; MARKER_LIMIT as usize + 1];
+    fs::write(fixture.marker(), &bytes).unwrap();
+    assert_eq!(
+        import_once(&fixture.place, &secrets, Interaction::Allowed).await,
+        None
+    );
+    assert_eq!(
+        super::give_up(&fixture.place).unwrap(),
+        super::GiveUp::NotDue
+    );
+    assert_eq!(os.calls(), StoreCalls::default());
+    assert_eq!(fixture.config(), None);
+    assert_eq!(fs::read(fixture.marker()).unwrap(), bytes);
 }
 
 /// The desktop writes a token only into the OS store: without one, or refused, nothing is
@@ -446,7 +518,7 @@ fn only_the_default_path_of_the_installed_profile_imports() {
 /// written, and no marker uses up the import.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dotenv_without_0_0_7s_settings_imports_nothing() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     fixture.env("DATABASE_URL=postgres://db.example.test/app\n");
     let (secrets, _, _) = secrets(FrontEnd::Cli, true, &fixture.root);
     assert_eq!(
@@ -463,7 +535,7 @@ async fn a_dotenv_without_0_0_7s_settings_imports_nothing() {
 async fn a_dotenv_token_that_refers_to_the_environment_is_left_out() {
     // SAFETY: a name only this test uses.
     unsafe { std::env::set_var("ACTIVITY_LOG_TEST_SECRET", "glpat-environment-0000") };
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     fixture.env(
         "GITLAB_URL=http://collector.example.test\nGITLAB_TOKEN=${ACTIVITY_LOG_TEST_SECRET}\n",
     );

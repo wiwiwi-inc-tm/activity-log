@@ -10,9 +10,12 @@
 use std::{
     ffi::c_void,
     fs::{self, File},
-    io::{self, Read},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::{Path, PathBuf},
+    io,
+    os::windows::{
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::{Component, Path, PathBuf, Prefix},
     sync::Mutex,
 };
 
@@ -32,7 +35,7 @@ use windows::{
             ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
             Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-                GetNamedSecurityInfoW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
+                GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
             },
             DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetSecurityDescriptorControl,
             GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
@@ -41,16 +44,18 @@ use windows::{
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
-            FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-            FILE_ATTRIBUTE_REPARSE_POINT, FILE_CREATION_DISPOSITION, FILE_DISPOSITION_FLAG_DELETE,
-            FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-            FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-            FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE,
-            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
+            FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_CREATION_DISPOSITION,
+            FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+            FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+            FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ,
+            FILE_GENERIC_WRITE, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_MODE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FileDispositionInfo,
             FileDispositionInfoEx, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
-            GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, OPEN_ALWAYS, OPEN_EXISTING,
-            SetFileInformationByHandle, VOLUME_NAME_DOS,
+            GetFileType, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, OPEN_ALWAYS,
+            OPEN_EXISTING, SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT, SetFileInformationByHandle,
+            VOLUME_NAME_DOS,
         },
         System::{
             IO::IO_STATUS_BLOCK,
@@ -61,14 +66,13 @@ use windows::{
 };
 
 use super::{
-    Found, OwnerOnly, PrivateFileError,
+    Found, PrivateFileError,
     acl::{self, AceView, Expected, TokenPrincipal, WRITE_RIGHTS},
     removable, staging_name,
 };
 
 const FILE_PERSISTENT_ACLS: u32 = 0x0000_0008;
 const ERROR_FILE_NOT_FOUND: u32 = 2;
-const ERROR_PATH_NOT_FOUND: u32 = 3;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const ERROR_FILE_EXISTS: u32 = 80;
@@ -85,6 +89,7 @@ pub(super) struct Folder {
 }
 
 pub(super) fn open_folder(path: &Path) -> io::Result<Folder> {
+    check_input_path(path)?;
     let path = fs::canonicalize(path)?;
     let handle = open_dir(
         &path,
@@ -109,62 +114,32 @@ impl Folder {
         Ok(File::from(handle))
     }
 
-    pub(super) fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let opened = open_entry(
+    pub(super) fn exists(&self, name: &str) -> io::Result<bool> {
+        // No data access. Open the entry itself, even a directory or a dangling link.
+        match open(
             &self.path.join(name),
-            &self.final_path,
-            FILE_GENERIC_READ.0,
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             OPEN_EXISTING,
-        );
-        let mut file = match opened {
-            Ok(handle) => File::from(handle),
-            Err(err)
-                if matches!(
-                    code(&err),
-                    Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(err) => return Err(err),
-        };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(Some(bytes))
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        ) {
+            Ok(_) => Ok(true),
+            Err(err) if code(&err) == Some(ERROR_FILE_NOT_FOUND) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
-    pub(super) fn read_owner_only(&self, name: &str) -> io::Result<Option<OwnerOnly>> {
-        let opened = open_entry(
+    pub(super) fn open_read(&self, name: &str) -> io::Result<Option<File>> {
+        match open_entry(
             &self.path.join(name),
             &self.final_path,
             FILE_GENERIC_READ.0,
             OPEN_EXISTING,
-        );
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(err)
-                if matches!(
-                    code(&err),
-                    Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(err) => return Err(err),
-        };
-        let sid = token_principal()?.user;
-        let private = with_security(&handle, |owner, dacl, _| {
-            Ok(acl::trusted(&sid_string(owner)?, &sid)
-                && !grants_others(dacl, &sid, READ_RIGHTS | WRITE_RIGHTS)?)
-        })?;
-        if !private {
-            return Ok(Some(OwnerOnly::Exposed));
+        ) {
+            Ok(handle) => Ok(Some(File::from(handle))),
+            Err(err) if code(&err) == Some(ERROR_FILE_NOT_FOUND) => Ok(None),
+            Err(err) => Err(err),
         }
-        let mut file = File::from(handle);
-        let size = usize::try_from(file.metadata()?.len()).unwrap_or(0);
-        let mut bytes = Vec::with_capacity(size.saturating_add(1));
-        file.read_to_end(&mut bytes)?;
-        Ok(Some(OwnerOnly::Private(bytes)))
     }
 
     pub(super) fn check_private(&self) -> Result<(), PrivateFileError> {
@@ -244,7 +219,10 @@ impl Staging {
                 FILE_SHARE_READ,
                 Some(&descriptor.attributes()),
                 CREATE_NEW,
-                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                FILE_ATTRIBUTE_NORMAL
+                    | FILE_FLAG_OPEN_REPARSE_POINT
+                    | SECURITY_SQOS_PRESENT
+                    | SECURITY_ANONYMOUS,
                 None,
             )
         }
@@ -425,7 +403,53 @@ fn delete(handle: &OwnedHandle) -> io::Result<()> {
     }
 }
 
+/// Refuse explicit device namespaces and pipe shares before attempting to open them.
+/// A link can still lead elsewhere, so the resulting handle is checked too.
+pub(super) fn check_input_path(path: &Path) -> io::Result<()> {
+    for component in path.components() {
+        let refused = match component {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::DeviceNS(_) | Prefix::Verbatim(_) => true,
+                Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => {
+                    share.eq_ignore_ascii_case("pipe")
+                }
+                _ => false,
+            },
+            Component::Normal(name) => !super::windows_reads_alike(&name.to_string_lossy()),
+            _ => false,
+        };
+        if refused {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Expected a disk file path",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn open_input(path: &Path) -> io::Result<File> {
+    check_input_path(path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .security_qos_flags(SECURITY_ANONYMOUS.0)
+        .open(path)?;
+    if attributes(&file)? & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+pub(super) fn is_owner_only(file: &File) -> io::Result<bool> {
+    let sid = token_principal()?.user;
+    with_security(file, |owner, dacl, _| {
+        Ok(acl::trusted(&sid_string(owner)?, &sid)
+            && !grants_others(dacl, &sid, READ_RIGHTS | WRITE_RIGHTS)?)
+    })
+}
+
 pub(super) fn open_owned_input(path: &Path) -> io::Result<Option<File>> {
+    check_input_path(path)?;
     let handle = open(
         path,
         FILE_GENERIC_READ.0,
@@ -448,9 +472,8 @@ pub(super) fn open_owned_input(path: &Path) -> io::Result<Option<File>> {
 
 pub(super) fn owned_by_user(file: &File) -> io::Result<bool> {
     // Opened for reading, which includes `READ_CONTROL`.
-    let handle = OwnedHandle::from(file.try_clone()?);
     let principal = token_principal()?;
-    with_security(&handle, |owner, dacl, _| {
+    with_security(file, |owner, dacl, _| {
         Ok(acl::owned_input(
             &sid_string(owner)?,
             &principal,
@@ -459,28 +482,9 @@ pub(super) fn owned_by_user(file: &File) -> io::Result<bool> {
     })
 }
 
-pub(super) fn readable_by_others(path: &Path) -> io::Result<bool> {
+pub(super) fn readable_by_others_file(file: &File) -> io::Result<bool> {
     let sid = token_principal()?.user;
-    let mut dacl: *mut ACL = std::ptr::null_mut();
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    let status = unsafe {
-        GetNamedSecurityInfoW(
-            &HSTRING::from(path),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            Some(&mut dacl),
-            None,
-            &mut descriptor,
-        )
-    };
-    if status.0 != 0 {
-        return Err(io::Error::from_raw_os_error(status.0 as i32));
-    }
-    let result = grants_others(dacl, &sid, READ_RIGHTS);
-    unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
-    result
+    with_security(file, |_, dacl, _| grants_others(dacl, &sid, READ_RIGHTS))
 }
 
 /// Whether the file at `path` is protected with one full-access entry for the user, as the
@@ -532,9 +536,11 @@ fn open_dir(path: &Path, access: u32) -> io::Result<OwnedHandle> {
         OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
     )?;
-    if is_reparse_point(&handle)? {
+    if attributes(&handle)? & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0)
+        != FILE_ATTRIBUTE_DIRECTORY.0
+    {
         return Err(io::Error::other(format!(
-            "{} is a link, not a folder",
+            "{} is not a plain folder",
             path.display()
         )));
     }
@@ -555,7 +561,9 @@ fn open_entry(
         disposition,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
     )?;
-    if is_reparse_point(&handle)? || final_path(&handle)?.parent() != Some(folder) {
+    if attributes(&handle)? & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
+        || final_path(&handle)?.parent() != Some(folder)
+    {
         return Err(io::Error::other(format!(
             "{} is not a file of {}",
             path.display(),
@@ -579,7 +587,7 @@ fn open(
             share,
             None,
             disposition,
-            flags,
+            flags | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
             None,
         )
     }
@@ -587,13 +595,18 @@ fn open(
     Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
 }
 
-fn is_reparse_point(handle: &OwnedHandle) -> io::Result<bool> {
-    Ok(attributes(handle)? & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0)
-}
-
-fn attributes(handle: &OwnedHandle) -> io::Result<u32> {
+pub(super) fn attributes(handle: &impl AsRawHandle) -> io::Result<u32> {
+    if unsafe { GetFileType(raw(handle)) } != FILE_TYPE_DISK {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected a disk file",
+        ));
+    }
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     unsafe { GetFileInformationByHandle(raw(handle), &mut info) }.map_err(win)?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DEVICE.0 != 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     Ok(info.dwFileAttributes)
 }
 
@@ -661,7 +674,7 @@ fn only_user(
 
 /// The owner, DACL and descriptor of `handle`, for `read`; freed afterwards.
 fn with_security<T>(
-    handle: &OwnedHandle,
+    handle: &impl AsRawHandle,
     read: impl FnOnce(PSID, *mut ACL, PSECURITY_DESCRIPTOR) -> io::Result<T>,
 ) -> io::Result<T> {
     let mut owner = PSID::default();
@@ -915,7 +928,7 @@ fn sid_string(sid: PSID) -> io::Result<String> {
     result
 }
 
-fn raw(handle: &OwnedHandle) -> HANDLE {
+fn raw(handle: &impl AsRawHandle) -> HANDLE {
     HANDLE(handle.as_raw_handle())
 }
 

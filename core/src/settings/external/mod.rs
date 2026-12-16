@@ -4,7 +4,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    io::{Read, Write},
+    io::{self, Write},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -13,15 +13,15 @@ use anyhow::anyhow;
 use toml_edit::{Item, Table, Value};
 
 use super::{
-    ConfigFile, INSTANCE,
+    CONFIG_LIMIT, ConfigFile, INSTANCE,
     config_file::{
         SealedForDefaults,
         instances::{InstanceRead, fresh_instance, set_instance, valid_instance},
     },
-    warn_if_shared,
     write::{self, EditError},
 };
 use crate::{
+    platform::private_file::read_bounded,
     provider::provider_registry,
     vault::{Sealer, StoreError},
 };
@@ -87,17 +87,15 @@ pub fn edit_externally(
 ) -> Result<ExternalEdit, ExternalEditError> {
     let (folder, path) = write::open_parent(path).map_err(ExternalEditError::Failed)?;
     let name = write::file_name(&path).map_err(ExternalEditError::Failed)?;
-    let failed = |err: std::io::Error| ExternalEditError::Failed(EditError::Internal(anyhow!(err)));
+    let failed = |err: io::Error| ExternalEditError::Failed(EditError::Internal(anyhow!(err)));
     let session = folder
         .staging(&name)
         .map_err(write::unprotectable_or(|err| {
             EditError::Internal(anyhow!(err))
         }))
         .map_err(ExternalEditError::Failed)?;
-    let original = folder.read(&name).map_err(failed)?;
-    if original.is_some() {
-        warn_if_shared(&path);
-    }
+    let original =
+        write::read_for_edit(&folder, &name, &path).map_err(ExternalEditError::Failed)?;
     let mut copy = session.create(&name).map_err(failed)?;
     copy.write_all(original.as_deref().unwrap_or_default())
         .map_err(failed)?;
@@ -107,11 +105,13 @@ pub fn edit_externally(
     let copy_path = session.path().join(&name);
 
     let ran = editor(&copy_path);
-    let mut edited = Vec::new();
     let read = session
         .open(&name)
-        .and_then(|mut copy| copy.read_to_end(&mut edited));
-    if read.is_ok() && edited == original.as_deref().unwrap_or_default() {
+        .and_then(|copy| read_bounded(copy, CONFIG_LIMIT));
+    if read
+        .as_deref()
+        .is_ok_and(|edited| edited == original.as_deref().unwrap_or_default())
+    {
         return match ran {
             Ok(()) => Ok(ExternalEdit::Unchanged),
             Err(err) => Err(ExternalEditError::Failed(EditError::Internal(err))),
@@ -125,11 +125,17 @@ pub fn edit_externally(
     if let Err(err) = ran {
         return Err(keep(EditError::Internal(err)));
     }
-    if let Err(err) = read {
-        return Err(keep(EditError::Internal(
-            anyhow!(err).context("Reading your version failed"),
-        )));
-    }
+    let edited = match read {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
+            return Err(keep(EditError::TooLarge));
+        }
+        Err(err) => {
+            return Err(keep(EditError::Internal(
+                anyhow!(err).context("Reading your version failed"),
+            )));
+        }
+    };
 
     let mut notes = Vec::new();
     let sealing = match ConfigFile::parse(&copy_path, &edited) {

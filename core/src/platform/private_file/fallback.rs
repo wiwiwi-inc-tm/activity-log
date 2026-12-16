@@ -24,17 +24,19 @@ impl Folder {
             .open(self.0.join(name))
     }
 
-    pub(super) fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.0.join(name)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+    pub(super) fn exists(&self, name: &str) -> io::Result<bool> {
+        match fs::symlink_metadata(self.0.join(name)) {
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(err) => Err(err),
         }
     }
 
-    /// Nothing here can be kept private, so a file that exists is exposed.
-    pub(super) fn read_owner_only(&self, name: &str) -> io::Result<Option<super::OwnerOnly>> {
-        Ok(self.read(name)?.map(|_| super::OwnerOnly::Exposed))
+    pub(super) fn open_read(&self, name: &str) -> io::Result<Option<File>> {
+        if self.exists(name)? {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        Ok(None)
     }
 
     pub(super) fn check_private(&self) -> Result<(), PrivateFileError> {
@@ -77,6 +79,14 @@ impl Staging {
     }
 }
 
+pub(super) fn open_input(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
+pub(super) fn is_owner_only(_file: &File) -> io::Result<bool> {
+    Ok(false)
+}
+
 pub(super) fn open_owned_input(_path: &Path) -> io::Result<Option<File>> {
     Ok(None)
 }
@@ -85,7 +95,7 @@ pub(super) fn owned_by_user(_file: &fs::File) -> io::Result<bool> {
     Ok(false)
 }
 
-pub(super) fn readable_by_others(_path: &Path) -> io::Result<bool> {
+pub(super) fn readable_by_others_file(_file: &File) -> io::Result<bool> {
     Ok(true)
 }
 

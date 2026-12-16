@@ -155,6 +155,29 @@ fn a_deleted_instance_line_makes_a_new_lifetime() {
 }
 
 #[test]
+fn an_oversized_editor_copy_is_kept_even_when_only_the_new_instance_exceeds_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let original = "[[git]]\n";
+    fs::write(&path, original).unwrap();
+    let limit = crate::settings::CONFIG_LIMIT as usize;
+    for size in [limit, limit + 1] {
+        let header = "[[jira]]\n";
+        let text = format!("{header}{}", "#".repeat(size - header.len()));
+        let error = edit_externally(&path, writes(&text), |_| panic!("no key needed")).unwrap_err();
+        let ExternalEditError::Kept {
+            copy,
+            cause: EditError::TooLarge,
+        } = error
+        else {
+            panic!("expected the copy to be kept: {error:?}");
+        };
+        assert_eq!(fs::read_to_string(copy).unwrap(), text);
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+}
+
+#[test]
 fn a_file_changed_during_the_edit_keeps_the_copy_and_publishes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");

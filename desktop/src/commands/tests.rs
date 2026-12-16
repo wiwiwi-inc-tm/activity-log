@@ -106,6 +106,35 @@ async fn a_save_over_a_file_that_does_not_parse_is_a_bad_config() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "[[git]\n");
 }
 
+#[tokio::test]
+async fn oversized_settings_refuse_a_save_before_the_key_and_log_once_per_attempt() {
+    let _log = crate::tests::DIAGNOSTICS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let state = AppState::start(
+        Some(path.clone()),
+        activity_log_core::vault::Secrets::none(),
+    );
+    let mut bytes = b"# synthetic-private-value".to_vec();
+    bytes.resize(2 * 1024 * 1024 + 1, b'#');
+    std::fs::write(&path, &bytes).unwrap();
+
+    let error = super::sealer(&state).await.err().unwrap();
+    assert_eq!(error.kind, BackendErrorKind::BadConfig);
+    assert!(!error.message.contains("synthetic-private-value"));
+    let logged = || {
+        diagnostics::entries()
+            .iter()
+            .filter(|entry| entry.scope == "settings" && entry.message == error.message)
+            .count()
+    };
+    assert_eq!(logged(), 1);
+    let refused = update_config(&state, Precondition::None, None, |_| Ok(())).await;
+    assert_eq!(refused.unwrap_err(), error);
+    assert_eq!(logged(), 2);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
 #[test]
 fn opens_only_web_links() {
     for link in [

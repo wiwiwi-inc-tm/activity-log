@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use tempfile::tempdir;
+use zeroize::Zeroizing;
 
 use super::{KeyFileAccess, KeyFileStore};
 use crate::vault::{Created, DataKey, Interaction, Lookup, SecretStore, StoreErrorKind, StoreKind};
@@ -34,13 +35,61 @@ async fn a_created_key_reads_back_and_is_never_replaced() {
         panic!("no key after creating it");
     };
     assert!(stored.same_as(&key));
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("activity-log config key v1\n"), "{text}");
+    let text = Zeroizing::new(fs::read_to_string(&path).unwrap());
+    assert!(text.starts_with("activity-log config key v1\n"));
     assert_eq!(text.len(), "activity-log config key v1\n".len() + 129);
 
     let other = DataKey::generate().unwrap();
     assert_eq!(create(&store, &other).await.unwrap(), Created::AlreadyThere);
-    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    assert!(Zeroizing::new(fs::read_to_string(&path).unwrap()).as_str() == text.as_str());
+}
+
+#[tokio::test]
+async fn the_longest_key_ending_is_accepted_and_one_extra_byte_is_never_replaced() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("secret.key");
+    let store = store_at(&path, KeyFileAccess::Create);
+    let key = DataKey::generate().unwrap();
+    create(&store, &key).await.unwrap();
+    let mut text = Zeroizing::new(String::with_capacity(158));
+    text.push_str(super::encode(&key).trim_end());
+    text.push_str("\r\n");
+    assert_eq!(text.len(), 157);
+    fs::write(&path, text.as_bytes()).unwrap();
+    let Lookup::Found(found) = read(&store).await.unwrap() else {
+        panic!("missing key with CRLF");
+    };
+    assert!(found.same_as(&key));
+
+    text.push('x');
+    fs::write(&path, text.as_bytes()).unwrap();
+    let error = read(&store).await.unwrap_err();
+    assert_eq!(error.kind(), StoreErrorKind::Failed);
+    assert!(anyhow::Error::new(error).chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|err| err.kind() == std::io::ErrorKind::FileTooLarge)
+    }));
+    assert_eq!(create(&store, &key).await.unwrap(), Created::AlreadyThere);
+    assert!(Zeroizing::new(fs::read(&path).unwrap()).as_slice() == text.as_bytes());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dangling_key_link_is_present_and_never_replaced() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("secret.key");
+    std::os::unix::fs::symlink("missing", &path).unwrap();
+    let store = store_at(&path, KeyFileAccess::Create);
+    assert_eq!(
+        read(&store).await.unwrap_err().kind(),
+        StoreErrorKind::Failed
+    );
+    assert_eq!(
+        create(&store, &DataKey::generate().unwrap()).await.unwrap(),
+        Created::AlreadyThere
+    );
+    assert_eq!(fs::read_link(path).unwrap(), Path::new("missing"));
 }
 
 /// The desktop app and the API server only read the key file: there is no creation to ask.

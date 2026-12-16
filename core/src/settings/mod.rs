@@ -14,9 +14,9 @@
 //! through [`edit_config`] (or [`edit_externally`] for `config edit`); readers never lock or
 //! write.
 
-use std::{fs, io, path::Path, sync::Once};
+use std::{fs::File, io, path::Path, sync::Once};
 
-use crate::{platform::private_file::readable_by_others, provider::connection::Connection};
+use crate::{platform::private_file, provider::connection::Connection};
 
 mod config_edit_error;
 mod config_error;
@@ -41,6 +41,8 @@ pub use precondition::{
 };
 pub(crate) use write::lock_wait;
 pub use write::{EditError, Edited, edit_config};
+
+pub(crate) const CONFIG_LIMIT: u32 = 2 * 1024 * 1024;
 
 const NAME: &str = "name";
 const LABEL: &str = "label";
@@ -75,20 +77,24 @@ pub fn load_connections(explicit: Option<&Path>) -> Result<Vec<Connection>, Load
 /// The bytes of the config file, `None` when it does not exist. The first file read in a
 /// process that other accounts can read is reported once.
 pub fn read_config_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match private_file::open_regular(path) {
+        Ok(file) => file,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
-    warn_if_shared(path);
-    Ok(Some(bytes))
+    read_config_file(path, file).map(Some)
+}
+
+fn read_config_file(path: &Path, file: File) -> io::Result<Vec<u8>> {
+    warn_if_shared(path, &file);
+    private_file::read_bounded(file, CONFIG_LIMIT)
 }
 
 /// Reports, once per process, a settings file other accounts can read.
-fn warn_if_shared(path: &Path) {
+fn warn_if_shared(path: &Path, file: &File) {
     static CHECKED: Once = Once::new();
     CHECKED.call_once(|| {
-        if readable_by_others(path).unwrap_or(false) {
+        if private_file::readable_by_others_file(file).unwrap_or(false) {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
             crate::diagnostics::warn(
                 "config",

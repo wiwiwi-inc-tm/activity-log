@@ -463,6 +463,85 @@ async fn leaves_invalid_and_newer_books_in_place() {
     }
 }
 
+#[tokio::test]
+async fn oversized_book_and_update_preserve_saved_records_and_allow_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("figma.files.json");
+    let book = Arc::new(FileBook::new(Some(path.clone()), "figma/design".into()));
+    let save = |id| book.remember_team(id, Some(snapshot(now(), "200001")), BTreeMap::new(), now());
+    save(team("100001")).await.unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let resize = |size| {
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size)
+            .unwrap()
+    };
+    let oversized = u64::from(BOOK_LIMIT) + 1;
+    resize(oversized);
+    let check = has_recent_tab_file(path.clone()).await.unwrap_err();
+    assert!(check.to_string().contains("16 MiB"));
+    assert!(matches!(check, BookError::ReadFailed { cause, .. } if state_file::too_large(&cause)));
+    let failed = save(team("100002")).await.unwrap_err();
+    assert!(
+        matches!(failed.downcast_ref::<BookError>(), Some(BookError::ReadFailed { cause, .. }) if state_file::too_large(cause))
+    );
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), oversized);
+    resize(original.len() as u64);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    let failed = save(team(&"1".repeat(BOOK_LIMIT as usize)))
+        .await
+        .unwrap_err();
+    assert!(failed.to_string().contains("16 MiB"));
+    assert!(
+        matches!(failed.downcast_ref::<BookError>(), Some(BookError::Failed { cause, .. }) if state_file::too_large(cause))
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    save(team("100002")).await.unwrap();
+    let teams = book.edit(|book| book.teams.clone()).await.unwrap();
+    assert_eq!(teams.len(), 2);
+    assert!(teams.contains_key(&team("100001")));
+    assert!(teams.contains_key(&team("100002")));
+}
+
+#[tokio::test]
+#[ignore = "measure the overlapping-team book in isolation"]
+async fn storage_fixture_overlapping_teams() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("figma.files.json");
+    let book = Arc::new(FileBook::new(Some(path.clone()), "figma/design".into()));
+    let at = now();
+    for i in 1..=3 {
+        let sighted = (0..20_000)
+            .map(|n| (key(&format!("ExampleFile{n:011}")), at))
+            .collect();
+        book.remember_team(
+            team(&format!("10000{i}")),
+            Some(snapshot(at, &format!("20000{i}"))),
+            sighted,
+            at,
+        )
+        .await
+        .unwrap();
+    }
+    let bytes = std::fs::metadata(&path).unwrap().len();
+    eprintln!("Overlapping-team book {bytes} bytes of {BOOK_LIMIT}");
+    book.edit(|book| {
+        assert_eq!(book.teams.len(), 3);
+        assert_eq!(book.files.len(), 20_000);
+        assert!(
+            book.files
+                .values()
+                .all(|record| record.team_sightings.len() == 3)
+        );
+    })
+    .await
+    .unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_folder_other_accounts_can_change_uses_only_memory() {

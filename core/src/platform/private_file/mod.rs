@@ -144,6 +144,72 @@ pub(crate) enum OwnedInput {
     Bytes(Vec<u8>),
 }
 
+/// Ordinary inputs (including linked configs) follow links. Private entries use the
+/// non-following opens on their folder instead.
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    regular(imp::open_input(path)?)
+}
+
+fn regular(file: File) -> io::Result<File> {
+    regular_size(&file)?;
+    Ok(file)
+}
+
+fn regular_size(file: &File) -> io::Result<u64> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected a regular file",
+        ));
+    }
+    Ok(metadata.len())
+}
+
+/// Reject a large file before allocating, and check the actual bytes even if it grows.
+pub(crate) fn read_bounded(file: File, limit: u32) -> io::Result<Vec<u8>> {
+    let size = regular_size(&file)?;
+    read_sized(file, size, limit)
+}
+
+fn read_sized(mut file: File, size: u64, limit: u32) -> io::Result<Vec<u8>> {
+    let too_large = || {
+        io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!("File exceeds {limit} bytes"),
+        )
+    };
+    if size > u64::from(limit) {
+        return Err(too_large());
+    }
+    let maximum = usize::try_from(u64::from(limit) + 1).map_err(|_| too_large())?;
+    // Small inputs, including the key file, never move to a second allocation.
+    let mut target = (size as usize + 1).max(4096).min(maximum);
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    let mut used = 0;
+    loop {
+        if used == bytes.len() {
+            if used == maximum {
+                return Err(too_large());
+            }
+            bytes
+                .try_reserve_exact(target - used)
+                .map_err(|_| io::ErrorKind::OutOfMemory)?;
+            bytes.resize(target, 0);
+            target = target.saturating_mul(2).min(maximum);
+        }
+        match file.read(&mut bytes[used..]) {
+            Ok(0) => {
+                bytes.truncate(used);
+                return Ok(std::mem::take(&mut *bytes));
+            }
+            Ok(n) => used += n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 /// Reads from the same handle that proves this is a regular file of the current user (on
 /// Windows, as [`owned_by_user`] judges an owner), with no other account allowed to write it.
 /// The final name may not be a link.
@@ -154,12 +220,11 @@ pub(crate) fn read_owned_input(path: &Path, limit: u32) -> io::Result<OwnedInput
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(OwnedInput::Absent),
         Err(err) => return Err(err),
     };
-    let mut bytes = Vec::new();
-    file.take(u64::from(limit) + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > limit as usize {
-        return Ok(OwnedInput::TooLarge);
+    match read_bounded(file, limit) {
+        Ok(bytes) => Ok(OwnedInput::Bytes(bytes)),
+        Err(err) if err.kind() == io::ErrorKind::FileTooLarge => Ok(OwnedInput::TooLarge),
+        Err(err) => Err(err),
     }
-    Ok(OwnedInput::Bytes(bytes))
 }
 
 /// A folder held open, so that locking, reading and publishing a file in it all happen in the
@@ -176,22 +241,41 @@ impl Folder {
     /// it needs no protection.
     pub fn open_lock(&self, name: &str) -> io::Result<File> {
         check_name(name)?;
-        self.0.open_lock(name)
+        regular(self.0.open_lock(name)?)
+    }
+
+    /// Any entry, even a dangling link, prevents creating a new key in its place.
+    pub(crate) fn exists(&self, name: &str) -> io::Result<bool> {
+        check_name(name)?;
+        self.0.exists(name)
+    }
+
+    /// Open a regular file without following its name, for checks on the same handle as the read.
+    pub(crate) fn open_read(&self, name: &str) -> io::Result<Option<File>> {
+        check_name(name)?;
+        self.0.open_read(name)?.map(regular).transpose()
     }
 
     /// The bytes of `name` inside, `None` when it does not exist; never through a link.
-    pub fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        check_name(name)?;
-        self.0.read(name)
+    pub fn read(&self, name: &str, limit: u32) -> io::Result<Option<Vec<u8>>> {
+        self.open_read(name)?
+            .map(|file| read_bounded(file, limit))
+            .transpose()
     }
 
     /// The bytes of `name` inside if only the user can reach it, judged on the very handle
     /// they are read through: a regular file owned by the user that no other account may
     /// read or write (no group or other mode bits, no extended ACL entry on macOS and Linux;
     /// no rights for another account on Windows). `None` when it does not exist.
-    pub fn read_owner_only(&self, name: &str) -> io::Result<Option<OwnerOnly>> {
+    pub fn read_owner_only(&self, name: &str, limit: u32) -> io::Result<Option<OwnerOnly>> {
         check_name(name)?;
-        self.0.read_owner_only(name)
+        let Some(file) = self.0.open_read(name)? else {
+            return Ok(None);
+        };
+        if !imp::is_owner_only(&file)? {
+            return Ok(Some(OwnerOnly::Exposed));
+        }
+        Ok(Some(OwnerOnly::Private(read_bounded(file, limit)?)))
     }
 
     /// Whether this folder can keep files private: owned by the user, no other account may
@@ -276,7 +360,7 @@ impl Staging {
     /// Opens a file inside by name for reading, without following links.
     pub fn open(&self, name: &str) -> io::Result<File> {
         check_name(name)?;
-        self.0.open(name)
+        regular(self.0.open(name)?)
     }
 
     /// Moves a file created in this folder over the target atomically, through the handle it
@@ -358,8 +442,17 @@ pub fn owned_by_user(file: &File) -> io::Result<bool> {
 }
 
 /// Whether an existing file can be opened by anyone but its owner (mode bits, ACL entries).
+#[allow(
+    dead_code,
+    reason = "production settings reads check the already-open handle"
+)]
 pub fn readable_by_others(path: &Path) -> io::Result<bool> {
-    imp::readable_by_others(path)
+    readable_by_others_file(&open_regular(path)?)
+}
+
+/// Inspect the permissions on the same file that supplied the settings.
+pub(crate) fn readable_by_others_file(file: &File) -> io::Result<bool> {
+    imp::readable_by_others_file(file)
 }
 
 /// A command for another program working in a staging folder (an editor): what it creates is

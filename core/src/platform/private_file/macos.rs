@@ -2,12 +2,9 @@
 //! libSystem's ACL functions.
 
 use std::{
-    ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
+    ffi::{CStr, c_int, c_void},
     io,
-    os::{
-        fd::{AsRawFd, BorrowedFd},
-        unix::ffi::OsStrExt,
-    },
+    os::fd::{AsRawFd, BorrowedFd},
     path::Path,
 };
 
@@ -18,7 +15,6 @@ use super::{PrivateFileError, macos_enforces_permissions};
 type Acl = *mut c_void;
 type AclEntry = *mut c_void;
 
-const ACL_TYPE_EXTENDED: c_uint = 0x0000_0100;
 const ACL_FIRST_ENTRY: c_int = 0;
 const ACL_NEXT_ENTRY: c_int = -1;
 const ACL_EXTENDED_ALLOW: c_int = 1;
@@ -35,7 +31,6 @@ unsafe extern "C" {
     fn acl_free(obj: *mut c_void) -> c_int;
     fn acl_get_fd(fd: c_int) -> Acl;
     fn acl_set_fd(fd: c_int, acl: Acl) -> c_int;
-    fn acl_get_file(path: *const c_char, kind: c_uint) -> Acl;
     fn acl_get_entry(acl: Acl, entry_id: c_int, entry: *mut AclEntry) -> c_int;
     fn acl_get_tag_type(entry: AclEntry, tag: *mut c_int) -> c_int;
     fn acl_get_permset_mask_np(entry: AclEntry, mask: *mut u64) -> c_int;
@@ -104,13 +99,8 @@ pub(super) fn acl_grants_others_write(folder: BorrowedFd) -> io::Result<bool> {
     grants_others(unsafe { acl_get_fd(folder.as_raw_fd()) }, WRITE)
 }
 
-pub(super) fn acl_grants_read(path: &Path) -> io::Result<bool> {
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a path with a NUL byte"))?;
-    grants_others(
-        unsafe { acl_get_file(path.as_ptr(), ACL_TYPE_EXTENDED) },
-        ACL_READ_DATA,
-    )
+pub(super) fn acl_grants_read(file: BorrowedFd) -> io::Result<bool> {
+    grants_others(unsafe { acl_get_fd(file.as_raw_fd()) }, ACL_READ_DATA)
 }
 
 /// Whether an allow entry of `acl` gives anyone but the current user any of `rights`.
@@ -136,8 +126,8 @@ fn user_uuid() -> io::Result<[u8; 16]> {
 /// The number of entries of an ACL, for tests.
 #[cfg(test)]
 pub(crate) fn acl_entry_count(path: &Path) -> io::Result<usize> {
-    let path = CString::new(path.as_os_str().as_bytes()).unwrap();
-    Ok(entries(unsafe { acl_get_file(path.as_ptr(), ACL_TYPE_EXTENDED) })?.len())
+    let file = std::fs::File::open(path)?;
+    Ok(entries(unsafe { acl_get_fd(file.as_raw_fd()) })?.len())
 }
 
 /// The entries of `acl`, which is then freed; a missing ACL has none.

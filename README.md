@@ -518,6 +518,17 @@ Key rules:
 - **Private writes and locking:** Because `config.toml` holds tokens, Activity Log writes it atomically through a verified owner-only staging folder under a `config.toml.lock` lock (macOS, Linux, and Windows). Unprotectable locations (FAT, exFAT, network shares, or folders writable by other accounts) are refused before writing.
 - **Live reload:** The desktop app and API server check `config.toml` every 2 seconds (the API also checks before answering collection or provider requests) and install edits once stable for 0.2 seconds. Parse errors log only the line and column—never the file contents—and keep the last valid configuration running.
 
+### Local file limits
+
+No migration is needed. If a file exceeds its limit, keep the original and repair it or restore a valid backup before retrying. Never delete data or keys to clear a size error.
+
+- **Configuration** — 2 MiB each for `config.toml` and the editor copy. An oversized existing configuration reports `badConfig`. Reload keeps the last valid configuration. An oversized save reports `tooLarge` and leaves the original intact.
+- **Legacy import** — 2 MiB each for `settings.json` and a user-owned `.env`, 256 KiB for the `legacy-import.toml` marker. Oversized `settings.json` blocks import. An oversized `.env` you own blocks CLI import unless `settings.json` sets a recognized 0.0.7 key. For ordinary read errors the CLI can still use the other source.
+- **Secret key** — 157 bytes for `secret.key`. Activity Log never replaces an oversized key.
+- **Calendar** — 16 MiB per local `.ics` file at startup and on each read. This limit does not apply to network feeds.
+- **Figma** — 4 MiB for the desktop tab snapshot and 16 MiB per file book (`*.files.json`). If the book or its update exceeds the limit, collection reports a failure and preserves the existing book.
+- **Day cache** — 64 MiB per file. Activity Log leaves oversized files alone and fetches the requested days without saving them. If a merged update exceeds the limit, you still get the fetched entries and the previous file stays intact.
+
 ### Secrets
 
 Tokens and secret links (GitLab, GitHub, Jira, and Figma tokens, and a calendar's ICS address) are stored in `config.toml` sealed, as `token = { sealed = "v1:…" }`, with one key that lives in the OS keychain (macOS Keychain, Windows Credential Manager, a Secret Service such as GNOME Keyring or KWallet on Linux). A copy of `config.toml` (a backup, a dotfiles repository, a paste into an issue) gives away no token.

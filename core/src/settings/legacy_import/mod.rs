@@ -8,11 +8,14 @@
 //! definite absence); then, under the config lock with `Precondition::FileAbsent`, add the
 //! connections, seal, check that each sealed value opens, publish, and write the marker.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use self::{
     files::{EnvFound, LegacyFile, Read, Unreadable},
-    marker::{MARKER, Marker, Record, given_up_toml, marker_beside},
+    marker::{MARKER, MARKER_LIMIT, Marker, Record, given_up_toml, marker_beside},
     plan::Plan,
     v0_0_7::LegacyValues,
 };
@@ -149,7 +152,7 @@ pub fn give_up(place: &Place) -> Result<GiveUp, EditError> {
         return Ok(GiveUp::NotDue);
     }
     let marker = given_up_toml(&crate::utils::now_iso());
-    record_beside(&place.config, MARKER, marker.as_bytes())?;
+    record_beside(&place.config, MARKER, MARKER_LIMIT, marker.as_bytes())?;
     diagnostics::info(
         SCOPE,
         "The import of Activity Log 0.0.7's settings was given up",
@@ -233,6 +236,7 @@ pub async fn import_once(
             sealing.as_ref(),
             move |file| add_planned(file, plan),
             MARKER,
+            MARKER_LIMIT,
             |(imported, skipped): &(Vec<ConnectionId>, Vec<LegacyImportSkipDto>)| {
                 Record {
                     imported: imported.iter().map(ToString::to_string).collect(),
@@ -397,8 +401,15 @@ fn choose(place: &Place) -> Option<Choice> {
         }
     };
     let (settings_file, env_file) = (file_of(&settings), file_of(&env));
+    // Publishing the fallback would permanently suppress a source that might have won.
     let (used, unused) = match (settings, env) {
+        (Err(Some((file, why @ Unreadable::Io(ErrorKind::FileTooLarge)))), _) => {
+            (Chosen::Unreadable(file, why), env_file)
+        }
         (Ok((file, values)), _) if values.sets_any() => (Chosen::Values(file, values), env_file),
+        (_, Err(Some((file, why @ Unreadable::Io(ErrorKind::FileTooLarge))))) => {
+            (Chosen::Unreadable(file, why), settings_file)
+        }
         (_, Ok((file, values))) => (Chosen::Values(file, values), settings_file),
         (Ok((file, values)), _) => (Chosen::Values(file, values), env_file),
         (Err(Some((file, why))), _) => (Chosen::Unreadable(file, why), env_file),

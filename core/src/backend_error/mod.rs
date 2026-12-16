@@ -64,6 +64,11 @@ impl From<ConfigError> for BackendError {
 impl From<LoadError> for BackendError {
     fn from(err: LoadError) -> Self {
         match err {
+            LoadError::Read { ref source, .. }
+                if source.kind() == std::io::ErrorKind::FileTooLarge =>
+            {
+                Self::new(BackendErrorKind::BadConfig, err.to_string())
+            }
             LoadError::Read { .. } => Self::internal(format!("Reading settings failed: {err}")),
             LoadError::Invalid(err) => err.into(),
         }
@@ -92,6 +97,8 @@ impl From<EditError> for BackendError {
             EditError::NoLocation => return Self::new(BackendErrorKind::NoLocation, NO_LOCATION),
             EditError::Rejected(err) => return err.into(),
             EditError::Invalid(err) => return err.into(),
+            EditError::Read(err) => return err.into(),
+            EditError::TooLarge => BackendErrorKind::TooLarge,
             EditError::Internal(err) => {
                 return Self::internal(format!("Saving settings failed: {err:#}"));
             }

@@ -28,9 +28,10 @@ pub(crate) fn read<T: DeserializeOwned>(
     folder: &Folder,
     name: &str,
     version: u32,
+    limit: u32,
 ) -> io::Result<Option<Decoded<T>>> {
     folder
-        .read(name)
+        .read(name, limit)
         .map(|bytes| bytes.map(|bytes| decode(&bytes, version)))
 }
 
@@ -41,9 +42,14 @@ pub(crate) fn publish<T: Serialize>(
     name: &str,
     state: &T,
     scope: &str,
+    limit: u32,
 ) -> Result<bool> {
-    let json = serde_json::to_vec(state)?;
-    match folder.replace(name, &json) {
+    let mut json = BoundedJson {
+        bytes: Vec::new(),
+        limit: limit as usize,
+    };
+    serde_json::to_writer(&mut json, state)?;
+    match folder.replace(name, &json.bytes) {
         Ok(()) => Ok(true),
         Err(ReplaceError::Unprotectable { location }) => {
             warn_unprotectable(&location, scope);
@@ -51,6 +57,52 @@ pub(crate) fn publish<T: Serialize>(
         }
         Err(err @ ReplaceError::Failed { .. }) => Err(err.into()),
     }
+}
+
+struct BoundedJson {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl io::Write for BoundedJson {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() > self.limit - self.bytes.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("Encoded JSON exceeds {} bytes", self.limit),
+            ));
+        }
+        let needed = self.bytes.len() + buf.len();
+        if needed > self.bytes.capacity() {
+            let capacity = self
+                .bytes
+                .capacity()
+                .saturating_mul(2)
+                .max(128)
+                .max(needed)
+                .min(self.limit);
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|err| io::Error::new(io::ErrorKind::OutOfMemory, err))?;
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A bounded read reports the I/O error directly, a bounded write through serde.
+pub(crate) fn too_large(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|err| err.kind() == io::ErrorKind::FileTooLarge)
+        || error
+            .downcast_ref::<serde_json::Error>()
+            .and_then(serde_json::Error::io_error_kind)
+            == Some(io::ErrorKind::FileTooLarge)
 }
 
 /// What a state file's bytes are to this version.

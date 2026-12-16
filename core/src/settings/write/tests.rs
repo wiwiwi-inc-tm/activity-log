@@ -12,13 +12,13 @@ fn lock_with(path: &Path, try_lock: TryLock, wait: Duration) -> Result<Locked, E
     super::lock_with(folder, path, try_lock, wait)
 }
 use crate::{
-    model::{ConnectionId, Source},
+    model::{BackendError, BackendErrorKind, ConnectionId, Source},
     provider::{
         connection::ConnectionLocation,
         gitlab::{GITLAB_TOKEN, GITLAB_URL, GITLAB_USER},
         provider_config::ConfigSource,
     },
-    settings::{ConfigEditError, ConfigFile, ConflictKind, FieldId, Precondition},
+    settings::{CONFIG_LIMIT, ConfigEditError, ConfigFile, ConflictKind, FieldId, Precondition},
 };
 
 fn config(text: &str) -> (tempfile::TempDir, PathBuf) {
@@ -148,6 +148,38 @@ fn a_lock_error_other_than_contention_is_reported_as_such() {
         Err(other) => panic!("expected an I/O error, got {other}"),
         Ok(_) => panic!("expected an I/O error"),
     }
+}
+
+#[test]
+fn the_config_limit_applies_to_the_saved_bytes_and_the_locked_reread() {
+    let (_dir, path) = config(WORK);
+    let mut bytes = vec![b'#'; CONFIG_LIMIT as usize];
+    let locked = lock(&path).unwrap();
+    locked.write_checked(None, bytes.clone()).unwrap();
+    assert_eq!(locked.read().unwrap().as_ref(), Some(&bytes));
+    assert!(load(&path).connections().connections.is_empty());
+
+    bytes.push(b'#');
+    let refused = locked.write_checked(None, bytes.clone()).err().unwrap();
+    assert_eq!(BackendError::from(refused).kind, BackendErrorKind::TooLarge);
+    assert_eq!(fs::metadata(&path).unwrap().len(), u64::from(CONFIG_LIMIT));
+
+    fs::write(&path, &bytes).unwrap();
+    let load_error = ConfigFile::load(&path).unwrap_err();
+    assert_eq!(
+        BackendError::from(load_error).kind,
+        BackendErrorKind::BadConfig
+    );
+    let refused = edit_config_with(locked, Precondition::None, None, |_| -> Result<(), _> {
+        panic!("an oversized file must not reach the edit")
+    })
+    .err()
+    .unwrap();
+    assert_eq!(
+        BackendError::from(refused).kind,
+        BackendErrorKind::BadConfig
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
 /// Bytes the writer made that do not read back are its own failure, not a bad config the
@@ -324,6 +356,7 @@ fn a_linked_config_keeps_its_link_and_a_dangling_link_creates_nothing() {
     fs::write(&target, WORK).unwrap();
     let link = dir.path().join("config.toml");
     std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(load(&link).connections().connections[0].label, "Work");
 
     edit_config(&link, Precondition::None, None, |file| {
         file.rename(&id("gitlab/work"), "Company")
@@ -956,6 +989,42 @@ mod sealing {
             Some(StoredValue::Sealed(StoredSecret::Sealed(value))) => value.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn sealing_cannot_publish_an_unreadable_config() {
+        let text = format!("{GITLAB}token = \"synthetic-token\"\n");
+        let text = format!(
+            "{text}{}",
+            "#".repeat(crate::settings::CONFIG_LIMIT as usize - text.len())
+        );
+        let (_dir, path) = config(&text);
+        let result = edit_config(&path, Precondition::None, Some(&sealer(1)), |_| Ok(()));
+        assert!(matches!(result, Err(EditError::TooLarge)));
+        assert_eq!(read(&path), text);
+    }
+
+    #[test]
+    #[ignore = "measure the settings file in isolation"]
+    fn storage_fixture_settings() {
+        let files = (0..60)
+            .map(|n| format!("\"https://www.figma.com/design/Project{n:015}/Design-system\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = (0..256)
+            .map(|n| format!("[[figma]]\nname = \"team-{n}\"\nlabel = \"Team {n}\"\ninstance = \"{n:016x}\"\ntoken = \"synthetic-token-{n}\"\nfiles = [{files}]\n\n"))
+            .collect::<String>();
+        let (_dir, path) = config(&text);
+        let saved = edit_config(&path, Precondition::None, Some(&sealer(1)), |_| Ok(())).unwrap();
+        assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
+        let reloaded = load(&path);
+        assert_eq!(reloaded.connections().connections.len(), 256);
+        assert_eq!(reloaded.sealed_in(StoreKind::Os), 256);
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        eprintln!(
+            "256 connections with 60 file links each: {bytes} bytes of {}",
+            crate::settings::CONFIG_LIMIT
+        );
     }
 
     /// A new secret is written sealed, and opens for the binding its table names; the plain

@@ -21,6 +21,7 @@ const DESKTOP_IDENTIFIER: &str = "com.activitylog.desktop";
 const SETTINGS_JSON: &str = "settings.json";
 const STORE_KEY: &str = "providerConfig";
 const ENV: &str = ".env";
+pub(super) const LEGACY_LIMIT: u32 = 2 * 1024 * 1024;
 
 pub(super) fn file_name(source: LegacySource) -> &'static str {
     match source {
@@ -55,6 +56,10 @@ pub enum Unreadable {
 impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Io(io::ErrorKind::FileTooLarge) => write!(
+                f,
+                "it exceeds {LEGACY_LIMIT} bytes. Back it up, reduce its size and restart Activity Log. Use `activity-log config skip-import` only to permanently skip this import"
+            ),
             Self::Io(kind) => write!(f, "it could not be read ({kind})"),
             Self::NotJson => write!(f, "it is not a JSON object"),
             Self::Refused(refusal) => write!(f, "{refusal}"),
@@ -111,29 +116,25 @@ pub(super) fn find_env(start: &Path) -> EnvFound {
     else {
         return EnvFound::None;
     };
-    let mut file = match std::fs::File::open(&path) {
+    let file = match private_file::open_regular(&path) {
         Ok(file) => file,
         Err(err) => return EnvFound::Unreadable(path, err.kind()),
     };
-    match file.metadata() {
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => return EnvFound::Unreadable(path, io::ErrorKind::InvalidInput),
-        Err(err) => return EnvFound::Unreadable(path, err.kind()),
-    }
     match private_file::owned_by_user(&file) {
         Ok(true) => {}
         Ok(false) | Err(_) => return EnvFound::NotOwned(path),
     }
-    let mut bytes = Vec::new();
-    match io::Read::read_to_end(&mut file, &mut bytes) {
-        Ok(_) => EnvFound::Found { path, bytes },
+    match private_file::read_bounded(file, LEGACY_LIMIT) {
+        Ok(bytes) => EnvFound::Found { path, bytes },
         Err(err) => EnvFound::Unreadable(path, err.kind()),
     }
 }
 
 /// `settings.json` as 0.0.7's desktop read it; `None` when there is none.
 pub(super) fn read_settings(path: &Path) -> Option<Read> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match private_file::open_regular(path)
+        .and_then(|file| private_file::read_bounded(file, LEGACY_LIMIT))
+    {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
         Err(err) => return Some(Read::Unreadable(Unreadable::Io(err.kind()))),

@@ -1,10 +1,11 @@
 //! Where a feed is read from, and reading it.
 
-use std::path::PathBuf;
+use std::{fs::File, io, path::PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{ClientBuilder, StatusCode, Url};
 
+use crate::platform::private_file::{open_regular, read_bounded};
 use crate::provider::{
     fix_action::calendar::service_for,
     http_client_builder,
@@ -63,12 +64,29 @@ pub(crate) fn feed_location(raw: &str) -> Result<FeedLocation> {
     }
 }
 
+const LOCAL_FEED_LIMIT: u32 = 16 * 1024 * 1024;
+
+async fn local_feed<T: Send + 'static>(
+    path: PathBuf,
+    work: impl FnOnce(File) -> io::Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(move || {
+        open_regular(&path)
+            .and_then(work)
+            .with_context(|| format!("Reading {}", path.display()))
+    })
+    .await?
+}
+
 /// The feed's text. Errors never contain the link, which grants access to the calendar.
 pub async fn read_feed(raw: &str) -> Result<String> {
     match feed_location(raw)? {
-        // A local export is small; reading it blocks only briefly.
         FeedLocation::File(path) => {
-            std::fs::read_to_string(&path).with_context(|| format!("Reading {}", path.display()))
+            local_feed(path, |file| {
+                String::from_utf8(read_bounded(file, LOCAL_FEED_LIMIT)?)
+                    .map_err(|_| io::ErrorKind::InvalidData.into())
+            })
+            .await
         }
         FeedLocation::Url(url) => {
             let (host, response) = request_feed(url, http_client_builder()).await?;
@@ -83,17 +101,20 @@ pub async fn read_feed(raw: &str) -> Result<String> {
 }
 
 /// Whether the feed can be read, without reading it: the collection that follows downloads it,
-/// and a feed is often large. A link answers with a success status; a file can be opened.
+/// and a feed is often large. A link answers with a success status; a file opens within the size limit.
 pub async fn check_feed(raw: &str) -> Result<()> {
     match feed_location(raw)? {
         FeedLocation::File(path) => {
-            let metadata = std::fs::File::open(&path)
-                .and_then(|file| file.metadata())
-                .with_context(|| format!("Reading {}", path.display()))?;
-            if !metadata.is_file() {
-                bail!("{} is no file", path.display());
-            }
-            Ok(())
+            local_feed(path, |file| {
+                if file.metadata()?.len() > u64::from(LOCAL_FEED_LIMIT) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::FileTooLarge,
+                        format!("File exceeds {LOCAL_FEED_LIMIT} bytes"),
+                    ));
+                }
+                Ok(())
+            })
+            .await
         }
         FeedLocation::Url(url) => request_feed(url, http_client_builder()).await.map(drop),
     }

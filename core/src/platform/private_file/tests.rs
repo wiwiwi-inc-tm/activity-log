@@ -88,6 +88,44 @@ fn a_staging_folder_with_anything_but_plain_files_is_kept() {
     assert!(!removable(&[Found::Other]));
 }
 
+#[test]
+fn the_read_limit_applies_to_the_bytes_even_after_the_file_grows() {
+    use std::{
+        fs,
+        io::{ErrorKind, Seek},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input");
+    fs::write(&path, b"abcd").unwrap();
+    let open = || super::open_regular(&path).unwrap();
+    assert_eq!(super::read_bounded(open(), 4).unwrap(), b"abcd");
+    let mut before_read = open();
+    assert_eq!(
+        super::read_bounded(before_read.try_clone().unwrap(), 3)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::FileTooLarge
+    );
+    assert_eq!(before_read.stream_position().unwrap(), 0);
+    assert!(super::open_regular(dir.path()).is_err());
+
+    let file = open();
+    let size = file.metadata().unwrap().len();
+    fs::write(&path, vec![b'x'; 8193]).unwrap();
+    let mut observer = file.try_clone().unwrap();
+    assert_eq!(
+        super::read_sized(file, size, 5000).unwrap_err().kind(),
+        ErrorKind::FileTooLarge
+    );
+    // The duplicate shares the read position. No bytes after the first excess byte were read.
+    assert_eq!(observer.stream_position().unwrap(), 5001);
+    assert_eq!(
+        super::read_sized(open(), size, 8193).unwrap(),
+        vec![b'x'; 8193]
+    );
+}
+
 /// What every system's writers rely on: a replace that lands owner-only, or fails at a named
 /// step leaving the old file, and names that stay inside the staging folder.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -117,6 +155,33 @@ mod replace {
         }
         #[cfg(windows)]
         assert!(super::super::windows::is_created_owner_only(path).unwrap());
+    }
+
+    #[test]
+    fn private_reads_enforce_the_limit_and_presence_never_requires_file_contents() {
+        use super::super::OwnerOnly;
+        use std::io::ErrorKind;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = open_folder(dir.path()).unwrap();
+        assert!(!folder.exists("data").unwrap());
+        assert!(folder.exists("../elsewhere").is_err());
+        assert!(folder.read("data", 4).unwrap().is_none());
+        folder.replace("data", b"abcd").unwrap();
+        assert!(folder.exists("data").unwrap());
+        assert_eq!(folder.read("data", 4).unwrap().unwrap(), b"abcd");
+        assert!(
+            matches!(folder.read_owner_only("data", 4).unwrap(), Some(OwnerOnly::Private(bytes)) if bytes == b"abcd")
+        );
+        assert_eq!(
+            folder.read("data", 3).unwrap_err().kind(),
+            ErrorKind::FileTooLarge
+        );
+        assert!(
+            matches!(folder.read_owner_only("data", 3), Err(err) if err.kind() == ErrorKind::FileTooLarge)
+        );
+        fs::create_dir(dir.path().join("subdir")).unwrap();
+        assert!(folder.exists("subdir").unwrap());
+        assert!(folder.read("subdir", 4).is_err());
     }
 
     #[test]
@@ -314,14 +379,77 @@ mod unix {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
         std::os::unix::fs::symlink(&target, dir.path().join("link")).unwrap();
 
+        let linked = super::super::open_regular(&dir.path().join("link")).unwrap();
+        assert_eq!(super::super::read_bounded(linked, 8).unwrap(), b"original");
+        assert!(folder.exists("link").unwrap());
+        std::os::unix::fs::symlink("missing", dir.path().join("dangling")).unwrap();
+        assert!(folder.exists("dangling").unwrap());
+        std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+        assert!(super::super::open_regular(&dir.path().join("loop")).is_err());
         assert!(folder.open_lock("link").is_err());
         assert!(
-            matches!(folder.read("link"), Err(err) if Errno::from_io_error(&err) == Some(Errno::LOOP))
+            matches!(folder.read("link", 8), Err(err) if Errno::from_io_error(&err) == Some(Errno::LOOP))
         );
         assert!(
-            matches!(folder.read_owner_only("link"), Err(err) if Errno::from_io_error(&err) == Some(Errno::LOOP))
+            matches!(folder.read_owner_only("link", 8), Err(err) if Errno::from_io_error(&err) == Some(Errno::LOOP))
         );
-        assert_eq!(folder.read("real").unwrap().unwrap(), b"original");
+        assert_eq!(folder.read("real", 8).unwrap().unwrap(), b"original");
+    }
+
+    #[test]
+    fn a_fifo_without_a_writer_cannot_hold_an_open_or_a_read() {
+        use super::super::{OwnedInput, OwnerOnly, open_regular, read_owned_input};
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pipe");
+        let folder = open_folder(dir.path()).unwrap();
+        let staging = folder.staging("target").unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .args(["-m", "600"])
+                .arg(&path)
+                .arg(staging.path().join("pipe"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (done, finished) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            assert!(open_regular(&path).is_err());
+            assert!(readable_by_others(&path).is_err());
+            assert!(matches!(
+                read_owned_input(&path, 4),
+                Ok(OwnedInput::NotOwned)
+            ));
+            assert!(folder.exists("pipe").unwrap());
+            assert!(folder.open_lock("pipe").is_err());
+            assert!(folder.read("pipe", 4).is_err());
+            assert!(matches!(
+                folder.read_owner_only("pipe", 4),
+                Ok(Some(OwnerOnly::Exposed))
+            ));
+            assert!(staging.open("pipe").is_err());
+            done.send(()).unwrap();
+        });
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn permission_warning_uses_the_open_file_after_a_name_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let original = super::super::open_regular(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        open_folder(dir.path())
+            .unwrap()
+            .replace("config", b"new")
+            .unwrap();
+        assert!(super::super::readable_by_others_file(&original).unwrap());
+        assert!(!readable_by_others(&path).unwrap());
     }
 
     #[test]
@@ -619,7 +747,7 @@ mod linux {
         // still checks for any extended ACL on the handle.
         let folder = open_folder(dir.path()).unwrap();
         assert!(matches!(
-            folder.read_owner_only("config.toml").unwrap(),
+            folder.read_owner_only("config.toml", 1024).unwrap(),
             Some(OwnerOnly::Private(_))
         ));
         assert!(
@@ -633,7 +761,7 @@ mod linux {
         assert_eq!(mode(&target), 0o600);
         assert!(has_acl(&target));
         assert!(matches!(
-            folder.read_owner_only("config.toml").unwrap(),
+            folder.read_owner_only("config.toml", 1024).unwrap(),
             Some(OwnerOnly::Exposed)
         ));
         // Give CI a separate record after the assertions, even when libtest prefixes the test name.
@@ -669,6 +797,37 @@ mod windows {
         open_folder, owned_by_user, private_staging, read_owned_input,
         windows::{REFUSE_POSIX_RENAME, RenameRefused, code, token_principal, win},
     };
+
+    #[test]
+    fn explicit_pipe_and_device_paths_are_refused_before_opening() {
+        for name in [
+            r"\\.\pipe\activity-log",
+            r"\\?\pipe\activity-log",
+            r"\\localhost\PIPE\activity-log",
+            r"\\?\UNC\localhost\pipe\activity-log",
+            r"\\.\PhysicalDrive0",
+            r"C:\folder\NUL.txt",
+        ] {
+            assert_eq!(
+                super::super::windows::check_input_path(std::path::Path::new(name))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_connected_pipe_is_rejected_without_waiting_for_data() {
+        let (reader, _writer) = std::io::pipe().unwrap();
+        assert_eq!(
+            super::super::windows::attributes(&reader)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
 
     /// A file this process writes is its own, also in an elevated session that creates as
     /// Administrators (Windows Server's default, as on the CI runner).

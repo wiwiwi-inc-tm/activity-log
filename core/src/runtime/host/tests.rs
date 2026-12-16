@@ -1638,6 +1638,36 @@ async fn a_file_that_does_not_parse_is_logged_once_and_the_last_good_config_stay
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_oversized_config_keeps_the_last_good_settings_until_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[[calendar]]\nlabel = \"Team\"\n").unwrap();
+    let (spawner, _spawned) = spawner();
+    let host = Host::start(
+        Some(path.clone()),
+        spawner,
+        BadConfig::Fail,
+        crate::vault::Secrets::none(),
+        FixSurface::Web,
+    )
+    .unwrap();
+    let shown = format!("Could not read {}", path.display());
+    std::fs::write(
+        &path,
+        vec![b'#'; crate::settings::CONFIG_LIMIT as usize + 1],
+    )
+    .unwrap();
+    for _ in 0..2 {
+        host.reload_if_changed().await;
+    }
+    assert_eq!(logged(&shown), 1);
+    assert_eq!(host.providers_response().providers[0].label, "Team");
+    std::fs::write(&path, "[[calendar]]\nlabel = \"Home\"\n").unwrap();
+    host.reload_if_changed().await;
+    assert_eq!(host.providers_response().providers[0].label, "Home");
+}
+
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_file_that_cannot_be_read_is_tried_again_and_installed_once_it_can() {

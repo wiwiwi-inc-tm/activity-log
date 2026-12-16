@@ -57,16 +57,20 @@ pub(crate) async fn recheck_connection(
     answer_recheck(&state.host, &request)
 }
 
+async fn current_config(state: &AppState) -> Result<Option<ConfigFile>, BackendError> {
+    let path = state.host.config_path().map(Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || load_config(path.as_deref()))
+        .await
+        .map_err(|err| BackendError::internal(format!("Reading settings failed: {err}")))?
+}
+
 /// Async, so reading the file and listing WSL distributions (the registry) never holds the
 /// window's thread, which runs the commands that are not.
 #[tauri::command]
 pub(crate) async fn get_provider_config(
     state: tauri::State<'_, AppState>,
 ) -> Result<ProviderConfigSnapshotDto, BackendError> {
-    let path = state.host.config_path().map(Path::to_path_buf);
-    let file = tauri::async_runtime::spawn_blocking(move || load_config(path.as_deref()))
-        .await
-        .map_err(|err| BackendError::internal(format!("Reading settings failed: {err}")))??;
+    let file = current_config(&state).await?;
     snapshot_of(&state, file.unwrap_or_else(ConfigFile::empty)).await
 }
 
@@ -84,10 +88,7 @@ pub(crate) async fn check_provider_config(
         &request.connection,
         &touched_fields(&request),
     );
-    let path = state.host.config_path().map(Path::to_path_buf);
-    let current = tauri::async_runtime::spawn_blocking(move || load_config(path.as_deref()))
-        .await
-        .map_err(|err| BackendError::internal(format!("Reading settings failed: {err}")))??;
+    let current = current_config(&state).await?;
     Ok(check_save(&request, base, current.as_ref()))
 }
 
@@ -174,11 +175,15 @@ async fn update_config<T: Send + 'static>(
         .edit(precondition, sealing, change)
         .await
         .map_err(|err| {
+            let report = matches!(
+                err,
+                EditError::Internal(_)
+                    | EditError::Unprotectable { .. }
+                    | EditError::Read(_)
+                    | EditError::TooLarge
+            );
             let err = BackendError::from(err);
-            if matches!(
-                err.kind,
-                BackendErrorKind::Internal | BackendErrorKind::Unprotectable
-            ) {
+            if report {
                 diagnostics::error("settings", &err.message);
             }
             err
@@ -348,12 +353,9 @@ fn web_url(raw: &str) -> Result<Url, BackendError> {
 /// is locked (a dialog can take as long as the user does). The desktop app seals only there:
 /// no store is `secretStoreUnavailable`, a refusal `secretStoreRefused`, the draft kept.
 async fn sealer(state: &AppState) -> Result<Sealer, BackendError> {
-    let path = state.host.config_path().map(Path::to_path_buf);
-    let current = tauri::async_runtime::spawn_blocking(move || load_config(path.as_deref()))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
+    let current = current_config(state).await.inspect_err(|err| {
+        diagnostics::error("settings", &err.message);
+    })?;
     state
         .host
         .secrets()

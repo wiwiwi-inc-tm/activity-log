@@ -206,6 +206,151 @@ async fn ignores_a_corrupt_cache_file() {
     assert_eq!(labels(&entries), ["day 10"]);
 }
 
+#[test]
+fn the_json_limit_counts_encoded_bytes_and_refuses_a_partial_replacement() {
+    let (dir, path) = cache_path();
+    let folder = super::open_folder(dir.path()).unwrap();
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let _lock = super::lock(&folder, name).unwrap();
+    assert!(super::publish(&folder, name, &"\n", "test", 4).unwrap());
+    let error = super::publish(&folder, name, &"\nx", "test", 4).unwrap_err();
+    assert!(super::state_file::too_large(&error));
+    assert_eq!(fs::read(path).unwrap(), br#""\n""#);
+}
+
+#[tokio::test]
+async fn oversized_cache_at_load_or_under_lock_suppresses_writes_until_the_next_collection() {
+    for oversized_at_load in [true, false] {
+        let (_dir, path) = cache_path();
+        let log = crate::diagnostics::LocalLog::start();
+        let oversize = u64::from(super::FILE_LIMIT) + 1;
+        let grow = || fs::File::create(&path).unwrap().set_len(oversize).unwrap();
+        if oversized_at_load {
+            grow();
+        }
+        let repaired = serde_json::to_vec(&super::CacheFile::default()).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let entries = collect_with_day_cache_at(
+            &path,
+            &ConnectionId::new(Source::Jira, "default"),
+            &CollectOptions {
+                start: at(10, 4),
+                end: at(11, 16),
+            },
+            CachePolicy {
+                max_run_days: std::num::NonZeroUsize::new(1),
+                ..POLICY
+            },
+            || at(20, 9),
+            |span| {
+                calls.borrow_mut().push((span.start, span.end));
+                if !oversized_at_load && span.start == at(11, 0) {
+                    grow();
+                } else if fs::metadata(&path).unwrap().len() == oversize {
+                    fs::write(&path, &repaired).unwrap();
+                }
+                async move { Ok(vec![entry(day_number(span.utc_days().0))]) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *calls.borrow(),
+            [(at(11, 0), at(12, 0)), (at(10, 0), at(11, 0))]
+        );
+        assert_eq!(labels(&entries), ["day 10", "day 11"]);
+        assert_eq!(fs::read(&path).unwrap(), repaired);
+        assert_eq!(
+            log.entries()
+                .iter()
+                .filter(|entry| entry.level == crate::model::LogLevel::Warn)
+                .count(),
+            1
+        );
+        collect_tagged(&path, range(10, 11), at(20, 9), "again")
+            .await
+            .unwrap();
+        assert_eq!(stored(&path, range(10, 11)).await, ["again 10", "again 11"]);
+    }
+}
+
+#[tokio::test]
+#[ignore = "allocates a full-size cache entry"]
+async fn oversized_cache_output_returns_fetched_entries_and_preserves_the_original() {
+    let (_dir, path) = cache_path();
+    collect_tagged(&path, range(10, 10), at(20, 9), "old")
+        .await
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    let fetched = collect_with_day_cache_at(
+        &path,
+        &ConnectionId::new(Source::Jira, "default"),
+        &range(11, 11),
+        POLICY,
+        || at(20, 9),
+        |_| async {
+            let ActivityEntry::System(mut row) = entry(11) else {
+                unreachable!()
+            };
+            row.label = "x".repeat(super::FILE_LIMIT as usize);
+            Ok(vec![ActivityEntry::System(row)])
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(fetched.as_slice(), [ActivityEntry::System(row)] if row.label.len() == super::FILE_LIMIT as usize)
+    );
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[tokio::test]
+#[ignore = "measure the dense cache in isolation"]
+async fn storage_fixture_dense_cache() {
+    use crate::model::{FigmaActivity, FigmaEntry};
+
+    let (_dir, path) = cache_path();
+    let connection = ConnectionId::new(Source::Figma, "design");
+    let end = at(20, 12);
+    let start = end - chrono::TimeDelta::days(CollectOptions::MAX_DAYS);
+    let options = CollectOptions { start, end };
+    options.check().unwrap();
+    let policy = POLICY.without_run_chunks();
+    let clock = || at(21, 9);
+    let fetch = |span: CollectOptions| async move {
+        let hours = (span.end - span.start).num_hours();
+        assert_eq!(hours, 87_696);
+        let rows = (0..hours).map(|i| {
+            let body = "a".repeat(if i % 100 == 0 { 4096 } else { 120 });
+            let mut row = FigmaEntry::new(
+                format!("comment:ExampleFile:{i}"),
+                (span.start + chrono::TimeDelta::hours(i)).into(),
+                "ExampleFile",
+                "Design system and components",
+                "https://www.figma.com/design/ExampleFile",
+                FigmaActivity::commented(i.to_string(), Some(body), Some("12:34".into()), false),
+            );
+            row.connection = "design".into();
+            ActivityEntry::Figma(row)
+        });
+        Ok(rows.collect())
+    };
+    let first = collect_with_day_cache_at(&path, &connection, &options, policy, clock, fetch)
+        .await
+        .unwrap();
+    let expected = (end - start).num_hours() as usize;
+    assert_eq!(first.len(), expected);
+    drop(first);
+    let bytes = fs::metadata(&path).unwrap().len();
+    eprintln!("Dense cache {bytes} bytes of {}", super::FILE_LIMIT);
+    let warm = collect_with_day_cache_at(&path, &connection, &options, policy, clock, |_| async {
+        panic!("warm cache fetched again")
+    })
+    .await
+    .unwrap();
+    assert_eq!(warm.len(), expected);
+}
+
 #[tokio::test]
 async fn a_failed_cache_write_does_not_fail_the_collection() {
     let dir = tempfile::tempdir().unwrap();

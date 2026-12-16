@@ -3,15 +3,19 @@
 //! left out, never a value. Its presence alone stops another import; one that does not read
 //! still counts, and says so.
 
-use std::path::Path;
+use std::{io, path::Path};
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Table, value};
 
-use crate::model::{LegacyImportSkipDto, LegacySource};
+use crate::{
+    model::{LegacyImportSkipDto, LegacySource},
+    platform::private_file::open_folder,
+};
 
 #[cfg(test)]
 mod tests;
 
+pub(super) const MARKER_LIMIT: u32 = 256 * 1024;
 pub(super) const MARKER: &str = "legacy-import.toml";
 /// The one release this import reads.
 const RELEASE: &str = "0.0.7";
@@ -83,11 +87,21 @@ pub(super) enum Marker {
 
 /// The marker beside `config`, by its presence; its content is only checked to be one.
 pub(super) fn marker_beside(config: &Path) -> Marker {
-    let path = config.with_file_name(MARKER);
-    if std::fs::symlink_metadata(&path).is_err() {
-        return Marker::Absent;
-    }
-    let read = std::fs::read_to_string(&path)
+    let parent = config
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let folder = match open_folder(parent) {
+        Ok(folder) => folder,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Marker::Absent,
+        Err(_) => return Marker::Unreadable,
+    };
+    let bytes = match folder.read(MARKER, MARKER_LIMIT) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Marker::Absent,
+        Err(_) => return Marker::Unreadable,
+    };
+    let read = std::str::from_utf8(&bytes)
         .ok()
         .and_then(|text| text.parse::<DocumentMut>().ok());
     match read {

@@ -38,6 +38,7 @@ use state_file::{Decoded, blocking, is_private, lock, path_parts, publish, read}
 
 /// Bump when the file layout changes; older files are then ignored and rewritten.
 const FILE_VERSION: u32 = 8;
+const FILE_LIMIT: u32 = 64 * 1024 * 1024;
 /// A day counts as settled once it was fetched at least this long after it ended, so late
 /// writes (clock skew, slow API indexing) are not frozen into the cache.
 const SETTLE_GRACE: Duration = Duration::from_secs(60 * 60);
@@ -165,11 +166,22 @@ where
         let (path, scope) = (path.to_path_buf(), scope.clone());
         move || load(&path, &scope)
     })
-    .await
-    .ok()
-    .flatten();
-    let Some(mut file) = loaded else {
-        return fetch(*options).await;
+    .await;
+    // Once a size limit is hit, the next collection can retry after a repair.
+    // This one still fetches ordinary chunks but leaves the file alone.
+    let (mut file, mut can_publish) = match loaded {
+        Ok(Ok(Some(file))) => (file, true),
+        Ok(Ok(None)) | Err(_) => return fetch(*options).await,
+        Ok(Err(err)) => {
+            diagnostics::warn(
+                &scope,
+                format!("Could not read cache {}: {err}", path.display()),
+            );
+            (
+                CacheFile::default(),
+                err.kind() != io::ErrorKind::FileTooLarge,
+            )
+        }
     };
 
     let (first_day, last_day) = options.utc_days();
@@ -201,16 +213,19 @@ where
         let fetched = fetched_days(first, last, entries, started);
         // Each chunk is written as soon as it is in, so a later fetch that fails or is cut off by
         // the connection's deadline does not cost the ones before it.
-        let stored = blocking({
-            let (path, fetched, scope) = (path.to_path_buf(), fetched.clone(), scope.clone());
-            move || store(&path, fetched, now, &scope)
-        })
-        .await;
-        if let Ok(Err(err)) = stored {
-            diagnostics::warn(
-                &scope,
-                format!("Could not write cache {}: {err:#}", path.display()),
-            );
+        if can_publish {
+            let stored = blocking({
+                let (path, fetched, scope) = (path.to_path_buf(), fetched.clone(), scope.clone());
+                move || store(&path, fetched, now, &scope)
+            })
+            .await;
+            if let Ok(Err(err)) = stored {
+                can_publish = !state_file::too_large(&err);
+                diagnostics::warn(
+                    &scope,
+                    format!("Could not write cache {}: {err:#}", path.display()),
+                );
+            }
         }
         file.days.extend(fetched);
     }
@@ -354,33 +369,21 @@ fn end_of_day(day: NaiveDate) -> Option<DateTime<Utc>> {
 /// The cache file before fetching; `None` when its folder cannot keep it private, so nothing
 /// read there is trusted and the connection is collected without a cache. A file that cannot
 /// be read is reported and counts as empty, so every requested day is fetched.
-fn load(path: &Path, scope: &str) -> Option<CacheFile> {
-    let (dir, name) = match path_parts(path) {
-        Ok(parts) => parts,
-        Err(err) => {
-            diagnostics::warn(scope, format!("Could not read cache: {err}"));
-            return Some(CacheFile::default());
-        }
-    };
+fn load(path: &Path, scope: &str) -> io::Result<Option<CacheFile>> {
+    let (dir, name) = path_parts(path)?;
     let folder = match open_folder(dir) {
         Ok(folder) => folder,
         // Created privately by the first write.
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Some(CacheFile::default()),
-        Err(err) => {
-            diagnostics::warn(
-                scope,
-                format!("Could not read cache {}: {err}", path.display()),
-            );
-            return Some(CacheFile::default());
-        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Some(CacheFile::default())),
+        Err(err) => return Err(err),
     };
     if !cache_folder_is_private(&folder, scope) {
-        return None;
+        return Ok(None);
     }
-    match read(&folder, name, FILE_VERSION) {
-        Ok(Some(Decoded::Current(file))) => Some(file),
-        Ok(Some(Decoded::Older)) => Some(CacheFile::default()),
-        Ok(Some(Decoded::Newer)) => {
+    Ok(Some(match read(&folder, name, FILE_VERSION, FILE_LIMIT)? {
+        Some(Decoded::Current(file)) => file,
+        None | Some(Decoded::Older) => CacheFile::default(),
+        Some(Decoded::Newer) => {
             diagnostics::warn(
                 scope,
                 format!(
@@ -388,24 +391,16 @@ fn load(path: &Path, scope: &str) -> Option<CacheFile> {
                     path.display()
                 ),
             );
-            Some(CacheFile::default())
+            CacheFile::default()
         }
-        Ok(Some(Decoded::Unreadable(problem))) => {
+        Some(Decoded::Unreadable(problem)) => {
             diagnostics::warn(
                 scope,
                 format!("Ignoring unreadable cache {}: {problem}", path.display()),
             );
-            Some(CacheFile::default())
+            CacheFile::default()
         }
-        Ok(None) => Some(CacheFile::default()),
-        Err(err) => {
-            diagnostics::warn(
-                scope,
-                format!("Could not read cache {}: {err}", path.display()),
-            );
-            Some(CacheFile::default())
-        }
-    }
+    }))
 }
 
 /// Merges `fetched` into the file as it is now, under the file's lock, and publishes the result
@@ -432,7 +427,7 @@ fn store(
     if !cache_folder_is_private(&folder, scope) {
         return Ok(());
     }
-    let (mut file, replaced) = match read::<CacheFile>(&folder, name, FILE_VERSION)? {
+    let (mut file, replaced) = match read::<CacheFile>(&folder, name, FILE_VERSION, FILE_LIMIT)? {
         Some(Decoded::Current(file)) => (file, false),
         None | Some(Decoded::Older) => (CacheFile::default(), true),
         // Reported by the read before the fetch.
@@ -444,7 +439,7 @@ fn store(
     if !(replaced || merged || pruned) {
         return Ok(());
     }
-    publish(&folder, name, &file, scope).map(|_| ())
+    publish(&folder, name, &file, scope, FILE_LIMIT).map(|_| ())
 }
 
 fn cache_folder_is_private(folder: &Folder, scope: &str) -> bool {

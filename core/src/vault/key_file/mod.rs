@@ -26,6 +26,7 @@ mod tests;
 pub const KEY_FILE_VARIABLE: &str = "ACTIVITY_LOG_SECRET_KEY_FILE";
 
 const HEADER: &str = "activity-log config key v1\n";
+const KEY_FILE_LIMIT: u32 = (HEADER.len() + KEY_LEN * 2 + b"\r\n".len()) as u32;
 
 /// Whether this front end may create the key file. The desktop app only reads it: it seals
 /// only with the OS store, and opens what the CLI sealed with the file.
@@ -143,7 +144,10 @@ fn read_key(folder_path: &Path, name: &str) -> Result<Lookup, StoreError> {
         Err(err) => return Err(reading(err)),
     };
     let path = folder_path.join(name);
-    let bytes = match folder.read_owner_only(name).map_err(reading)? {
+    let bytes = match folder
+        .read_owner_only(name, KEY_FILE_LIMIT)
+        .map_err(reading)?
+    {
         None => return Ok(Lookup::Absent),
         Some(OwnerOnly::Exposed) => {
             return Err(StoreError::failed(anyhow!(
@@ -171,12 +175,7 @@ fn create_key(folder_path: &Path, name: &str, key: &DataKey) -> Result<Created, 
     private_file::create_private_folder(folder_path).map_err(failed)?;
     let folder = private_file::open_folder(folder_path).map_err(failed)?;
     // `replace` would overwrite: under the key-creation lock, a file that is there stays.
-    if folder
-        .read(name)
-        .map_err(failed)?
-        .map(Zeroizing::new)
-        .is_some()
-    {
+    if folder.exists(name).map_err(failed)? {
         return Ok(Created::AlreadyThere);
     }
     folder

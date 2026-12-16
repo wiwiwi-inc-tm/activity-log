@@ -60,6 +60,41 @@ async fn reads_a_local_file() {
     assert!(text.starts_with("BEGIN:VCALENDAR"));
 }
 
+#[tokio::test]
+async fn local_feed_checks_size_without_decoding_and_rejects_oversize_on_both_paths() {
+    use std::{
+        fs,
+        io::{self, ErrorKind},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("export.ics");
+    let raw = path.to_str().unwrap();
+    fs::write(&path, b"private-placeholder\xff").unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(u64::from(super::LOCAL_FEED_LIMIT)).unwrap();
+    check_feed(raw).await.unwrap();
+    let failure = read_feed(raw).await.unwrap_err();
+    assert_eq!(
+        failure.downcast_ref::<io::Error>().unwrap().kind(),
+        ErrorKind::InvalidData
+    );
+    assert!(!format!("{failure:#}").contains("private-placeholder"));
+
+    file.set_len(u64::from(super::LOCAL_FEED_LIMIT) + 1)
+        .unwrap();
+    for failure in [
+        check_feed(raw).await.unwrap_err(),
+        read_feed(raw).await.unwrap_err(),
+    ] {
+        assert_eq!(
+            failure.downcast_ref::<io::Error>().unwrap().kind(),
+            ErrorKind::FileTooLarge
+        );
+        assert!(!format!("{failure:#}").contains("private-placeholder"));
+    }
+}
+
 /// The startup check only sees whether the feed can be read; the collection reads it.
 #[tokio::test]
 async fn the_check_opens_the_feed_without_reading_it() {

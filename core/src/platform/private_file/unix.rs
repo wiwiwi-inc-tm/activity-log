@@ -5,7 +5,7 @@
 use std::{
     ffi::{CString, OsStr},
     fs::{self, File},
-    io::{self, Read},
+    io,
     os::{
         fd::{AsFd, BorrowedFd, OwnedFd},
         unix::fs::DirBuilderExt,
@@ -26,7 +26,7 @@ use rustix::{
 use super::linux as os;
 #[cfg(target_os = "macos")]
 use super::macos as os;
-use super::{OwnerOnly, PrivateFileError, staging_name};
+use super::{PrivateFileError, staging_name};
 
 /// How often a staging folder is created again when its name was taken or something appeared
 /// in it before it was verified.
@@ -37,7 +37,12 @@ const LOCK_CREATE_RETRIES: usize = 8;
 const REMOVE_DEPTH: usize = 8;
 
 const OPEN_FLAGS: OFlags = OFlags::NOFOLLOW.union(OFlags::CLOEXEC);
-const READ_FLAGS: OFlags = OFlags::RDONLY.union(OPEN_FLAGS);
+// Inspect the opened handle before reading. Opening a FIFO must not wait for a writer.
+const INPUT_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::NOCTTY);
+const READ_FLAGS: OFlags = INPUT_FLAGS.union(OFlags::NOFOLLOW);
 const FILE_MODE: Mode = Mode::from_raw_mode(0o600);
 const FOLDER_MODE: Mode = Mode::from_raw_mode(0o700);
 
@@ -54,7 +59,7 @@ pub(super) fn open_folder(path: &Path) -> io::Result<Folder> {
 
 impl Folder {
     pub(super) fn open_lock(&self, name: &str) -> io::Result<File> {
-        let flags = OFlags::RDWR | OFlags::CREATE | OPEN_FLAGS;
+        let flags = OFlags::RDWR | OFlags::CREATE | OPEN_FLAGS | OFlags::NONBLOCK | OFlags::NOCTTY;
         let open = || openat(&self.fd, name, flags, FILE_MODE);
         // macOS (APFS, Darwin 25) can fail one of two `openat(O_CREAT)` calls that create the
         // same name at once with ENOENT. A few tries ride that out; a folder that really was
@@ -69,36 +74,20 @@ impl Folder {
         Ok(File::from(opened?))
     }
 
-    pub(super) fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let mut file = match openat(&self.fd, name, READ_FLAGS, Mode::empty()) {
-            Ok(fd) => File::from(fd),
-            Err(Errno::NOENT) => return Ok(None),
-            Err(err) => return Err(err.into()),
-        };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(Some(bytes))
+    pub(super) fn exists(&self, name: &str) -> io::Result<bool> {
+        match statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
+            Err(err) => Err(err.into()),
+        }
     }
 
-    pub(super) fn read_owner_only(&self, name: &str) -> io::Result<Option<OwnerOnly>> {
-        // Non-blocking, so a FIFO planted under the name cannot hold the open.
-        let mut file = match openat(&self.fd, name, READ_FLAGS | OFlags::NONBLOCK, Mode::empty()) {
-            Ok(fd) => File::from(fd),
-            Err(Errno::NOENT) => return Ok(None),
-            Err(err) => return Err(err.into()),
-        };
-        let stat = fstat(&file)?;
-        let private = FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
-            && stat.st_uid == geteuid().as_raw()
-            && stat.st_mode & 0o077 == 0
-            && !os::has_acl(file.as_fd())?;
-        if !private {
-            return Ok(Some(OwnerOnly::Exposed));
+    pub(super) fn open_read(&self, name: &str) -> io::Result<Option<File>> {
+        match retry_on_intr(|| openat(&self.fd, name, READ_FLAGS, Mode::empty())) {
+            Ok(fd) => Ok(Some(File::from(fd))),
+            Err(Errno::NOENT) => Ok(None),
+            Err(err) => Err(err.into()),
         }
-        let size = usize::try_from(stat.st_size).unwrap_or(0);
-        let mut bytes = Vec::with_capacity(size.saturating_add(1));
-        file.read_to_end(&mut bytes)?;
-        Ok(Some(OwnerOnly::Private(bytes)))
     }
 
     pub(super) fn check_private(&self) -> Result<(), PrivateFileError> {
@@ -223,10 +212,25 @@ impl Drop for Staging {
     }
 }
 
+pub(super) fn open_input(path: &Path) -> io::Result<File> {
+    Ok(File::from(retry_on_intr(|| {
+        openat(CWD, path, INPUT_FLAGS, Mode::empty())
+    })?))
+}
+
+pub(super) fn is_owner_only(file: &File) -> io::Result<bool> {
+    let stat = fstat(file)?;
+    Ok(
+        FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+            && stat.st_uid == geteuid().as_raw()
+            && stat.st_mode & 0o077 == 0
+            && !os::has_acl(file.as_fd())?,
+    )
+}
+
 pub(super) fn open_owned_input(path: &Path) -> io::Result<Option<File>> {
-    // A FIFO under the settings name cannot hold the open.
     let file = File::from(retry_on_intr(|| {
-        openat(CWD, path, READ_FLAGS | OFlags::NONBLOCK, Mode::empty())
+        openat(CWD, path, READ_FLAGS, Mode::empty())
     })?);
     let stat = fstat(&file)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
@@ -243,10 +247,8 @@ pub(super) fn owned_by_user(file: &fs::File) -> io::Result<bool> {
     Ok(fstat(file)?.st_uid == geteuid().as_raw())
 }
 
-pub(super) fn readable_by_others(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = fs::metadata(path)?;
-    Ok(meta.mode() & 0o044 != 0 || os::acl_grants_read(path)?)
+pub(super) fn readable_by_others_file(file: &File) -> io::Result<bool> {
+    Ok(fstat(file)?.st_mode & 0o044 != 0 || os::acl_grants_read(file.as_fd())?)
 }
 
 pub(super) fn private_command(program: &OsStr) -> std::process::Command {

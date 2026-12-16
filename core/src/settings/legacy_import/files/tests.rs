@@ -164,12 +164,14 @@ fn a_list_reads_back_as_written() {
 #[test]
 fn the_dotenv_found_carries_its_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(".env"), "GITLAB_USER=me\n").unwrap();
+    let mut bytes = b"GITLAB_USER=me\n#".to_vec();
+    bytes.resize(super::LEGACY_LIMIT as usize, b'#');
+    fs::write(dir.path().join(".env"), &bytes).unwrap();
     assert_eq!(
         find_env(dir.path()),
         EnvFound::Found {
             path: dir.path().join(".env"),
-            bytes: b"GITLAB_USER=me\n".to_vec()
+            bytes,
         }
     );
 }

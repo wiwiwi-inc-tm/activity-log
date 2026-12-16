@@ -26,6 +26,7 @@ use crate::{
 use record::{Access, AccessCheck, FileRecord, TeamSighting};
 
 const VERSION: u32 = 1;
+const BOOK_LIMIT: u32 = 16 * 1024 * 1024;
 
 /// Remembered file keys for one connection and principal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,21 +134,28 @@ impl fmt::Display for BookError {
             ),
             Self::Unreadable(path) => write!(
                 f,
-                "Could not read the Figma file book. Delete {} to start over.",
+                "Could not read the Figma file book at {}. Check its permissions and contents.",
                 path.display()
             ),
-            Self::ReadFailed { path, .. } => {
+            Self::ReadFailed { path, cause } | Self::Failed { path, cause } => {
+                let (operation, subject) = match self {
+                    Self::ReadFailed { .. } => ("read", "The book"),
+                    _ => ("update", "The updated book"),
+                };
                 write!(
                     f,
-                    "Could not read the Figma file book at {}",
+                    "Could not {operation} the Figma file book at {}",
                     path.display()
-                )
+                )?;
+                if state_file::too_large(cause) {
+                    write!(
+                        f,
+                        ". {subject} exceeds the {} MiB limit. Keep the file and retry with a version of Activity Log that supports larger books.",
+                        BOOK_LIMIT / (1024 * 1024)
+                    )?;
+                }
+                Ok(())
             }
-            Self::Failed { path, .. } => write!(
-                f,
-                "Could not update the Figma file book at {}",
-                path.display()
-            ),
             Self::WorkerStopped(_) => f.write_str("Figma file book work stopped unexpectedly"),
         }
     }
@@ -319,7 +327,7 @@ impl FileBook {
         let mut book = loaded.clone();
         book.merge(memory.clone());
         let outcome = change(&mut book);
-        if book == loaded || state_file::publish(&folder, name, &book, &self.scope)? {
+        if book == loaded || state_file::publish(&folder, name, &book, &self.scope, BOOK_LIMIT)? {
             *memory = Book::default();
         } else {
             *memory = book;
@@ -361,7 +369,14 @@ pub(crate) async fn has_recent_tab_file(path: PathBuf) -> Result<bool, BookError
 }
 
 fn read_book(folder: &Folder, name: &str, path: &Path) -> Result<Book> {
-    Ok(match folder.read_owner_only(name)? {
+    let saved =
+        folder
+            .read_owner_only(name, BOOK_LIMIT)
+            .map_err(|error| BookError::ReadFailed {
+                path: path.to_owned(),
+                cause: error.into(),
+            })?;
+    Ok(match saved {
         None => Book::default(),
         Some(OwnerOnly::Exposed) => return Err(BookError::Unreadable(path.to_owned()).into()),
         Some(OwnerOnly::Private(bytes)) => match state_file::decode(&bytes, VERSION) {
