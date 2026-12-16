@@ -107,6 +107,38 @@ describe('drafts and the requests they make', () => {
     expect(saveRequestOf(changed, draft)?.values).toEqual([{ key: 'apiToken', value: 'new-token' }])
   })
 
+  it('omits a blank label, blank rows and untouched secrets while another edit is saved', () => {
+    const draft = draftFrom(
+      work,
+      form({
+        label: ' ',
+        values: { ...formOf(work).values, apiToken: '  ' },
+        lists: { projects: [' ', ' OPS ', ''] },
+      })
+    )
+    expect(saveRequestOf(work, draft)).toEqual({
+      connection: work.connection,
+      basedOn: BASE,
+      values: [{ key: 'projects', value: ['OPS'] }],
+    })
+  })
+
+  it('keeps explicit none apart from reset, and a replacement apart from clear', () => {
+    const draft = draftFrom(
+      work,
+      form({ values: { apiToken: '  replacement  ' }, lists: { projects: [' '] } })
+    )
+    expect(saveRequestOf(work, draft)).toEqual({
+      connection: work.connection,
+      basedOn: BASE,
+      values: [
+        { key: 'apiToken', value: 'replacement' },
+        { key: 'projects', value: [] },
+      ],
+    })
+    expect(draftFrom(work, formOf(work, draft))).toEqual(draft)
+  })
+
   it('resets a configured list to its default', () => {
     const draft = draftFrom(work, form({ resets: new Set(['projects']) }))
 
@@ -210,6 +242,22 @@ describe("a bool field's switch", () => {
       }
     }
     expect(switchEdit(insecure('\uFEFFtrue'), true)).toEqual({ kind: 'replace', value: 'true' })
+  })
+
+  it('drops a switch replacement only when the reread confirms it is on', () => {
+    const field = insecure(undefined)
+    const before = stateOf(field)
+    const draft = draftFrom(before, {
+      ...formOf(before),
+      switches: { JIRA_INSECURE: switchEdit(field, true) },
+    })
+    for (const saved of [insecure('true', true), insecure('yes'), insecure('false', false)]) {
+      const after = stateOf(saved)
+      const remaining = draftFrom(after, formOf(after, draft))
+      expect(saveRequestOf(after, remaining)).toEqual(
+        saved.readsAs ? null : saveRequestOf(before, draft)
+      )
+    }
   })
 
   it('shows a saved value as the backend reads it', () => {

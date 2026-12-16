@@ -9,7 +9,10 @@ type Invocation =
   | { readonly id: number; readonly phase: 'running' }
   | { readonly id: number; readonly phase: 'failed'; readonly failure: Failure }
 
-export type OperationResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false }
+type OperationResult<T> =
+  | { readonly kind: 'answered'; readonly value: T }
+  | { readonly kind: 'failed'; readonly failure: Failure }
+  | { readonly kind: 'superseded' }
 
 /**
  * The saves, removals and checks a pane started, by connection and by kind: a save and a check
@@ -36,23 +39,23 @@ export class SourceOperations {
     work: () => Promise<T>
   ): Promise<OperationResult<T>> {
     const id = ++this.lastId
-    this.settle(slot(key, operation), null, { id, phase: 'running' })
+    const name = slot(key, operation)
+    this.set(name, { id, phase: 'running' })
     try {
       const value = await work()
-      this.settle(slot(key, operation), id, null)
-      return { ok: true, value }
+      if (this.invocations().get(name)?.id !== id) return { kind: 'superseded' }
+      this.set(name, null)
+      return { kind: 'answered', value }
     } catch (error) {
+      if (this.invocations().get(name)?.id !== id) return { kind: 'superseded' }
       const failure = failureOf(error, fallback)
-      this.settle(slot(key, operation), id, { id, phase: 'failed', failure })
-      return { ok: false }
+      this.set(name, { id, phase: 'failed', failure })
+      return { kind: 'failed', failure }
     }
   }
 
-  /** Sets `name` to `next` if run `owner` still owns it (any run, for `null`). */
-  private settle(name: string, owner: number | null, next: Invocation | null): void {
+  private set(name: string, next: Invocation | null): void {
     this.invocations.update(invocations => {
-      const current = invocations.get(name)
-      if (owner !== null && current?.id !== owner) return invocations
       const updated = new Map(invocations)
       if (next === null) updated.delete(name)
       else updated.set(name, next)
