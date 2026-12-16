@@ -193,7 +193,10 @@ fn names_the_desktop_commands_and_events() {
         "export const DESKTOP_COMMANDS = { getRuntimeState: \"get_runtime_state\", collect: \"collect\","
     ));
     assert!(output.contains(
-        "export const DESKTOP_EVENTS = { deepLink: \"deep-link\", maximizeButton: \"maximize-button\" } as const\n"
+        "export const DESKTOP_EVENTS = { deepLink: \"deep-link\", maximizeButton: \"maximize-button\", update: \"update\" } as const\n"
+    ));
+    assert!(output.contains(
+        "getUpdateState: \"get_update_state\", checkForUpdate: \"check_for_update\", downloadUpdate: \"download_update\", installUpdate: \"install_update\" } as const\n"
     ));
     assert!(output.contains(
         "export const RUNTIME_EVENTS = [\"state\", \"activity\", \"providers\", \"ping\"] as const\n"
@@ -208,4 +211,204 @@ fn no_generated_line_ends_in_a_space() {
         .filter(|line| line.ends_with(char::is_whitespace))
         .collect::<Vec<_>>();
     assert!(trailing.is_empty(), "{trailing:#?}");
+}
+
+#[test]
+fn update_contract_keeps_the_generated_typescript_shape() {
+    let output = activity_typescript();
+    for shape in [
+        "export type UpdateInfo = { installed: string, revision: number, state: UpdateState, };",
+        concat!(
+            r#"export type UpdateState = { "state": "off", reason: UpdatesOff, }"#,
+            r#" | { "state": "idle", checkedAt: string | null, }"#,
+            r#" | { "state": "checking", offer: UpdateOffer | null, }"#,
+            r#" | { "state": "available", offer: UpdateOffer, }"#,
+            r#" | { "state": "downloading", offer: UpdateOffer, receivedBytes: number, totalBytes: number | null, }"#,
+            r#" | { "state": "ready", offer: UpdateOffer, }"#,
+            r#" | { "state": "installing", offer: UpdateOffer, }"#,
+            r#" | { "state": "failed", failure: UpdateFailure, offer: UpdateOffer | null, };"#,
+        ),
+        concat!(
+            "export type UpdateOffer = { version: string, releasePage: string, delivery: UpdateDelivery, ",
+            "notes?: string, };"
+        ),
+        r#"export type UpdateDelivery = "inPlace" | "systemPackage";"#,
+        r#"export type UpdatesOff = "devProfile" | "notBundled";"#,
+        concat!(
+            r#"export type UpdateFailure = "offline" | "unavailable" | "badSignature" | "notWritable""#,
+            r#" | "packageManagerRefused" | "failed";"#,
+        ),
+        "export type UpdateRequest = { version: string, };",
+    ] {
+        assert!(output.lines().any(|line| line == shape), "{shape}");
+    }
+    assert!(!output.contains("InstallUpdate"));
+}
+
+#[test]
+fn every_update_state_keeps_its_serialized_shape() {
+    use crate::model::{
+        Timestamp, UpdateDelivery, UpdateFailure, UpdateOffer, UpdateState, UpdatesOff,
+    };
+    use serde_json::{json, to_value};
+
+    let time = "2026-12-11T12:34:56Z";
+    let offer = UpdateOffer {
+        version: "2.0.0".into(),
+        release_page: "https://github.com/wiwiwi-inc-tm/activity-log/releases/tag/v2.0.0".into(),
+        delivery: UpdateDelivery::InPlace,
+        notes: None,
+    };
+    let wire = json!({
+        "version": "2.0.0",
+        "releasePage": "https://github.com/wiwiwi-inc-tm/activity-log/releases/tag/v2.0.0",
+        "delivery": "inPlace",
+    });
+    let with_notes = UpdateOffer {
+        notes: Some("### Features\n- Updates".into()),
+        delivery: UpdateDelivery::SystemPackage,
+        ..offer.clone()
+    };
+    let with_notes_wire = json!({
+        "version": "2.0.0",
+        "releasePage": "https://github.com/wiwiwi-inc-tm/activity-log/releases/tag/v2.0.0",
+        "delivery": "systemPackage",
+        "notes": "### Features\n- Updates",
+    });
+    for (state, expected) in [
+        (
+            UpdateState::Off {
+                reason: UpdatesOff::DevProfile,
+            },
+            json!({"state": "off", "reason": "devProfile"}),
+        ),
+        (
+            UpdateState::Off {
+                reason: UpdatesOff::NotBundled,
+            },
+            json!({"state": "off", "reason": "notBundled"}),
+        ),
+        (
+            UpdateState::Idle { checked_at: None },
+            json!({"state": "idle", "checkedAt": null}),
+        ),
+        (
+            UpdateState::Idle {
+                checked_at: Some(Timestamp::parse(time).unwrap()),
+            },
+            json!({"state": "idle", "checkedAt": time}),
+        ),
+        (
+            UpdateState::Checking { offer: None },
+            json!({"state": "checking", "offer": null}),
+        ),
+        (
+            UpdateState::Checking {
+                offer: Some(offer.clone()),
+            },
+            json!({"state": "checking", "offer": wire}),
+        ),
+        (
+            UpdateState::Available {
+                offer: offer.clone(),
+            },
+            json!({"state": "available", "offer": wire}),
+        ),
+        (
+            UpdateState::Available {
+                offer: with_notes.clone(),
+            },
+            json!({"state": "available", "offer": with_notes_wire}),
+        ),
+        (
+            UpdateState::Downloading {
+                offer: offer.clone(),
+                received_bytes: 12,
+                total_bytes: None,
+            },
+            json!({"state": "downloading", "offer": wire, "receivedBytes": 12, "totalBytes": null}),
+        ),
+        (
+            UpdateState::Downloading {
+                offer: offer.clone(),
+                received_bytes: 12,
+                total_bytes: Some(123),
+            },
+            json!({"state": "downloading", "offer": wire, "receivedBytes": 12, "totalBytes": 123}),
+        ),
+        (
+            UpdateState::Ready {
+                offer: offer.clone(),
+            },
+            json!({"state": "ready", "offer": wire}),
+        ),
+        (
+            UpdateState::Installing {
+                offer: offer.clone(),
+            },
+            json!({"state": "installing", "offer": wire}),
+        ),
+        (
+            UpdateState::Failed {
+                failure: UpdateFailure::BadSignature,
+                offer: Some(offer),
+            },
+            json!({"state": "failed", "failure": "badSignature", "offer": wire}),
+        ),
+        (
+            UpdateState::Failed {
+                failure: UpdateFailure::Offline,
+                offer: None,
+            },
+            json!({"state": "failed", "failure": "offline", "offer": null}),
+        ),
+    ] {
+        assert_eq!(to_value(&state).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<UpdateState>(expected).unwrap(),
+            state
+        );
+    }
+}
+
+#[test]
+fn update_requests_and_unit_variants_keep_their_serialized_shapes() {
+    use crate::model::{UpdateDelivery, UpdateFailure, UpdateInfo, UpdateRequest, UpdateState};
+    use serde_json::{json, to_value};
+
+    assert_eq!(
+        to_value(UpdateRequest {
+            version: "2.0.0".into()
+        })
+        .unwrap(),
+        json!({"version": "2.0.0"})
+    );
+    assert_eq!(
+        to_value(UpdateInfo {
+            installed: "1.0.0".into(),
+            revision: 3,
+            state: UpdateState::Checking { offer: None },
+        })
+        .unwrap(),
+        json!({"installed": "1.0.0", "revision": 3, "state": {"state": "checking", "offer": null}})
+    );
+    for (delivery, name) in [
+        (UpdateDelivery::InPlace, "inPlace"),
+        (UpdateDelivery::SystemPackage, "systemPackage"),
+    ] {
+        assert_eq!(to_value(delivery).unwrap(), json!(name));
+    }
+    for (failure, name) in [
+        (UpdateFailure::Offline, "offline"),
+        (UpdateFailure::Unavailable, "unavailable"),
+        (UpdateFailure::BadSignature, "badSignature"),
+        (UpdateFailure::NotWritable, "notWritable"),
+        (
+            UpdateFailure::PackageManagerRefused,
+            "packageManagerRefused",
+        ),
+        (UpdateFailure::Failed, "failed"),
+    ] {
+        assert_eq!(to_value(failure).unwrap(), json!(name));
+    }
 }

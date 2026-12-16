@@ -5,6 +5,7 @@ import { BackendOperations, type BackendOperation, type ReadOperation } from './
 import { BackendFailure, tauriFailureOf, unsupportedIn } from './backend-failure'
 import type { BackendTransport } from './backend-transport'
 import { decodeRuntimeMessage } from './runtime-message'
+import { isUpdateInfo } from './update-info'
 import {
   deliver,
   epochOf,
@@ -13,7 +14,12 @@ import {
   type RuntimeStream,
   type RuntimeStreamHandlers,
 } from './runtime-stream'
-import { DESKTOP_EVENTS, type ExportOutcome, type ExportRequest } from '../../generated/activity'
+import {
+  DESKTOP_EVENTS,
+  type ExportOutcome,
+  type ExportRequest,
+  type UpdateInfo,
+} from '../../generated/activity'
 
 @Service()
 export class TauriBackendTransport implements BackendTransport {
@@ -158,6 +164,45 @@ export class TauriBackendTransport implements BackendTransport {
     )
     if (launch !== null) open(launch)
     release()
+  }
+
+  /**
+   * Listens to the `update` event first and keeps the highest revision it brings, then reads the
+   * state (`get_update_state`) and hands over the higher of the two; after that each event as it
+   * comes. Nothing falls between the read and the first event. A payload that does not fit is
+   * logged and dropped; the read is checked by its operation. When the read fails, the kept event
+   * is handed over and events follow all the same.
+   */
+  async followUpdates(sink: (info: UpdateInfo) => void): Promise<void> {
+    let kept: UpdateInfo | null = null
+    let reading = true
+    const higher = (a: UpdateInfo | null, b: UpdateInfo): UpdateInfo =>
+      a !== null && a.revision > b.revision ? a : b
+    await listen<unknown>(DESKTOP_EVENTS.update, event => {
+      const info = event.payload
+      if (!isUpdateInfo(info)) {
+        console.warn('The desktop app sent an update state this dashboard cannot read', info)
+      } else if (reading) {
+        kept = higher(kept, info)
+      } else {
+        sink(info)
+      }
+    }).catch((error: unknown) => {
+      throw tauriFailureOf(error)
+    })
+    const handOver = (read: UpdateInfo | null): void => {
+      reading = false
+      const first = read === null ? kept : higher(kept, read)
+      kept = null
+      if (first !== null) sink(first)
+    }
+    const read = await this.call(BackendOperations.getUpdateState, undefined).catch(
+      (error: unknown) => {
+        handOver(null)
+        throw error
+      }
+    )
+    handOver(read)
   }
 }
 

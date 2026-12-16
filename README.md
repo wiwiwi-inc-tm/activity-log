@@ -37,7 +37,7 @@ Reconstructing a week of work usually means hopping across Git logs, GitLab, Git
 
 ## Getting started
 
-Packaged desktop builds are available from [GitHub Releases](https://github.com/wiwiwi-inc-tm/activity-log/releases) once a release is published. To build from source, follow the steps below.
+Packaged desktop builds are available from [GitHub Releases](https://github.com/wiwiwi-inc-tm/activity-log/releases) once a release is published, and [update themselves](#updating-the-app) from there. To build from source, follow the steps below.
 
 ### Requirements
 
@@ -82,6 +82,34 @@ activity-log sources add gitlab
 `pnpm dev`, `pnpm desktop:dev`, `pnpm api:start` and `pnpm cli:collect` are for development: they run debug builds on the [dev profile](#dev-profile), with their own settings and secrets, never the installed app's.
 
 On startup, Activity Log collects the last 30 days automatically. Change the date range in the header at any time to run a new collection; typed dates are parsed day-first (`03/05/2026` is 3 May).
+
+### Updating the app
+
+The desktop app checks GitHub Releases for a newer version 5 seconds after it starts, then once a day while it runs. It offers only stable versions newer than the one installed. **Settings › General › Updates** shows the installed version, where updates stand and **Check for updates**.
+
+When an update is out, an update icon appears at the bottom of the sidebar, beside **Keyboard shortcuts** (in the narrow rail, above **Settings**), with the tooltip `Update available: Activity Log <version>`. On a phone-width window, which has no sidebar, the update shows in **Settings › General** only, with the same steps.
+
+Nothing is downloaded or installed until you choose it, in the app:
+
+1. Click the icon, or **Download…** in Settings. A dialog shows the version and its release notes. **Download** starts the download. **Not now** closes the dialog, and the offer stays.
+2. While the update downloads, the icon is a progress circle. The download counts as done only once its signature checks out.
+3. The icon turns into an install icon. Click it, or **Install and restart…** in Settings, and choose **Update and restart**. The app installs the update and restarts. Your settings, sources, secret key and cached activity stay. **Cancel** keeps the downloaded update ready until you quit; the next start offers it again.
+
+A failed check (no network, GitHub busy) shows only in **Settings › General**, with its reason; the views show no error. A failed download or install keeps the offer, so you can try again, and the Logs pane has the detail.
+
+How the update installs depends on what you installed:
+
+| Installed from         | Update                                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows setup (`.exe`) | The new setup runs in passive mode: its progress window shows, then Activity Log opens again. It installs for your account only, so Windows asks for no admin password. |
+| macOS (`.dmg`)         | The `.app` is replaced where it is and restarts. If your account cannot write to it, macOS asks for an administrator password.                                          |
+| Linux AppImage         | The `.AppImage` file is replaced where it is. No password.                                                                                                              |
+| Linux DEB or RPM       | The package is installed as root with `dpkg -i` or `rpm -U`, so the system asks for your password. The dialog says so.                                                  |
+
+Updates are off in a build that was not installed from a release: the [dev profile](#dev-profile) (`pnpm desktop:dev`), `cargo run`, or a macOS executable run from outside its `.app`. **Settings › General** says why.
+
+- **On macOS** each update is a new build to the system, so the keychain asks once more whether Activity Log may use its key; choose **Always Allow**. If you use the Outlook source, macOS may ask again for permission to control Outlook.
+- **On Linux with a DEB or RPM,** the password request goes through PolicyKit (`pkexec`) first. If you cancel it or it fails, a second password dialog (zenity or kdialog) may follow, and last a plain `sudo`. When you started Activity Log from a terminal, that `sudo` waits for your password in the terminal. If every attempt fails, **Settings › General** says the system didn't install the update.
 
 ## Features
 
@@ -702,20 +730,41 @@ From a checkout with tags, use `nix develop -c pnpm release:preview` to see the 
 
 Run **Actions → Release → Run workflow** on `main` after Linux CI passes at its head. The release uses the Cargo workspace version if it is newer than the latest tag. Otherwise, git-cliff bumps the previous tag from Conventional Commits. This makes the first packaged release `v1.0.0`, matching the Windows test installer. An override takes plain `X.Y.Z`. It must be newer than every release tag and at least as high as the Cargo version. It can equal the Cargo version while that version has no tag.
 
-Release prepares the version and changelog commit, then builds Windows x64 NSIS, macOS arm64 DMG, and Linux x64 AppImage, DEB and RPM from that commit and runs the Windows check (clippy and the tests on Windows) on it. This is the only time the Windows check runs on its own; it runs on no push to `main` and no tag. After all builds and the Windows check pass, it pushes the commit and tag together, attaches the installers and git-cliff notes to a draft, and publishes it.
+Release prepares the version and changelog commit, then builds Windows x64 NSIS, macOS arm64 DMG and `.app.tar.gz`, and Linux x64 AppImage, DEB and RPM from that commit and runs the Windows check (clippy and the tests on Windows) on it. This is the only time the Windows check runs on its own; it runs on no push to `main` and no tag. The builds add `desktop/tauri.release.conf.json`, which turns on Tauri's update files. The Windows build also installs the newest published release's setup, writes marker files and a test credential, runs the new setup as an update (`/P /UPDATE`), and checks that the markers, the credential and the install folder are kept (`scripts/release_windows_data.ps1`; skipped while no published release has a setup). The `assemble` job then signs the update files and writes `latest.json` ([Update signing](#update-signing)). After all of that passes, Release pushes the commit and tag together, attaches the installers, `latest.json` and the git-cliff notes to a draft, and publishes it. Apps find the update only once the release is published.
 
 Artifact downloads verify the uploaded digest and fail the workflow if it differs.
 
 CI uses the repository's `GITHUB_TOKEN` to add GitHub usernames, pull request links, first-time contributors, and links comparing consecutive tags. The draft notes use the same template as `CHANGELOG.md` for the new version.
 
 - Turn on `draft` to edit the notes before publishing from Releases.
-- Turn on `dry_run` to build and validate the bundles and notes as workflow artifacts without pushing or creating a release.
+- Turn on `dry_run` to build and validate the bundles, update files and notes as workflow artifacts without pushing or creating a release. `dry_run` is the only way to run Release on a branch other than `main`; see [Update signing](#update-signing).
 - If an upload fails after the tag was pushed, re-run the failed job in the same workflow run to finish the draft. If `main` advanced before the push, start a new run once the new head passes Linux CI.
-- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** to run the Windows check on a branch.
+- Use **Actions → Desktop Build (All OS)** to build installers for a branch without cutting a release, and **Actions → Windows** to run the Windows check on a branch. Run by hand, Desktop Build builds the same installers, the macOS `.app` included, but no update files, and skips the Windows data check and the update checker.
 
 The publish job uses GitHub's workflow token by default. Rules that require a pull request, checks, or special permissions for a tag can block the push. In that case, set the `RELEASE_PAT` repository secret to a contents-write token whose identity can bypass those rules, or configure a GitHub App with the corresponding bypass.
 
 The default token's push skips CI for the release commit and its tag. A push with `RELEASE_PAT` triggers CI. Either way, the Windows check already passed on that commit inside Release.
+
+#### Update signing
+
+The app installs an update only if the one key it trusts signed it. Its public key is `plugins.updater.pubkey` in `desktop/tauri.conf.json`; the private key signs each release's update files (the Windows setup, the macOS `.app.tar.gz`, the AppImage, the DEB and the RPM). The signature covers the version too, so a signed file can't be offered as another version.
+
+- **The `release` environment:** a GitHub environment named `release` whose deployment branches are limited to `main`. It holds the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the `assemble` job uses it, and that job runs only on `main`, so the key signs nothing else.
+- **`latest.json`:** Release's update manifest, attached to every release. It holds the `version`, the `notes` the app shows before the download (this release's git-cliff section; left out when blank), and one entry per update file under the updater's default keys: `windows-x86_64-nsis`, `darwin-aarch64-app`, `linux-x86_64-appimage`, `linux-x86_64-deb` and `linux-x86_64-rpm`. An app reads only its own bundle's entry, from the latest release. The manifest itself is not signed.
+- **The check:** `assemble` signs every update file, writes `latest.json` and runs `check-update-files --manifest --dir --pubkey` with the key in `desktop/tauri.conf.json`. The release fails unless every entry names its own target's installer and its signature verifies over the staged file and names the release's version.
+- **Branch dry runs:** Release with `dry_run` on a branch skips the `main` checks, builds everything, and runs `assemble-disposable` instead of `assemble`. That job has no environment: it generates a throwaway key without a password, signs and checks with that key alone, and ends with the `release-assets` artifact (installers, update files, `latest.json` and the checker's output). The `publish` job doesn't run, so nothing is pushed or published. A dry run on `main` signs with the production key and stops before pushing.
+
+To make the signing key, run this in a folder outside the checkout, and give it a password when asked:
+
+```bash
+pnpm --dir <checkout>/desktop exec tauri signer generate -w updater.key
+```
+
+1. Put the contents of `updater.key.pub` into `plugins.updater.pubkey`.
+2. Put the contents of `updater.key` and the password into the `release` environment's secrets.
+3. Keep `updater.key` and its password in a password manager. Then delete `updater.key` and `updater.key.pub`; the public key stays in `desktop/tauri.conf.json`.
+
+There is one key, and an installed app trusts only the key it was built with. If the private key or its password is lost, or the key is changed, installed apps can't take any later update: everyone installs the next release by hand once, and it updates itself from then on. If the key leaks, make a new key, release with it, and tell people to install that release by hand. A leaked key alone delivers nothing: apps read `latest.json` only from this repository's GitHub Releases. Report a leak as [SECURITY.md](SECURITY.md) describes.
 
 ## Coming next
 

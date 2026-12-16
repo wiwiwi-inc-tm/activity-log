@@ -25,6 +25,10 @@
     ]
   },
   "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUwMzQ3MjRCMzBCMDk2QjcKUldTM2xyQXdTM0kwVUhQdFl2UjJCcnJsRHRubWlEakdrVitSdW5WSTlVVHh4ZlJZL3R6RW5MRlAK",
+      "requireSignedVersion": true
+    },
     "deep-link": {
       "desktop": {
         "schemes": ["activity-log"]

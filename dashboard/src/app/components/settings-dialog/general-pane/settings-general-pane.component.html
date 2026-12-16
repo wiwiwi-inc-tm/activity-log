@@ -3,6 +3,13 @@
     <h3 id="general-theme-title" class="general-section-title">Theme</h3>
     <app-settings-theme-card />
   </section>
+  <!-- Only the desktop app is updated; the browser has nothing to say about it. -->
+  @if (updates()) {
+    <section class="general-section" aria-labelledby="general-updates-title">
+      <h3 id="general-updates-title" class="general-section-title">Updates</h3>
+      <app-settings-update-card />
+    </section>
+  }
   <section class="general-section" aria-labelledby="general-keyboard-title">
     <h3 id="general-keyboard-title" class="general-section-title">Keyboard</h3>
     <app-settings-keyboard-card />

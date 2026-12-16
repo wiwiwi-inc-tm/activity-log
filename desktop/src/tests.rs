@@ -25,7 +25,8 @@ use crate::{
 pub(crate) static DIAGNOSTICS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The app's own handler, on the mock runtime.
-fn handler() -> impl Fn(tauri::ipc::Invoke<MockRuntime>) -> bool + Send + Sync + 'static {
+pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<MockRuntime>) -> bool + Send + Sync + 'static
+{
     app_commands!()
 }
 

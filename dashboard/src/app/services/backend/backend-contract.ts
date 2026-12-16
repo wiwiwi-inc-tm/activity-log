@@ -18,8 +18,11 @@ import {
   type RemoveConnectionRequestDto,
   type RecheckAnswer,
   type RuntimeState,
+  type UpdateInfo,
+  type UpdateRequest,
 } from '../../generated/activity'
 import { hasSavedSettings, isSettingsCheck, isSettingsSnapshot } from './provider-config-response'
+import { isUpdateInfo } from './update-info'
 
 /** A command the desktop app registers (`core::ipc`). */
 export type DesktopCommand = (typeof DESKTOP_COMMANDS)[keyof typeof DESKTOP_COMMANDS]
@@ -156,6 +159,30 @@ export const BackendOperations = {
   openLocalFix: command<OpenLocalFixRequest, void>({
     label: 'Open recovery target',
     tauri: DESKTOP_COMMANDS.openLocalFix,
+  }),
+  /** The desktop app's updates now; it sends each change as the `update` event. */
+  getUpdateState: read<UpdateInfo>({
+    label: 'Updates',
+    tauri: DESKTOP_COMMANDS.getUpdateState,
+    validate: isUpdateInfo,
+  }),
+  /** Starts a check for an update; answers the state it installed, and events follow. */
+  checkForUpdate: command<void, UpdateInfo>({
+    label: 'Check for updates',
+    tauri: DESKTOP_COMMANDS.checkForUpdate,
+    validate: isUpdateInfo,
+  }),
+  /** Starts downloading the offered version; progress and the result follow as events. */
+  downloadUpdate: command<UpdateRequest, UpdateInfo>({
+    label: 'Download the update',
+    tauri: DESKTOP_COMMANDS.downloadUpdate,
+    validate: isUpdateInfo,
+  }),
+  /** Installs the downloaded version the user confirmed in the app, then restarts it. */
+  installUpdate: command<UpdateRequest, UpdateInfo>({
+    label: 'Install the update',
+    tauri: DESKTOP_COMMANDS.installUpdate,
+    validate: isUpdateInfo,
   }),
   clearLogs: command<void, void>({
     label: 'Clear logs',

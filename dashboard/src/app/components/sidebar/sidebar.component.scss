@@ -108,7 +108,7 @@
   white-space: nowrap;
 }
 
-// ── The help and Settings ────────────────────────────────────────────────────
+// ── The help, the update and Settings ────────────────────────────────────────
 
 .sidebar-bottom {
   flex: none;
@@ -120,6 +120,12 @@
   border-top: 1px solid var(--hairline);
 }
 
+.help-row {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
 .help-button,
 .settings-button {
   @include nav.row;
@@ -127,6 +133,22 @@
 
   mat-icon {
     color: var(--text-tertiary);
+  }
+}
+
+.help-row .help-button {
+  min-width: 0;
+}
+
+// Where holding Shift shows keys, the help's Shift tag shows at rest, over the row's end: its
+// label ends before the widest tag it shows (`Shift`, written out off macOS), and is cut with an
+// ellipsis where the update beside it leaves too little room. A touch screen shows no resting
+// tag (`key-tag`), so the label keeps the room. `sidebar.layout.spec.ts` checks all three.
+.sidebar:not(.is-rail) .help-button.has-resting-tag .help-label {
+  margin-right: 34px;
+
+  @include ui.no-hover {
+    margin-right: 0;
   }
 }
 
@@ -190,6 +212,10 @@
     align-self: stretch;
     align-items: center;
     margin: 16px 0 4px 6px;
+  }
+
+  .help-row {
+    flex-direction: column;
   }
 }
 

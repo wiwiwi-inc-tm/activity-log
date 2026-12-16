@@ -95,6 +95,10 @@ class RecordingTransport implements BackendTransport {
   openRuntimeStream(): RuntimeStream {
     return { close: () => undefined }
   }
+
+  followUpdates(): Promise<void> {
+    return new Promise<void>(() => undefined)
+  }
 }
 
 describe('ActivityBackendClient', () => {
@@ -109,6 +113,7 @@ describe('ActivityBackendClient', () => {
   it.each([
     ['getProviderConfig', BackendOperations.providerConfig],
     ['clearLogs', BackendOperations.clearLogs],
+    ['checkForUpdate', BackendOperations.checkForUpdate],
   ] as const)('%s calls its operation without a request', (method, operation) => {
     const { client, transport } = setup()
 
@@ -117,6 +122,17 @@ describe('ActivityBackendClient', () => {
     expect(transport.calls).toHaveLength(1)
     expect(transport.calls[0].operation).toBe(operation)
     expect(transport.calls[0].request).toBeUndefined()
+  })
+
+  it.each([
+    ['downloadUpdate', BackendOperations.downloadUpdate],
+    ['installUpdate', BackendOperations.installUpdate],
+  ] as const)('%s names the version it acts on', (method, operation) => {
+    const { client, transport } = setup()
+
+    void client[method]('1.4.0')
+
+    expect(transport.calls).toEqual([{ operation, request: { version: '1.4.0' } }])
   })
 
   it('clearLogs resolves undefined even though the wire answers with null', async () => {

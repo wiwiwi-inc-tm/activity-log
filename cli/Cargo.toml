@@ -13,11 +13,17 @@ path = "src/main.rs"
 name = "generate-ts"
 path = "src/generate_ts.rs"
 
+[[bin]]
+name = "check-update-files"
+path = "src/bin/check-update-files/main.rs"
+
 [dependencies]
 activity-log-core = { package = "core", path = "../core" }
 anyhow.workspace = true
+base64 = "0.23.1"
 chrono.workspace = true
 clap.workspace = true
+minisign-verify = "0.3"
 rpassword = "7.5.5"
 serde_json.workspace = true
 strum.workspace = true
@@ -28,4 +34,5 @@ tokio.workspace = true
 # tests or the binaries they run build (feature unification), so no test reaches a keychain.
 activity-log-core = { package = "core", path = "../core", features = ["test-support"] }
 chrono-tz.workspace = true
+minisign = "0.9.1"
 tempfile = "3.27.0"

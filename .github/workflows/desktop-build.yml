@@ -29,7 +29,7 @@ jobs:
           - os: ubuntu-latest
             bundles: deb,rpm,appimage
           - os: macos-latest
-            bundles: dmg
+            bundles: app,dmg
           - os: windows-latest
             bundles: nsis
 
@@ -91,9 +91,33 @@ jobs:
         shell: bash
         env:
           BUNDLES: ${{ matrix.bundles }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
         run: |
-          pnpm desktop:build --bundles "$BUNDLES"
+          args=(--bundles "$BUNDLES")
+          if [[ -n "$RELEASE_SHA" ]]; then
+            args+=(--config tauri.release.conf.json --no-sign)
+          fi
+          pnpm desktop:build "${args[@]}"
           git diff --exit-code -- Cargo.lock
+
+      - name: Verify the Windows upgrade keeps user data
+        if: matrix.os == 'windows-latest' && inputs.release_sha
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release_windows_data.ps1
+
+      - name: Build release update checker
+        if: matrix.os == 'ubuntu-latest' && inputs.release_sha
+        run: cargo build --locked --release -p cli --bin check-update-files
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest' && inputs.release_sha
+        with:
+          name: update-check
+          path: target/release/check-update-files
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload desktop bundles
         uses: actions/upload-artifact@v7
@@ -102,6 +126,7 @@ jobs:
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.app.tar.gz
             target/release/bundle/deb/*.deb
             target/release/bundle/rpm/*.rpm
             target/release/bundle/appimage/*.AppImage
