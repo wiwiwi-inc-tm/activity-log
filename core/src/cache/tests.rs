@@ -1105,7 +1105,7 @@ mod unix {
     /// is published, that day stays, and the request still gets its whole range.
     #[tokio::test]
     async fn a_file_unreadable_under_the_lock_is_left_as_it_is() {
-        if unsafe { libc::geteuid() } == 0 {
+        if rustix::process::geteuid().is_root() {
             eprintln!("skipped: root reads a file of mode 000");
             return;
         }

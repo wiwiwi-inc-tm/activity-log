@@ -223,7 +223,7 @@ If `pnpm verify` cannot be run in the current environment, say so explicitly in 
 
 The [verification groups](README.md#verification) live in root `package.json`. After preflight, local verification runs the dashboard alongside the sequential backend and desktop checks. Keep both Clippy passes. All-target Clippy enables test features. The second pass checks production dependencies with debug assertions enabled. Build the production dashboard from checked-in files without generation.
 
-Linux CI runs preflight and then the three groups in separate checkouts on every pull request, push to main and manual dispatch. The required `check` job must cover every other job, including the backend's isolated Secret Service checks. Superseded PR runs are cancelled.
+Linux CI runs preflight and then the three groups in separate checkouts on every pull request, push to main and manual dispatch. The required `check` job must cover every other job, including the backend's isolated Secret Service checks. The backend job fails if the Linux ACL test runs as root or skips its assertions. Superseded PR runs are cancelled.
 
 Windows and macOS run the whole workspace and real-store tests on the prepared release commit and by hand. Run `gh workflow run windows.yml --ref <branch>` before finishing changes to Windows-gated code, file and path handling, the desktop crate or the secret store. Run `gh workflow run macos.yml --ref <branch>` for macOS or Keychain changes. A newer manual run of the same workflow and ref cancels the last one. Release runs are separate. Every job has a timeout. `pnpm win:check` in `nix develop .#windows` compile-checks Windows locally.
 

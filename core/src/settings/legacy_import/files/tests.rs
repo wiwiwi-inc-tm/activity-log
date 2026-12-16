@@ -140,7 +140,7 @@ fn the_first_dotenv_up_the_tree_is_found() {
 #[test]
 fn a_dotenv_another_account_owns_is_not_read() {
     // Root owns every file.
-    if unsafe { libc::geteuid() } == 0 {
+    if rustix::process::geteuid().is_root() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
