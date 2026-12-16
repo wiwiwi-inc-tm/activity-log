@@ -243,7 +243,7 @@ describe('SidebarComponent', () => {
   })
 
   describe('the update', () => {
-    const TOOLTIP = 'Update available: Activity Log 1.4.0'
+    const TOOLTIP = 'Update available: 1.4.0\nInstalled version: 1.3.0'
 
     async function renderWith(
       backend: MockBackendTransport,
@@ -275,12 +275,13 @@ describe('SidebarComponent', () => {
       return backend
     }
 
-    it('shows the icon at the end of the help’s row, its tooltip naming the version', async () => {
+    it('shows only the icon beside Settings, its tooltip naming the version', async () => {
       const backend = offering()
       const { tooltip } = await renderWith(backend, { phone: false, rail: false })
 
-      const button = screen.getByRole('button', { name: TOOLTIP })
-      const row = screen.getByRole('button', { name: 'Keyboard shortcuts' }).parentElement
+      const button = screen.getByRole('button', { name: 'Download…' })
+      expect(screen.queryByText('Activity Log 1.3.0')).toBeNull()
+      const row = screen.getByRole('button', { name: 'Settings' }).parentElement
       expect(row?.lastElementChild?.contains(button)).toBe(true)
       const hint = await tooltip()
       await hint.show()
@@ -296,7 +297,7 @@ describe('SidebarComponent', () => {
       )
     })
 
-    it('is an icon row in the rail, between the help and Settings, with the same tooltip', async () => {
+    it('is an icon row in the rail, below Settings, with the same tooltip', async () => {
       const { tooltip } = await renderWith(offering(), { phone: false, rail: true })
 
       const bottom = [
@@ -306,8 +307,8 @@ describe('SidebarComponent', () => {
         bottom.map(button => button.getAttribute('aria-label') ?? button.textContent?.trim())
       ).toEqual([
         expect.stringContaining('Keyboard shortcuts'),
-        TOOLTIP,
         expect.stringContaining('Settings'),
+        'Download…',
       ])
       const hint = await tooltip()
       await hint.show()
@@ -322,24 +323,37 @@ describe('SidebarComponent', () => {
         offer: null,
       })
       const { tooltip } = await renderWith(backend, { phone: false, rail })
-      const text = 'Update status uncertain. The installer may still be running.'
-      const button = await screen.findByRole('button', { name: text })
+      const button = await screen.findByRole('button', { name: /^Update status uncertain/ })
       expect(button.getAttribute('aria-disabled')).toBe('true')
       expect(button.querySelector('mat-icon')?.textContent?.trim()).toBe('error')
       expect(button.querySelector('mat-progress-spinner')).toBeNull()
       const hint = await tooltip()
       await hint.show()
-      expect(await hint.getTooltipText()).toBe(text)
+      expect(await hint.getTooltipText()).toBe(
+        'Update status uncertain\nThe installer may still be running. Verify its status and the installed version. Further updates are blocked in this session.\nInstalled version: 1.3.0'
+      )
       await userEvent.click(button)
       expect(backend.updateCalls).toEqual([])
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
-    it('shows nothing without an offer, and nothing on a phone', async () => {
+    it('keeps a failed check visible on hover without an offer', async () => {
+      const backend = new MockBackendTransport()
+      backend.updateInfo = updateInfoOf({ state: 'failed', failure: 'offline', offer: null })
+      const { tooltip } = await renderWith(backend, { phone: false, rail: false })
+      const hint = await tooltip()
+      await hint.show()
+      expect(await hint.getTooltipText()).toContain("couldn't reach GitHub")
+      expect(await hint.getTooltipText()).toContain('Installed version: 1.3.0')
+      expect(backend.updateCalls).toEqual([])
+    })
+
+    it('hides the action without an offer and on a phone', async () => {
       const upToDate = new MockBackendTransport()
       upToDate.updateInfo = updateInfoOf({ state: 'idle', checkedAt: '2026-12-13T09:00:00Z' })
       await renderWith(upToDate, { phone: false, rail: false })
       expect(document.querySelector('.update-button')).toBeNull()
+      expect(screen.queryByText('Activity Log 1.3.0')).toBeNull()
       TestBed.resetTestingModule()
       document.body.replaceChildren()
 
@@ -360,7 +374,9 @@ describe('SidebarComponent', () => {
       })
       await renderWith(backend, { phone: false, rail: false })
 
-      const button = screen.getByRole('button', { name: 'Downloading Activity Log 1.4.0' })
+      const button = screen.getByRole('button', {
+        name: /^Downloading Activity Log 1\.4\.0/,
+      })
       expect(button.getAttribute('aria-disabled')).toBe('true')
       const spinner = button.querySelector('mat-progress-spinner')
       expect(spinner?.getAttribute('mode')).toBe(
@@ -377,14 +393,20 @@ describe('SidebarComponent', () => {
       backend.updateInfo = updateInfoOf({ state: 'ready', offer: updateOffer })
       await renderWith(backend, { phone: false, rail: false })
 
-      const install = screen.getByRole('button', { name: 'Install Activity Log 1.4.0' })
+      const install = screen.getByRole('button', {
+        name: 'Install and restart…',
+      })
       expect(install.querySelector('mat-icon')?.textContent).toBe('install_desktop')
 
       await userEvent.click(install)
       await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
       await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
       expect(backend.updateCalls).toEqual([])
-      expect(screen.getByRole('button', { name: 'Install Activity Log 1.4.0' })).toBeTruthy()
+      expect(
+        screen.getByRole('button', {
+          name: 'Install and restart…',
+        })
+      ).toBeTruthy()
 
       await userEvent.click(install)
       const confirm = await screen.findByRole('alertdialog', {
@@ -396,7 +418,9 @@ describe('SidebarComponent', () => {
         expect(backend.updateCalls).toEqual([{ command: 'install', version: '1.4.0' }])
       )
       expect(
-        await screen.findByRole('button', { name: 'Installing Activity Log 1.4.0' })
+        await screen.findByRole('button', {
+          name: /^Installing Activity Log 1\.4\.0/,
+        })
       ).toBeTruthy()
     })
   })

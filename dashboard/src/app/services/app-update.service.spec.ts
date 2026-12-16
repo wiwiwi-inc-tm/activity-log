@@ -170,7 +170,7 @@ describe('AppUpdateService', () => {
     expect(notices.current()).toBeNull()
   })
 
-  it('keeps a refused check command out of the notices, for General to show, until the next check', async () => {
+  it('keeps a refused check command out of the notices, until the next check', async () => {
     const { updates, backend, notices } = setup({ state: 'idle', checkedAt: null })
     backend.updateError = new BackendFailure('internal', 'The updater is not running')
 
@@ -182,6 +182,17 @@ describe('AppUpdateService', () => {
 
     backend.updateError = null
     await updates.check()
+    expect(updates.checkRefusal()).toBeNull()
+  })
+
+  it('keeps a refused check through a re-read but clears it on a newer offer', async () => {
+    const { updates, backend } = setup({ state: 'idle', checkedAt: null })
+    await vi.waitFor(() => expect(updates.info()?.state.state).toBe('idle'))
+    backend.updateError = new BackendFailure('internal', 'The updater is not running')
+    await updates.check()
+    backend.pushUpdate(updateInfoOf({ state: 'idle', checkedAt: null }, 1))
+    expect(updates.checkRefusal()).not.toBeNull()
+    backend.pushUpdate(updateInfoOf(AVAILABLE, 2))
     expect(updates.checkRefusal()).toBeNull()
   })
 

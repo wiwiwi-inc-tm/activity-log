@@ -1203,6 +1203,24 @@ mat-card {
   }
 }
 
+.mat-mdc-tooltip.update-tooltip .mdc-tooltip__surface {
+  max-width: min(264px, calc(100vw - 32px));
+  padding: 10px 14px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 19px;
+  letter-spacing: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+
+  &::first-line {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+  }
+}
+
 // A short confirmation, from `ToastService.success`.
 .success-toast {
   --mat-snack-bar-container-color: var(--surface);
