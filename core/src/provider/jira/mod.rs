@@ -5,8 +5,8 @@ mod config;
 pub use config::*;
 
 use crate::{
-    collect::jira::collect_jira,
-    model::{IntoActivityEntries, ProviderProblem, Source, SupportedOs},
+    collect::jira::collect_with_omissions,
+    model::{CollectedBatch, IntoActivityEntries, ProviderProblem, Source, SupportedOs},
     provider::{
         provider_check_result::ProviderCheckResult,
         provider_config::{ConfigSource, ProviderConfigKey},
@@ -26,9 +26,8 @@ crate::provider! {
         }
 
         async fn collect(&self, options, context) {
-            collect_jira(&options, &context)
-                .await
-                .map(|entries| entries.into_activity_entries())
+            let (entries, omissions) = collect_with_omissions(&options, &context).await?;
+            Ok(CollectedBatch { entries: entries.into_activity_entries(), omissions })
         }
 
         fn credential_setup(

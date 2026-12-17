@@ -1,9 +1,9 @@
-//! The app's own updates: a daily check, then download and install when the user asks, all
-//! through the updater plugin. The webview has these commands and the `update` event only.
+//! Check daily (hourly after an offline check). Download and install through the updater
+//! plugin on request. The webview has these commands and the `update` event only.
 
 use std::{
     mem,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 
@@ -33,7 +33,8 @@ mod tests;
 use plugin::Transport;
 
 const FIRST_CHECK: Duration = Duration::from_secs(5);
-const CHECK_POLL: Duration = Duration::from_secs(60 * 60);
+const CHECK_POLL: Duration = Duration::from_secs(60);
+const OFFLINE_RETRY: Duration = Duration::from_secs(60 * 60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -49,9 +50,13 @@ struct Offer {
 enum Phase {
     Off(UpdatesOff),
     Idle,
-    Checking(Option<Arc<Offer>>),
+    Checking {
+        owner: Weak<()>,
+        offer: Option<Arc<Offer>>,
+    },
     Available(Arc<Offer>),
     Downloading {
+        owner: Weak<()>,
         offer: Arc<Offer>,
         received: u64,
         total: Option<u64>,
@@ -61,7 +66,13 @@ enum Phase {
         offer: Arc<Offer>,
         bytes: Vec<u8>,
     },
-    Installing(Arc<Offer>),
+    Installing {
+        owner: Weak<()>,
+        offer: Arc<Offer>,
+        entered: bool,
+    },
+    /// A worker can unwind after launching an installer. No later check may reopen admission.
+    InstallUncertain,
     Failed {
         failure: UpdateFailure,
         offer: Option<Arc<Offer>>,
@@ -73,9 +84,10 @@ impl Phase {
     fn offer(&self) -> Result<Option<&Arc<Offer>>, UpdateCommandError> {
         match self {
             Self::Off(_) => Err(UpdateCommandError::Off),
-            Self::Checking(_) | Self::Downloading { .. } | Self::Installing(_) => {
-                Err(UpdateCommandError::Busy)
-            }
+            Self::Checking { .. }
+            | Self::Downloading { .. }
+            | Self::Installing { .. }
+            | Self::InstallUncertain => Err(UpdateCommandError::Busy),
             Self::Ready { .. } => Err(UpdateCommandError::Stale),
             Self::Idle => Ok(None),
             Self::Available(offer) => Ok(Some(offer)),
@@ -84,9 +96,24 @@ impl Phase {
     }
 }
 
+struct CompletedCheck {
+    at: Timestamp,
+    instant: Instant,
+    interval: Duration,
+}
+
+impl CompletedCheck {
+    fn remaining(&self) -> Duration {
+        // UTC includes suspend even when Instant stops. Instant bounds a backward UTC correction.
+        let wall = (Utc::now() - self.at.utc()).to_std().unwrap_or_default();
+        self.interval
+            .saturating_sub(wall.max(self.instant.elapsed()))
+    }
+}
+
 struct Snapshot {
     revision: u64,
-    last_check: Option<Timestamp>,
+    last_check: Option<CompletedCheck>,
     phase: Phase,
 }
 
@@ -96,9 +123,9 @@ impl Snapshot {
         match &self.phase {
             Phase::Off(reason) => UpdateState::Off { reason: *reason },
             Phase::Idle => UpdateState::Idle {
-                checked_at: self.last_check.clone(),
+                checked_at: self.last_check.as_ref().map(|last| last.at.clone()),
             },
-            Phase::Checking(offer) => UpdateState::Checking {
+            Phase::Checking { offer, .. } => UpdateState::Checking {
                 offer: offer.as_ref().map(info),
             },
             Phase::Available(offer) => UpdateState::Available { offer: info(offer) },
@@ -106,13 +133,18 @@ impl Snapshot {
                 offer,
                 received,
                 total,
+                ..
             } => UpdateState::Downloading {
                 offer: info(offer),
                 received_bytes: *received,
                 total_bytes: *total,
             },
             Phase::Ready { offer, .. } => UpdateState::Ready { offer: info(offer) },
-            Phase::Installing(offer) => UpdateState::Installing { offer: info(offer) },
+            Phase::Installing { offer, .. } => UpdateState::Installing { offer: info(offer) },
+            Phase::InstallUncertain => UpdateState::Failed {
+                failure: UpdateFailure::InstallUncertain,
+                offer: None,
+            },
             Phase::Failed { failure, offer } => UpdateState::Failed {
                 failure: *failure,
                 offer: offer.as_ref().map(info),
@@ -164,71 +196,143 @@ impl Updates {
         }
     }
 
-    fn info(&self) -> UpdateInfo {
-        self.info_of(&self.snapshot.lock().unwrap())
+    fn snapshot(&self) -> MutexGuard<'_, Snapshot> {
+        self.snapshot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Changes the snapshot, counts the change and sends it to the window.
+    fn info(&self) -> UpdateInfo {
+        self.info_of(&self.snapshot())
+    }
+
+    /// The worker owns the only strong token. Its identity stays fixed across progress revisions.
     fn publish<R: Runtime>(
         &self,
         app: &AppHandle<R>,
-        change: impl FnOnce(&mut Snapshot),
-    ) -> UpdateInfo {
+        worker: &Weak<()>,
+        change: impl FnOnce(&Phase) -> Phase,
+    ) {
         let info = {
-            let mut snapshot = self.snapshot.lock().unwrap();
-            change(&mut snapshot);
+            let mut snapshot = self.snapshot();
+            let owner = match &snapshot.phase {
+                Phase::Checking { owner, .. }
+                | Phase::Downloading { owner, .. }
+                | Phase::Installing { owner, .. } => owner,
+                _ => return,
+            };
+            if !owner.ptr_eq(worker) {
+                return;
+            }
+            let next = change(&snapshot.phase);
+            if matches!(snapshot.phase, Phase::Checking { .. }) {
+                snapshot.last_check = Some(CompletedCheck {
+                    at: Utc::now().into(),
+                    instant: Instant::now(),
+                    interval: if matches!(
+                        next,
+                        Phase::Failed {
+                            failure: UpdateFailure::Offline,
+                            ..
+                        }
+                    ) {
+                        OFFLINE_RETRY
+                    } else {
+                        CHECK_INTERVAL
+                    },
+                });
+            }
+            snapshot.phase = next;
             snapshot.revision += 1;
             self.info_of(&snapshot)
         };
         emit(app, &info);
-        info
     }
 
-    fn set<R: Runtime>(&self, app: &AppHandle<R>, phase: Phase) -> UpdateInfo {
-        self.publish(app, |snapshot| snapshot.phase = phase)
+    async fn observe<R: Runtime>(
+        self: Arc<Self>,
+        app: AppHandle<R>,
+        owner: Weak<()>,
+        task: tokio::task::JoinHandle<()>,
+    ) {
+        let Err(error) = task.await else { return };
+        if owner.upgrade().is_some() {
+            return;
+        }
+        self.publish(&app, &owner, |phase| {
+            let offer = match phase {
+                Phase::Checking { offer, .. } => offer.clone(),
+                Phase::Downloading { offer, .. }
+                | Phase::Installing {
+                    offer,
+                    entered: false,
+                    ..
+                } => Some(offer.clone()),
+                Phase::Installing { entered: true, .. } => return Phase::InstallUncertain,
+                _ => unreachable!("only the active worker can publish"),
+            };
+            Phase::Failed {
+                failure: UpdateFailure::Failed,
+                offer,
+            }
+        });
+        diagnostics::warn(
+            "updater",
+            if error.is_cancelled() {
+                "Update worker was cancelled"
+            } else {
+                "Update worker panicked"
+            },
+        );
     }
 
     async fn schedule<R: Runtime>(self: Arc<Self>, app: AppHandle<R>, first: Instant) {
         tokio::time::sleep_until(first).await;
-        let _ = self.check(&app);
         loop {
-            tokio::time::sleep(CHECK_POLL).await;
-            let due = self
-                .snapshot
-                .lock()
-                .unwrap()
-                .last_check
-                .as_ref()
-                .is_none_or(|last| {
-                    (Utc::now() - last.utc())
-                        .to_std()
-                        .is_ok_and(|age| age >= CHECK_INTERVAL)
-                });
-            // A check refused here (one running, a download, verified bytes) waits for the
-            // next poll, or the next launch.
-            if due {
-                let _ = self.check(&app);
-            }
+            let delay = self.poll(&app);
+            tokio::time::sleep(delay).await;
         }
     }
 
-    /// Starts a check; its result follows as an event.
+    fn poll<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) -> Duration {
+        let snapshot = self.snapshot();
+        if let Some(last) = &snapshot.last_check {
+            let remaining = last.remaining();
+            if !remaining.is_zero() {
+                return remaining.min(CHECK_POLL);
+            }
+        }
+        // Keep the lock through admission, so a manual check cannot reset the deadline between
+        // the decision and the reservation. A refusal waits a full poll.
+        let _ = self.begin_check(app, snapshot);
+        CHECK_POLL
+    }
+
     fn check<R: Runtime>(
         self: &Arc<Self>,
         app: &AppHandle<R>,
     ) -> Result<UpdateInfo, UpdateCommandError> {
-        let (known, info) = {
-            let mut snapshot = self.snapshot.lock().unwrap();
-            let known = snapshot.phase.offer()?.cloned();
-            snapshot.phase = Phase::Checking(known.clone());
-            snapshot.revision += 1;
-            (known, self.info_of(&snapshot))
+        self.begin_check(app, self.snapshot())
+    }
+
+    fn begin_check<R: Runtime>(
+        self: &Arc<Self>,
+        app: &AppHandle<R>,
+        mut snapshot: MutexGuard<'_, Snapshot>,
+    ) -> Result<UpdateInfo, UpdateCommandError> {
+        let known = snapshot.phase.offer()?.cloned();
+        let token = Arc::new(());
+        let owner = Arc::downgrade(&token);
+        snapshot.phase = Phase::Checking {
+            owner: owner.clone(),
+            offer: known.clone(),
         };
+        snapshot.revision += 1;
+        let info = self.info_of(&snapshot);
+        drop(snapshot);
         emit(app, &info);
-        let (this, app) = (self.clone(), app.clone());
-        tokio::spawn(async move {
+        let (this, handle) = (self.clone(), app.clone());
+        let task = tokio::spawn(async move {
             let found = async {
-                plugin::updater(&app, this.endpoint.clone(), this.transport)?
+                plugin::updater(&handle, this.endpoint.clone(), this.transport)?
                     .check()
                     .await
             }
@@ -248,11 +352,9 @@ impl Updates {
                     }
                 }
             };
-            this.publish(&app, |snapshot| {
-                snapshot.last_check = Some(Utc::now().into());
-                snapshot.phase = phase;
-            });
+            this.publish(&handle, &Arc::downgrade(&token), |_| phase);
         });
+        tokio::spawn(self.clone().observe(app.clone(), owner, task));
         Ok(info)
     }
 
@@ -274,8 +376,10 @@ impl Updates {
         app: &AppHandle<R>,
         version: &str,
     ) -> Result<UpdateInfo, UpdateCommandError> {
+        let token = Arc::new(());
+        let owner = Arc::downgrade(&token);
         let (offer, info) = {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut snapshot = self.snapshot();
             let offer = snapshot
                 .phase
                 .offer()?
@@ -283,6 +387,7 @@ impl Updates {
                 .ok_or(UpdateCommandError::Stale)?
                 .clone();
             snapshot.phase = Phase::Downloading {
+                owner: owner.clone(),
                 offer: offer.clone(),
                 received: 0,
                 total: None,
@@ -291,8 +396,8 @@ impl Updates {
             (offer, self.info_of(&snapshot))
         };
         emit(app, &info);
-        let (this, app) = (self.clone(), app.clone());
-        tokio::spawn(async move {
+        let (this, handle) = (self.clone(), app.clone());
+        let task = tokio::spawn(async move {
             let mut received = 0u64;
             let mut shown = Instant::now();
             let bytes = offer
@@ -302,14 +407,14 @@ impl Updates {
                         received += chunk as u64;
                         if shown.elapsed() >= PROGRESS_INTERVAL {
                             shown = Instant::now();
-                            this.set(
-                                &app,
+                            this.publish(&handle, &Arc::downgrade(&token), |_| {
                                 Phase::Downloading {
+                                    owner: Arc::downgrade(&token),
                                     offer: offer.clone(),
                                     received,
                                     total,
-                                },
-                            );
+                                }
+                            });
                         }
                     },
                     || {},
@@ -327,8 +432,9 @@ impl Updates {
                     }
                 }
             };
-            this.set(&app, phase);
+            this.publish(&handle, &Arc::downgrade(&token), |_| phase);
         });
+        tokio::spawn(self.clone().observe(app.clone(), owner, task));
         Ok(info)
     }
 
@@ -338,53 +444,73 @@ impl Updates {
         app: &AppHandle<R>,
         version: &str,
     ) -> Result<UpdateInfo, UpdateCommandError> {
+        let token = Arc::new(());
+        let owner = Arc::downgrade(&token);
         let (offer, bytes, info) = {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut snapshot = self.snapshot();
             let offer = match &snapshot.phase {
                 Phase::Ready { offer, .. } if offer.info.version == version => offer.clone(),
                 Phase::Off(_) => return Err(UpdateCommandError::Off),
-                Phase::Checking(_) | Phase::Downloading { .. } | Phase::Installing(_) => {
+                Phase::Checking { .. }
+                | Phase::Downloading { .. }
+                | Phase::Installing { .. }
+                | Phase::InstallUncertain => {
                     return Err(UpdateCommandError::Busy);
                 }
                 _ => return Err(UpdateCommandError::Stale),
             };
-            let Phase::Ready { bytes, .. } =
-                mem::replace(&mut snapshot.phase, Phase::Installing(offer.clone()))
-            else {
+            let Phase::Ready { bytes, .. } = mem::replace(
+                &mut snapshot.phase,
+                Phase::Installing {
+                    owner: owner.clone(),
+                    offer: offer.clone(),
+                    entered: false,
+                },
+            ) else {
                 unreachable!("the phase was ready")
             };
             snapshot.revision += 1;
             (offer, bytes, self.info_of(&snapshot))
         };
         emit(app, &info);
-        let (this, app) = (self.clone(), app.clone());
-        tokio::spawn(async move {
-            // pkexec, sudo and the macOS admin prompt block while they wait for a person.
-            let installing = this.clone();
-            let pending = offer.clone();
-            let result =
-                tokio::task::spawn_blocking(move || (installing.install)(&pending.update, &bytes))
-                    .await
-                    .expect("the install task does not panic");
-            match result {
+        let (this, handle) = (self.clone(), app.clone());
+        // Dropping an observer cannot cancel a running blocking closure. Only this closure owns
+        // the install, including any time spent waiting for an administrator prompt.
+        let task = tokio::task::spawn_blocking(move || {
+            let worker = Arc::downgrade(&token);
+            {
+                let mut snapshot = this.snapshot();
+                let Phase::Installing { owner, entered, .. } = &mut snapshot.phase else {
+                    return;
+                };
+                if !owner.ptr_eq(&worker) {
+                    return;
+                }
+                *entered = true;
+            }
+            match (this.install)(&offer.update, &bytes) {
                 Ok(()) => {
-                    // On Windows the plugin has already exited to run the installer.
+                    // Windows exits inside the plugin. Keep admission closed through restart.
                     #[cfg(not(windows))]
-                    app.request_restart();
+                    handle.request_restart();
                 }
                 Err(error) => {
-                    let failure = plugin::failure_of(&error);
+                    let failure = plugin::install_failure(offer.info.delivery, &error);
                     plugin::log("Update install", error);
-                    this.set(
-                        &app,
-                        Phase::Failed {
-                            failure,
-                            offer: Some(offer),
-                        },
-                    );
+                    this.publish(&handle, &worker, |_| {
+                        if failure == UpdateFailure::InstallUncertain {
+                            Phase::InstallUncertain
+                        } else {
+                            Phase::Failed {
+                                failure,
+                                offer: Some(offer),
+                            }
+                        }
+                    });
                 }
             }
         });
+        tokio::spawn(self.clone().observe(app.clone(), owner, task));
         Ok(info)
     }
 }

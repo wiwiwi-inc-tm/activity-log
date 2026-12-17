@@ -2,7 +2,11 @@
 //! run failed: decided from the run's typed report and each check's problem, never from text.
 
 use activity_log_core::{
-    model::{CollectedActivitySummary, ProviderInfo, ProviderProblem},
+    diagnostics,
+    model::{
+        CollectedActivitySummary, IncompleteConnection, IncompleteReason, ProviderInfo,
+        ProviderProblem,
+    },
     runtime::report::{CollectFailure, Outcome, RunReport, Slot},
 };
 use clap::builder::StyledStr;
@@ -60,7 +64,6 @@ pub(crate) fn problem_terms(problem: ProviderProblem) -> (&'static str, Effect) 
     }
 }
 
-/// The README uses the same words, checked against the rendered help.
 pub(crate) fn exit_status_help() -> StyledStr {
     let terms_for = |wanted| {
         ProviderProblem::iter()
@@ -123,6 +126,37 @@ impl ConnectionResult<'_> {
             Self::Unfinished { info } => format!("  ✗ {} — did not finish", name(info)),
         }
     }
+}
+
+/// One diagnostic for the whole run, including omissions served from cache.
+pub(crate) fn warn_incomplete(incomplete: Vec<IncompleteConnection>) {
+    if incomplete.is_empty() {
+        return;
+    }
+    let affected = incomplete
+        .into_iter()
+        .map(|item| {
+            let reasons = item
+                .reasons
+                .into_iter()
+                .map(|reason| match reason {
+                    IncompleteReason::PartialResponse => "partial response – try again later",
+                    IncompleteReason::AccessRestricted => "restricted access – check permissions",
+                    IncompleteReason::SourceLimit => {
+                        "source limit reached – check the source directly"
+                    }
+                    IncompleteReason::Unreadable => "unreadable data – check the original records",
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{} ({reasons})", item.connection)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    diagnostics::warn(
+        "collection",
+        format!("Activity may be incomplete for {affected}."),
+    );
 }
 
 /// Each checked connection's result, in connection order: `providers` are the checks the run

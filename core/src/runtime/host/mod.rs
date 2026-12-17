@@ -200,6 +200,9 @@ impl Host {
                         recheckable: false,
                         checking: info.clone(),
                         generation: 0,
+                        issued: Default::default(),
+                        fallback: None,
+                        recheck_after_wait: false,
                         state: CheckState::Recorded(Box::new(Checked {
                             runtime: ProviderRuntime::from_info(info),
                             key,
@@ -312,6 +315,9 @@ impl Host {
         let retired = {
             let mut state = self.lock();
             state.shut_down = true;
+            for check in &state.checks {
+                check.issued.retire();
+            }
             if let Shown::Running { abort, .. } = &state.shown {
                 abort.abort();
             }

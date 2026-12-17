@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     diagnostics,
     model::{
-        CollectOptions, Timestamp,
+        CollectOptions, IncompleteReason, Timestamp,
         github::{GitHubAction, IssueRef, Item},
     },
     provider::{
@@ -341,6 +341,14 @@ impl Collection<'_> {
                     .await?;
             }
         }
+        if scan.refused_candidates > 0 || scan.unreadable_timelines > 0 {
+            self.omissions
+                .record(&self.options, IncompleteReason::AccessRestricted);
+        }
+        if scan.limited_timelines > 0 {
+            self.omissions
+                .record(&self.options, IncompleteReason::SourceLimit);
+        }
         run.record_refused_candidates(scan.refused_candidates).await;
         scan.warn();
         Ok(())
@@ -363,6 +371,11 @@ impl Collection<'_> {
             } else {
                 if !spend(&mut allowance.search, pending.len()) {
                     scan.limited_searches += pending.len() + 1;
+                    self.omissions
+                        .record(&window, IncompleteReason::SourceLimit);
+                    for span in pending {
+                        self.omissions.record(&span, IncompleteReason::SourceLimit);
+                    }
                     break;
                 }
                 let (page, refused) = self.search_action_page(kind, &query, None).await?;
@@ -378,6 +391,8 @@ impl Collection<'_> {
                     continue;
                 }
                 scan.saturated_searches += 1;
+                self.omissions
+                    .record(&window, IncompleteReason::SourceLimit);
             }
 
             let mut first = Some(first.page);
@@ -423,6 +438,8 @@ impl Collection<'_> {
             }
             if pager.has_next() && !saturated {
                 scan.limited_searches += 1;
+                self.omissions
+                    .record(&window, IncompleteReason::SourceLimit);
             }
         }
         Ok(())
@@ -570,7 +587,7 @@ impl Collection<'_> {
                 }
                 Err(error) => return Err(error),
             };
-            self.skipped += batch.skipped;
+            self.skipped_in(batch.skipped, self.options);
             for event in batch.rows {
                 if matches!(&event.actor, Some(Actor::User { id }) if id == &self.viewer_id)
                     && self.options.contains(event.created_at.utc())

@@ -7,11 +7,12 @@ import { TestBed } from '@angular/core/testing'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatInputModule } from '@angular/material/input'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cdp, page } from 'vitest/browser'
+import { cdp, page, userEvent } from 'vitest/browser'
 import { failure } from '../../services/failure'
 import { NoticeService } from '../../services/notice.service'
-import { activityLog, MockBackendTransport } from '../../testing/activity-fixtures'
+import { activityLog, incompleteLog, MockBackendTransport } from '../../testing/activity-fixtures'
 import { openApp } from '../../testing/app'
+import { localDayRange } from '../../utils/local-day'
 
 const RANGE = 'from=2026-05-17&to=2026-05-18'
 
@@ -42,6 +43,10 @@ async function frames(): Promise<void> {
   for (let i = 0; i < 2; i++) await new Promise(resolve => requestAnimationFrame(resolve))
 }
 
+function noticeBounds(): DOMRect | undefined {
+  return document.querySelector('.mat-mdc-snack-bar-container')?.getBoundingClientRect()
+}
+
 interface Box {
   readonly name: string
   readonly rect: DOMRect
@@ -59,6 +64,7 @@ function headerControls(): Box[] {
     ['.range-toggle', 'calendar'],
     ['.range-sep', 'arrow'],
     ['.btn-collect', 'Collect'],
+    ['.btn-refresh', 'Refresh'],
     ['.header-actions button', 'action'],
   ]
   return named
@@ -120,6 +126,9 @@ describe('the shell in a browser', () => {
         await openApp(`/timeline?${RANGE}`)
         await frames()
 
+        expect(
+          document.querySelector('.btn-refresh')?.getBoundingClientRect().width
+        ).toBeGreaterThanOrEqual(40)
         expect(collisions()).toEqual([])
       })
     }
@@ -214,6 +223,110 @@ describe('the shell in a browser', () => {
     expect(fieldSizes()).toEqual(['14px', '14px', '14.5px'])
   })
 
+  it('refreshes only the visible range by keyboard and locks both actions while waiting', async () => {
+    await page.viewport(320, 640)
+    const url = '/timeline?from=2026-05-01&to=2026-05-18'
+    const { backend, router } = await openApp(url)
+    const collect = document.querySelector<HTMLButtonElement>('.btn-collect')!
+    const refresh = document.querySelector<HTMLButtonElement>('.btn-refresh')!
+    collect.focus()
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement).toBe(refresh)
+    expect(refresh.getAttribute('aria-label')).toBe('Refresh visible range')
+
+    let release = (): void => undefined
+    backend.collectGate = new Promise(resolve => (release = resolve))
+    const before = backend.requests.length
+    try {
+      await userEvent.keyboard('{Enter}')
+      await expect.poll(() => refresh.disabled).toBe(true)
+      expect(collect.disabled).toBe(true)
+      expect(collect.getAttribute('aria-busy')).toBe('true')
+      expect(
+        document.querySelector('app-collection-status [role="status"]')?.textContent
+      ).toContain('Collecting activity')
+      expect(collisions()).toEqual([])
+      refresh.click()
+      expect(backend.requests.slice(before)).toStrictEqual([
+        { ...localDayRange('2026-05-01', '2026-05-18'), mode: 'force' },
+      ])
+    } finally {
+      release()
+    }
+    await expect.poll(() => refresh.disabled).toBe(false)
+    expect(router.url).toBe(url)
+  })
+
+  it('keeps incomplete activity clear of the timeline and both Collect controls on a phone', async () => {
+    await page.viewport(320, 640)
+    const backend = new MockBackendTransport()
+    backend.activityResponses = [incompleteLog]
+    backend.activityResponse = incompleteLog
+    backend.collectResponse = incompleteLog
+    const url = '/timeline?from=2026-05-01&to=2026-05-18'
+    const { router } = await openApp(url, { backend })
+    await frames()
+
+    const warning = document.querySelector<HTMLElement>('app-collection-status .incomplete')!
+    const range = document.querySelector<HTMLButtonElement>('.range-pill button')!
+    const collect = document.querySelector<HTMLButtonElement>('.btn-collect')!
+    const timeline = document.querySelector('app-timeline')!.getBoundingClientRect()
+    const bounds = warning.getBoundingClientRect()
+    expect(bounds.height).toBeGreaterThan(0)
+    expect(bounds.top).toBeGreaterThanOrEqual(timeline.bottom - 0.5)
+    const navigation = document.querySelector('.view-nav')!.getBoundingClientRect()
+    expect(bounds.bottom).toBeLessThanOrEqual(navigation.top)
+    expect(navigation.bottom).toBeLessThanOrEqual(innerHeight)
+    expect(warning.scrollWidth).toBeLessThanOrEqual(warning.clientWidth)
+    const refresh = document.querySelector<HTMLButtonElement>('.btn-refresh')!
+    for (const button of [range, collect, refresh]) {
+      expect(button.disabled).toBe(false)
+      expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(bounds.top)
+    }
+
+    TestBed.inject(NoticeService).show({ origin: 'export', failure: failure('Export failed') })
+    await expect.poll(() => noticeBounds()?.height ?? 0).toBeGreaterThan(0)
+    const pill = range.closest('.range-pill')!
+    expect(noticeBounds()!.bottom).toBeLessThanOrEqual(pill.getBoundingClientRect().top)
+
+    const before = backend.requests.length
+    const own = localDayRange('2026-05-01', '2026-05-18')
+    warning.focus()
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement).toBe(range)
+    await userEvent.keyboard('{Enter}')
+    await expect.poll(() => backend.requests.slice(before)).toEqual([own])
+    expect(router.url).toBe(url)
+
+    backend.collectResponse = activityLog
+    backend.activityResponse = activityLog
+    await expect.poll(() => collect.disabled).toBe(false)
+    collect.click()
+    await expect.poll(() => warning.isConnected).toBe(false)
+    expect(backend.requests.slice(before)).toEqual([own, own])
+    expect(router.url).toBe(url)
+  })
+
+  it('keeps notices above a restored warning until a complete update frees that space', async () => {
+    await page.viewport(1280, 800)
+    const backend = new MockBackendTransport()
+    backend.activityResponses = [incompleteLog]
+    backend.activityResponse = incompleteLog
+    await openApp('/timeline', { backend })
+    TestBed.inject(NoticeService).show({ origin: 'export', failure: failure('Export failed') })
+    await expect.poll(() => noticeBounds()?.height ?? 0).toBeGreaterThan(0)
+
+    expect(document.querySelector('.range-pill')).toBeNull()
+    const warning = document.querySelector('app-collection-status .incomplete')!
+    const top = warning.getBoundingClientRect().top
+    expect(noticeBounds()!.bottom).toBeLessThanOrEqual(top)
+
+    backend.activityResponse = activityLog
+    backend.publish()
+    await expect.poll(() => warning.isConnected).toBe(false)
+    await expect.poll(() => noticeBounds()?.bottom).toBeGreaterThan(top)
+  })
+
   it('keeps a notice above the collection’s card, also when the card grows', async () => {
     await page.viewport(402, 800)
     const backend = new MockBackendTransport()
@@ -231,17 +344,15 @@ describe('the shell in a browser', () => {
     })
     await frames()
     const card = document.querySelector<HTMLElement>('app-collection-status .toast')
-    const notice = (): DOMRect | undefined =>
-      document.querySelector('.mat-mdc-snack-bar-container')?.getBoundingClientRect()
     expect(card).not.toBeNull()
-    await expect.poll(() => notice()?.height ?? 0).toBeGreaterThan(0)
-    expect(notice()!.bottom).toBeLessThanOrEqual(card!.getBoundingClientRect().top)
+    await expect.poll(() => noticeBounds()?.height ?? 0).toBeGreaterThan(0)
+    expect(noticeBounds()!.bottom).toBeLessThanOrEqual(card!.getBoundingClientRect().top)
 
     // The card's text wraps onto more lines without anything it says changing (a font coming in).
     card!.style.letterSpacing = '0.3em'
     await frames()
     await expect
-      .poll(() => card!.getBoundingClientRect().top - notice()!.bottom)
+      .poll(() => card!.getBoundingClientRect().top - noticeBounds()!.bottom)
       .toBeGreaterThanOrEqual(0)
   })
 

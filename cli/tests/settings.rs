@@ -6,6 +6,7 @@ use std::{
     fs::{self, File},
     path::Path,
     process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 /// The CLI run in `dir`, without the `ACTIVITY_LOG_CONFIG` of the environment the tests run in,
@@ -31,27 +32,44 @@ fn stderr(output: &Output) -> String {
 
 const WORK: &str = "[[gitlab]]\nname = \"work\"\nlabel = \"Work\"\n";
 
-#[test]
-fn a_second_process_is_busy_while_the_lock_is_held() {
+#[tokio::test]
+async fn a_second_process_is_busy_while_the_lock_is_held() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     fs::write(&path, WORK).unwrap();
     let held = File::create(dir.path().join("config.toml.lock")).unwrap();
     held.lock().unwrap();
 
-    let output = cli(dir.path())
+    let errors = dir.path().join("stderr");
+    let started = Instant::now();
+    let mut child = tokio::process::Command::from(cli(dir.path()))
+        // The former test override must not shorten the real wait.
         .env("ACTIVITY_LOG_LOCK_WAIT_MS", "200")
         .arg("--config")
         .arg(&path)
         .args(["sources", "set", "gitlab/work", "url", "https://gitlab.com"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(File::create(&errors).unwrap())
+        .kill_on_drop(true)
+        .spawn()
         .unwrap();
-
-    assert_eq!(output.status.code(), Some(1));
+    let status = match tokio::time::timeout(Duration::from_secs(30), child.wait()).await {
+        Ok(Ok(status)) => status,
+        failure => {
+            let kill = child.start_kill();
+            let wait = child.wait().await;
+            panic!("CLI wait failed: {failure:?}, kill: {kill:?}, reap: {wait:?}");
+        }
+    };
+    let elapsed = started.elapsed();
+    let stderr = fs::read(errors).unwrap();
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(elapsed >= Duration::from_secs(5), "{elapsed:?}");
     assert!(
-        stderr(&output).contains("The settings file is busy; try again."),
-        "{}",
-        stderr(&output)
+        stderr.contains("The settings file is busy; try again."),
+        "{stderr}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), WORK);
 }

@@ -96,8 +96,8 @@ class RecordingTransport implements BackendTransport {
     return { close: () => undefined }
   }
 
-  followUpdates(): Promise<void> {
-    return new Promise<void>(() => undefined)
+  openUpdateStream(): null {
+    return null
   }
 }
 
@@ -113,6 +113,7 @@ describe('ActivityBackendClient', () => {
   it.each([
     ['getProviderConfig', BackendOperations.providerConfig],
     ['clearLogs', BackendOperations.clearLogs],
+    ['getUpdateState', BackendOperations.getUpdateState],
     ['checkForUpdate', BackendOperations.checkForUpdate],
   ] as const)('%s calls its operation without a request', (method, operation) => {
     const { client, transport } = setup()

@@ -1,10 +1,6 @@
 # 2.0 baseline screenshots
 
-Screenshots of the mockups in the folder above, taken as the baseline for the 2.0 roadmap. The
-data in them is made up.
-
-The mockups predate the 2.0 decisions of 2026-12-06. They show where 2.0 starts, not what it
-ships; where a decision differs from a picture, the issue that carries it says so.
+These screenshots use demo data from the mockups one folder up. They predate the 2.0 decisions of 2026-12-06. Where a screenshot differs from a decision, follow the linked issue.
 
 - `a-views-grow--screen-2-time-week-totals-per-item.png`: [A](../a-views-grow.html), screen 2:
   the Time view's week grid with Odoo attendance and "not logged yet" suggestions.

@@ -229,8 +229,9 @@ export function formOf(state: ProviderConfigConnectionStateDto, draft?: SourceDr
     } else {
       const edit = draft?.values[field.key]
       if (edit === undefined) continue
-      if (isBoolField(field)) switches[field.key] = edit
-      else values[field.key] = inputOf(field, edit)
+      // A reread can confirm a switch position or an absent secret, never a secret replacement.
+      if (isBoolField(field)) switches[field.key] = switchEdit(field, isSwitchOn(field, edit))
+      else if (edit.kind !== 'clear' || field.isSet) values[field.key] = inputOf(field, edit)
     }
   }
   return { label: draft?.label ?? state.label, values, switches, lists, resets }

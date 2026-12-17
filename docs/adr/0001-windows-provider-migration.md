@@ -1,3 +1,5 @@
 # Windows provider migration
 
-Windows provider integrations follow a two-phase path: first remove any visible command windows from the existing PowerShell-based Outlook and System providers, then migrate those two providers to native Windows integrations. PowerShell remains a temporary compatibility path only for Outlook and System, new Windows providers must be native from the start, native migrations may favor Windows 11 stability over immediate parity, and migrated providers should report an explicit unavailable reason on Windows 10 rather than keeping a long-term fallback path.
+First hide the PowerShell windows that Outlook and System open. Then replace both providers' PowerShell calls with native Windows APIs.
+
+Only Outlook and System may use PowerShell temporarily. New Windows providers must use native APIs from the start. Prioritize Windows 11 stability over immediate feature parity. On Windows 10, report why a native provider is unavailable instead of maintaining a fallback.

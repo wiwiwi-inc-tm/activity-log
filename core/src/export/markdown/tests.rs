@@ -13,6 +13,7 @@ fn markdown_contains_expected_sections() {
             start: "2026-03-01T00:00:00Z".to_string(),
             end: "2026-03-11T00:00:00Z".to_string(),
             pending: Vec::new(),
+            incomplete: Vec::new(),
         },
         summary: CollectedActivitySummary::default(),
         entries: vec![ActivityEntry::Git(GitEntry::new(
@@ -46,6 +47,7 @@ fn log_of(entries: Vec<ActivityEntry>) -> ActivityLog {
             start: "2026-03-10T00:00:00Z".to_string(),
             end: "2026-03-11T00:00:00Z".to_string(),
             pending: Vec::new(),
+            incomplete: Vec::new(),
         },
         summary: CollectedActivitySummary::default(),
         entries,

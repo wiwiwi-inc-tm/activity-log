@@ -1,9 +1,6 @@
 # Windows test VM (VMware Fusion + Packer)
 
-A committed Windows 11 (ARM) VM for exercising `activity-log`'s **live** Windows
-features — Win32 Event Log and Outlook COM — from a Mac. These cannot run under
-Docker or Wine (no Event Log service, no Outlook COM server), so a real Windows
-kernel is required.
+Use this Windows 11 ARM VM on a Mac to test Win32 Event Log and Outlook COM. Both require Windows services unavailable in Docker and Wine.
 
 ## One-time setup
 
@@ -24,11 +21,9 @@ kernel is required.
 | `pnpm win:collect`                   | Run the CLI collector in the VM                                  |
 | `pnpm win:halt` / `pnpm win:destroy` | Stop / delete the VM                                             |
 
-The repo is mounted read-only-ish via one-way **rsync** at `C:\vagrant`; edits
-are pushed by the `vagrant rsync` step inside `win:test`/`win:collect`.
+`win:test` and `win:collect` run `vagrant rsync` to copy changes to `C:\vagrant`. Edits in the VM stay there.
 
-**Outlook COM** requires Outlook installed + signed in inside the VM (a manual,
-licensed step — it is not auto-provisioned).
+For Outlook COM, install a licensed copy of Outlook in the VM and sign in manually.
 
 See [`docs/testing-windows-on-mac.md`](../../docs/testing-windows-on-mac.md) for
 the full strategy, including the cargo-xwin compile-check tier and the

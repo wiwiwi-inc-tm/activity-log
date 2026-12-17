@@ -144,7 +144,8 @@ async fn a_dropped_script_does_not_keep_running() {
 
     let started = Instant::now();
     // `kill -0` fails once the process is gone.
-    while unsafe { libc::kill(pid, 0) } == 0 {
+    let process = rustix::process::Pid::from_raw(pid).unwrap();
+    while rustix::process::test_kill_process(process).is_ok() {
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "osascript {pid} still runs"

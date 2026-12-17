@@ -8,8 +8,8 @@ pub use config::*;
 use reqwest::StatusCode;
 
 use crate::{
-    collect::{change_stack::FailureKind, gitlab::collect_gitlab},
-    model::{IntoActivityEntries, Source, SupportedOs},
+    collect::{change_stack::FailureKind, gitlab::collect_with_omissions},
+    model::{CollectedBatch, IntoActivityEntries, Source, SupportedOs},
     provider::{
         remote_api::identity_check,
         remote_error::{ApiError, OAuthRefusal},
@@ -30,9 +30,8 @@ crate::provider! {
         }
 
         async fn collect(&self, options, context) {
-            collect_gitlab(&options, &context)
-                .await
-                .map(|entries| entries.into_activity_entries())
+            let (entries, omissions) = collect_with_omissions(&options, &context).await?;
+            Ok(CollectedBatch { entries: entries.into_activity_entries(), omissions })
         }
 
         fn credential_setup(

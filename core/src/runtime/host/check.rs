@@ -10,7 +10,7 @@ use super::{
     state::{CheckState, ConnectionCheck, HostState, Shown},
 };
 use crate::{
-    model::{ConnectionId, LogLevel, ProvidersResponse},
+    model::{ConnectionId, IdentityEvidence, LogLevel, ProviderProblem, ProvidersResponse},
     provider::{ProviderRuntime, connection::Connection},
     runtime::{
         keys::KeyChange,
@@ -44,10 +44,7 @@ impl Host {
                 .iter()
                 .position(|check| check.id() == id && check.recheckable)
                 .ok_or(RecheckRefused::UnknownConnection)?;
-            let connection = state.checks[index].connection.clone();
-            let check = new_check(inner, state, &connection);
-            let old = std::mem::replace(&mut state.checks[index], check);
-            state.retired.push(Box::new(old));
+            restart_check(inner, state, index);
             state.failures.remove(id);
             state.log(LogLevel::Info, id.to_string(), "Checking again");
             collect_again(inner, state, &id.source);
@@ -65,7 +62,7 @@ impl Host {
         &self,
         id: &ConnectionId,
         generation: u64,
-        runtime: ProviderRuntime,
+        mut runtime: ProviderRuntime,
     ) -> Result<Checked, Superseded> {
         self.transition(|inner, state| {
             if state.shut_down {
@@ -80,6 +77,18 @@ impl Host {
                 .keys
                 .record(id, runtime.identity())
                 .ok_or(Superseded)?;
+            let current = &mut state.checks[index];
+            runtime.accept_identity(&current.issued);
+            current.recheck_after_wait = !runtime.usable()
+                && runtime.info().problem == Some(ProviderProblem::Throttled)
+                && *runtime.identity() == IdentityEvidence::None
+                && current.issued.observed();
+            if let Some(previous) = current.fallback.take()
+                && current.recheck_after_wait
+                && previous.key == key
+            {
+                runtime = previous.runtime.offline_for(&runtime);
+            }
             let checked = Checked { runtime, key };
             // A check that asked the store shows how it answered.
             state.secret_store = inner.secrets.store_info();
@@ -111,6 +120,13 @@ impl Host {
     }
 }
 
+pub(super) fn restart_check(inner: &Arc<HostInner>, state: &mut HostState, index: usize) {
+    let connection = state.checks[index].connection.clone();
+    let check = new_check(inner, state, &connection);
+    let old = std::mem::replace(&mut state.checks[index], check);
+    state.retired.push(Box::new(old));
+}
+
 /// Starts the check of `connection`; it is recorded when it ends (`Host::record_check`) and
 /// only then yields to the collections that wait for it. Its work joins the transition's. Its
 /// callers return first once the host shut down.
@@ -119,13 +135,23 @@ pub(super) fn new_check(
     state: &mut HostState,
     connection: &Connection,
 ) -> ConnectionCheck {
+    let previous = state.checks.iter().find(|old| *old.id() == connection.id);
+    let issued = previous
+        .map(|old| old.issued.replace(&old.connection, connection))
+        .unwrap_or_default();
+    let fallback = previous
+        .and_then(ConnectionCheck::usable_fallback)
+        .filter(|checked| state.keys.key(&connection.id) == Some(checked.key))
+        .cloned()
+        .map(Box::new);
     let (checking, check) = (inner.starter)(connection);
     state.next_check += 1;
     let generation = state.next_check;
     let id = connection.id.clone();
     let host = Arc::downgrade(inner);
+    let ticket = issued.clone();
     let recorded = async move {
-        let runtime = check.await;
+        let runtime = ticket.scope(check).await;
         match host.upgrade() {
             Some(inner) => Host { inner }.record_check(&id, generation, runtime),
             None => Err(Superseded),
@@ -138,6 +164,9 @@ pub(super) fn new_check(
         connection: connection.clone(),
         recheckable: true,
         checking,
+        issued,
+        fallback,
+        recheck_after_wait: false,
         generation,
         state: CheckState::Running(recorded),
     }

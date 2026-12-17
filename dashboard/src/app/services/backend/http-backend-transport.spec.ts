@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectingLog, exportRequest } from '../../testing/activity-fixtures'
+import { exportRequest, incompleteAnswer } from '../../testing/activity-fixtures'
 import { BackendOperations } from './backend-contract'
 import { BackendFailure } from './backend-failure'
 import { HttpBackendTransport } from './http-backend-transport'
@@ -48,17 +48,32 @@ describe('HttpBackendTransport', () => {
     expect(req.cancelled).toBe(true)
   })
 
-  it('collects over POST /api/collect with the request as body', async () => {
+  it.each([{}, { mode: 'force' }] as const)(
+    'collects over POST /api/collect with the request as body (%j)',
+    async policy => {
+      const { transport, http } = setup()
+      const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z', ...policy }
+
+      const result = transport.call(BackendOperations.collect, request)
+      const req = http.expectOne('/api/collect')
+      expect(req.request.method).toBe('POST')
+      expect(req.request.body).toStrictEqual(request)
+      req.flush(incompleteAnswer)
+
+      await expect(result).resolves.toEqual(incompleteAnswer)
+    }
+  )
+
+  it('rejects malformed incomplete results before returning a Collect answer', async () => {
     const { transport, http } = setup()
-    const request = { start: '2026-05-17T00:00:00Z', end: '2026-05-19T00:00:00Z' }
+    const { start, end } = incompleteAnswer.meta
+    const result = transport.call(BackendOperations.collect, { start, end })
+    http.expectOne('/api/collect').flush({
+      ...incompleteAnswer,
+      meta: { ...incompleteAnswer.meta, incomplete: null },
+    })
 
-    const result = transport.call(BackendOperations.collect, request)
-    const req = http.expectOne('/api/collect')
-    expect(req.request.method).toBe('POST')
-    expect(req.request.body).toEqual(request)
-    req.flush(collectingLog)
-
-    await expect(result).resolves.toEqual(collectingLog)
+    await expect(result).rejects.toMatchObject({ kind: 'internal' })
   })
 
   it('clears logs over DELETE /api/logs', async () => {

@@ -174,6 +174,11 @@ mod replace {
             ),
             "{failed:?}"
         );
+        #[cfg(unix)]
+        assert!(matches!(
+            failed,
+            Err(ReplaceError::Failed { source, .. }) if source.raw_os_error().is_some()
+        ));
         assert_eq!(fs::read_to_string(target.join("kept")).unwrap(), "old");
         assert_eq!(names(dir.path()), ["config.toml"]);
     }
@@ -232,7 +237,12 @@ mod unix {
         path::{Path, PathBuf},
     };
 
-    use super::super::{PrivateFileError, private_staging, readable_by_others};
+    use rustix::io::{Errno, FdFlags, fcntl_getfd};
+
+    use super::super::{
+        PrivateFileError, ReplaceError, ReplaceStep, open_folder, private_staging,
+        readable_by_others,
+    };
 
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
@@ -280,6 +290,88 @@ mod unix {
         assert_eq!(mode(&target), 0o600);
         assert!(!readable_by_others(&target).unwrap());
         assert_eq!(names(dir.path()), ["config.toml"]);
+    }
+
+    #[test]
+    fn lock_and_staged_files_are_closed_on_exec() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = open_folder(dir.path()).unwrap();
+        let lock = folder.open_lock("config.lock").unwrap();
+        let staging = folder.staging("config").unwrap();
+        let writer = staging.create("new").unwrap();
+        let reader = staging.open("new").unwrap();
+        for file in [&lock, &writer, &reader] {
+            assert!(fcntl_getfd(file).unwrap().contains(FdFlags::CLOEXEC));
+        }
+    }
+
+    #[test]
+    fn a_link_cannot_substitute_for_a_lock_or_a_file_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = open_folder(dir.path()).unwrap();
+        let target = dir.path().join("real");
+        fs::write(&target, "original").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("link")).unwrap();
+
+        assert!(folder.open_lock("link").is_err());
+        assert!(
+            matches!(folder.read("link"), Err(err) if Errno::from_io_error(&err) == Some(Errno::LOOP))
+        );
+        assert!(
+            matches!(folder.read_owner_only("link"), Err(err) if Errno::from_io_error(&err) == Some(Errno::LOOP))
+        );
+        assert_eq!(folder.read("real").unwrap().unwrap(), b"original");
+    }
+
+    #[test]
+    fn staging_denied_keeps_the_native_error_and_the_old_file() {
+        if rustix::process::geteuid().is_root() {
+            eprintln!("skipped: root can write to a folder of mode 0500");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("config");
+        fs::write(&target, "old").unwrap();
+        let folder = open_folder(dir.path()).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let failed = folder.replace("config", b"new");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(
+            matches!(
+                &failed,
+                Err(ReplaceError::Failed { step: ReplaceStep::Staging, source })
+                    if Errno::from_io_error(source) == Some(Errno::ACCESS)
+            ),
+            "{failed:?}"
+        );
+        assert_eq!(fs::read_to_string(target).unwrap(), "old");
+        assert_eq!(names(dir.path()), ["config"]);
+    }
+
+    #[test]
+    fn cleanup_rewinds_and_removes_nested_editor_files_without_following_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("kept"), "original").unwrap();
+        let staging = private_staging(&dir.path().join("config")).unwrap();
+        let nested = staging.path().join("backup");
+        fs::create_dir(&nested).unwrap();
+        std::os::unix::fs::symlink(&outside, nested.join("link")).unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+            fs::write(nested.join(OsStr::from_bytes(b"file-\xff")), "edited").unwrap();
+        }
+        drop(staging);
+
+        assert_eq!(names(dir.path()), ["outside"]);
+        assert_eq!(
+            fs::read_to_string(outside.join("kept")).unwrap(),
+            "original"
+        );
     }
 
     #[test]
@@ -496,7 +588,7 @@ mod macos {
 mod linux {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
-    use super::super::private_staging;
+    use super::super::{OwnerOnly, open_folder, private_staging};
 
     /// A parent whose default ACL grants `other` read: the staging folder and the published file
     /// get no ACL. Skipped where `setfacl` or ACL support is missing.
@@ -522,6 +614,30 @@ mod linux {
 
         assert!(!has_acl(&target));
         assert_eq!(mode(&target), 0o600);
+
+        // A named entry with an empty mask leaves the mode at 0600. The private read
+        // still checks for any extended ACL on the handle.
+        let folder = open_folder(dir.path()).unwrap();
+        assert!(matches!(
+            folder.read_owner_only("config.toml").unwrap(),
+            Some(OwnerOnly::Private(_))
+        ));
+        assert!(
+            Command::new("setfacl")
+                .args(["-n", "-m", "g:0:r--,m::---"])
+                .arg(&target)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(mode(&target), 0o600);
+        assert!(has_acl(&target));
+        assert!(matches!(
+            folder.read_owner_only("config.toml").unwrap(),
+            Some(OwnerOnly::Exposed)
+        ));
+        // Give CI a separate record after the assertions, even when libtest prefixes the test name.
+        println!("\nlinux_acl_euid={}", rustix::process::geteuid().as_raw());
     }
 
     fn mode(path: &std::path::Path) -> u32 {

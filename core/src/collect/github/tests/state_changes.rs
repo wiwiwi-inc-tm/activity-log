@@ -295,7 +295,14 @@ async fn close_timeline_stops_after_five_pages_and_keeps_the_events_read() {
             query => default_query(query),
         }
     });
-    let entries = collect(&api(&server), options()).await.unwrap();
+    let (entries, omissions) =
+        super::super::collect(&api(&server), options(), &ConnectionRun::default())
+            .await
+            .unwrap();
+    assert_eq!(
+        omissions.0[&options().start.date_naive()],
+        [IncompleteReason::SourceLimit].into()
+    );
     assert_eq!(entries.len(), 5);
     assert_eq!(entries.last().unwrap().id, "event-4");
     assert_eq!(state_change_requests(&server).len(), 5);
@@ -402,7 +409,11 @@ async fn node_scoped_search_refusals_skip_candidates_and_warn_once_across_chunks
                 end: START.parse().unwrap(),
             },
         ] {
-            let entries = super::super::collect(&api, range, &run).await.unwrap();
+            let (entries, omissions) = super::super::collect(&api, range, &run).await.unwrap();
+            assert_eq!(
+                omissions.0[&range.start.date_naive()],
+                [IncompleteReason::AccessRestricted].into()
+            );
             assert_eq!(entries.len(), 2);
             assert!(entries[0].id.starts_with("initial-"));
             assert!(entries[1].id.starts_with("continued-"));
@@ -614,10 +625,16 @@ async fn search_page_cap_and_one_day_saturation_emit_one_warning_each() {
         let connection = ConnectionId::new(Source::Github, scope_suffix);
         let scope = connection.to_string();
         let api = api(&server);
-        diagnostics::in_connection(connection, collect(&api, range))
-            .await
-            .unwrap();
-
+        let (_, omissions) = diagnostics::in_connection(
+            connection,
+            super::super::collect(&api, range, &ConnectionRun::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            omissions.0[&range.start.date_naive()],
+            [IncompleteReason::SourceLimit].into()
+        );
         assert_eq!(state_change_requests(&server).len(), SEARCH_PAGES);
         assert_eq!(warnings(&scope), [warning]);
     }

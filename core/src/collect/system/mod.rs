@@ -35,15 +35,19 @@ use self::windows as imp;
 mod fallback {
     use anyhow::{Result, bail};
 
-    use crate::model::{CollectOptions, SystemEntry};
+    use crate::model::{CollectOptions, Omissions, SystemEntry};
 
-    pub(super) async fn collect_system(_options: &CollectOptions) -> Result<Vec<SystemEntry>> {
+    pub(crate) async fn collect_with_omissions(
+        _options: &CollectOptions,
+    ) -> Result<(Vec<SystemEntry>, Omissions)> {
         bail!("System collection is not supported on this OS")
     }
 }
 
+pub(crate) use imp::collect_with_omissions;
+
 pub async fn collect_system(options: &CollectOptions) -> Result<Vec<SystemEntry>> {
-    imp::collect_system(options).await
+    Ok(collect_with_omissions(options).await?.0)
 }
 
 #[cfg(any(target_os = "windows", test))]

@@ -38,6 +38,7 @@ impl QueryErrorKind {
 /// A GraphQL answer with errors, even if it also carried data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryRefusal {
+    pub(super) previous: bool,
     errors: Vec<QueryError>,
     message: Option<String>,
 }
@@ -87,6 +88,22 @@ impl QueryAnswer {
         Ok(Self { data, refusal })
     }
 
+    /// Only typed rate-limit evidence can outlive this answer. Discard paths,
+    /// messages and any unrelated refusals.
+    pub(crate) fn rate_limit(&self) -> Option<ApiError> {
+        self.refusal
+            .as_ref()?
+            .kinds()
+            .find(|kind| *kind == QueryErrorKind::RateLimited)
+            .map(|kind| {
+                ApiError::Query(QueryRefusal {
+                    errors: vec![QueryError { kind, path: None }],
+                    message: None,
+                    previous: true,
+                })
+            })
+    }
+
     pub(crate) fn complete<T: DeserializeOwned>(self) -> Result<T, ApiError> {
         if let Some(refusal) = self.refusal {
             return Err(ApiError::Query(refusal));
@@ -119,9 +136,14 @@ fn read_refusal(errors: &Value, secrets: &[&str]) -> Result<QueryRefusal, ApiErr
         .filter(|message| !message.trim().is_empty())
         .collect();
     let message = (!messages.is_empty()).then(|| clean_message(messages.join("; "), secrets));
-    Ok(QueryRefusal { errors, message })
+    Ok(QueryRefusal {
+        errors,
+        message,
+        previous: false,
+    })
 }
 
+#[cfg(test)]
 pub(crate) fn query_data<T: DeserializeOwned>(
     response: Value,
     secrets: &[&str],

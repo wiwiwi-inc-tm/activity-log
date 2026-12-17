@@ -37,7 +37,7 @@ crate::provider! {
 
         async fn collect(&self, options, _context) {
             let entries = collect_outlook(&options).await?;
-            Ok(entries.into_activity_entries())
+            Ok(entries.into_activity_entries().into())
         }
 
         fn description(&self) -> &'static str {

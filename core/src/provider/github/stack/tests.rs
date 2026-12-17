@@ -7,8 +7,8 @@ use super::{Budget, GitHubApi, GitHubChanges, GitHubConfig, Wanted, change_ref, 
 use crate::{
     collect::change_stack::{ChangeLookup, FailureKind, LookupCause, STACK_DEPTH},
     model::{
-        ActivityEntry, ChangeStackBottom, ChangeStackEnd, CollectOptions, ConnectionId, LogLevel,
-        Source, StackCut,
+        ActivityEntry, ChangeStackBottom, ChangeStackEnd, CollectMode, CollectOptions,
+        ConnectionId, LogLevel, Source, StackCut,
     },
     provider::{
         ProviderRuntime,
@@ -870,7 +870,11 @@ async fn native_annotations_stay_out_of_the_day_cache_and_reach_cached_entries()
         start: "2026-11-12T00:00:00Z".parse().unwrap(),
         end: "2026-11-13T00:00:00Z".parse().unwrap(),
     };
-    let mut first = runtime.collect_in(dir.path(), range, None).await.unwrap();
+    let mut first = runtime
+        .collect_in(dir.path(), range, CollectMode::Normal, None)
+        .await
+        .unwrap()
+        .entries;
     runtime.annotate(&mut first).await;
     assert_eq!(first.len(), 2);
     let cached_text: String = std::fs::read_dir(dir.path())
@@ -880,7 +884,11 @@ async fn native_annotations_stay_out_of_the_day_cache_and_reach_cached_entries()
     assert!(cached_text.contains("PR_4"));
     assert!(cached_text.contains("IC_example"));
     assert!(!cached_text.contains("changeStack"));
-    let mut cached = runtime.collect_in(dir.path(), range, None).await.unwrap();
+    let mut cached = runtime
+        .collect_in(dir.path(), range, CollectMode::Normal, None)
+        .await
+        .unwrap()
+        .entries;
     let stored = serde_json::to_value(&cached).unwrap();
     for event in stored.as_array().unwrap() {
         assert!(event["target"].get("changeStack").is_none());
