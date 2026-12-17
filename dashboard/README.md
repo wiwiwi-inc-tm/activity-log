@@ -52,6 +52,7 @@ Switch between **Timeline** (newest day first), **Day**, **Work week** (Mondayâ€
 - **Instant filter:** Type in **Filter activityâ€¦** on Timeline (<kbd>/</kbd> to focus, <kbd>Esc</kbd> to clear) to match case-insensitively across commit messages, repositories, branches, GitLab projects, titles, and comments, GitHub titles, actions, comments, and commits, Jira keys and statuses, Figma file names, versions, and comments, and meeting titles, locations, organizers, and descriptions.
 - **Source chips:** Every connection gets a chip with its label and entry count. Click to toggle a connection; double-click to isolate it, and double-click again to restore all sources.
 - Open any entry to see its details. A local Git row can fold in a GitLab push and a GitHub commit with the same SHA. The detail panel shows a section for Git and each attached source.
+- **Meeting images.** The desktop app shows alternative text or "Image" in Outlook and Calendar descriptions. Choose **Open image in browser** to contact the image host. Only HTTPS links without embedded credentials qualify. The web dashboard loads eligible images inline as you scroll.
 
 <p align="center">
   <img src="../pics/search.png" width="820" alt="Timeline filtered by the text order history">

@@ -9,7 +9,6 @@ import { ExternalLinkDirective } from '../external-link/external-link.directive'
 @Component({
   selector: 'app-description-runs',
   imports: [ExternalLinkDirective],
-  host: { style: 'display: contents' },
   template: `@for (segment of segments(); track $index) {
     @if (segment.kind === 'link') {
       <a class="description-link" [appExternalLink]="segment.href">{{ segment.text }}</a>

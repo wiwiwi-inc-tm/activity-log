@@ -45,6 +45,7 @@
 // An image without its data: its alt text, quieter than the text around it.
 .image-placeholder {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: var(--text-tertiary);
@@ -97,8 +98,12 @@ ol.list {
 }
 
 .description-toggle {
-  appearance: none;
   margin: 6px 0 0;
+}
+
+.description-toggle,
+.open-image {
+  appearance: none;
   padding: 2px 0;
   border: 0;
   background: none;

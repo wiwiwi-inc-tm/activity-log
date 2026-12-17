@@ -51,6 +51,48 @@ pub(crate) fn invoke_json(
     )
 }
 
+#[test]
+fn packaged_csp_allows_local_assets_and_only_the_platform_ipc() {
+    use std::{collections::HashMap, path::Path};
+
+    use tauri::utils::{assets::STYLE_NONCE_TOKEN, config, platform::Target};
+
+    let html = include_str!("../../dashboard/src/index.html");
+    assert!(html.contains(&format!(r#"ngCspNonce="{STYLE_NONCE_TOKEN}""#)));
+
+    let desktop = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (target, ipc) in [
+        (Target::Linux, "ipc://localhost"),
+        (Target::MacOS, "ipc://localhost"),
+        (Target::Windows, "http://ipc.localhost"),
+    ] {
+        let (raw, _) = config::parse::read_from(target, desktop).unwrap();
+        let app = serde_json::from_value::<config::Config>(raw).unwrap().app;
+        if target == Target::Windows {
+            assert!(!app.windows[0].use_https_scheme);
+        }
+        let injection = app.security.dangerous_disable_asset_csp_modification;
+        assert!(injection.can_modify("script-src") && injection.can_modify("style-src"));
+        let mut policy = HashMap::from(app.security.csp.unwrap());
+        for (directive, source) in [
+            ("default-src", "'none'"),
+            ("base-uri", "'self'"),
+            ("form-action", "'none'"),
+            ("frame-ancestors", "'none'"),
+            ("worker-src", "'none'"),
+            ("script-src", "'self'"),
+            ("style-src", "'self'"),
+            ("font-src", "'self'"),
+            ("img-src", "'self'"),
+            ("connect-src", ipc),
+        ] {
+            let sources = Vec::<String>::from(policy.remove(directive).unwrap());
+            assert_eq!(sources, [source], "{target} {directive}");
+        }
+        assert!(policy.is_empty(), "{target} extra directives: {policy:?}");
+    }
+}
+
 /// The names the dashboard calls commands by (`DESKTOP_COMMANDS`, `MENU_COMMANDS`) are the
 /// names Tauri registered them under: the app's own handler takes each one.
 #[test]

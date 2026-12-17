@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/angular'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DescriptionBlock, TextSegment } from '../../generated/activity'
+import { RuntimeEnvironmentService } from '../../services/backend/runtime-environment.service'
 import { MockBackendTransport, provideMockBackend } from '../../testing/activity-fixtures'
 import { MeetingDescriptionComponent } from './meeting-description.component'
 
@@ -29,12 +30,16 @@ const paragraph = (...segments: TextSegment[]): DescriptionBlock => ({
 })
 
 async function renderDescription(
-  blocks: readonly DescriptionBlock[]
+  blocks: readonly DescriptionBlock[],
+  desktop = false
 ): Promise<MockBackendTransport> {
   const backend = new MockBackendTransport()
   await render(MeetingDescriptionComponent, {
     inputs: { blocks },
-    providers: [provideMockBackend(backend)],
+    providers: [
+      provideMockBackend(backend),
+      { provide: RuntimeEnvironmentService, useValue: { isTauri: (): boolean => desktop } },
+    ],
   })
   return backend
 }
@@ -102,6 +107,53 @@ describe('MeetingDescriptionComponent', () => {
       ['Company Logo', 'Image']
     )
     expect(document.body.textContent).not.toContain('[')
+  })
+
+  it('only opens a desktop image on demand and never sets an image source', async () => {
+    const setSrc = vi.spyOn(HTMLImageElement.prototype, 'src', 'set')
+    const backend = await renderDescription(
+      [
+        { kind: 'image', src: 'HTTPS://example.org/map.png?v=2', alt: 'Map' },
+        { kind: 'image', src: 'https://example.org/photo.jpg' },
+        { kind: 'image', src: 'https://example.org/rule.png', alt: '' },
+        { kind: 'image', alt: 'Logo' },
+      ],
+      true
+    )
+
+    expect(setSrc).not.toHaveBeenCalled()
+    expect(document.body.querySelector('img, [src], [href], [target], [rel]')).toBeNull()
+    expect(document.body.textContent).not.toContain('example.org')
+    expect(screen.getByText('Map')).toBeTruthy()
+    expect(screen.getByText('Image')).toBeTruthy()
+    expect(screen.getByText('Logo')).toBeTruthy()
+    const name = 'Open image in browser'
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+    expect(screen.getByRole('button', { name, description: 'Image' })).toBeTruthy()
+    expect(backend.openedUrls).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name, description: 'Map' }))
+    expect(backend.openedUrls).toEqual(['https://example.org/map.png?v=2'])
+  })
+
+  it.each([true, false])('keeps unsafe image sources inert (desktop %s)', async desktop => {
+    const sources = [
+      'http://example.org/photo.jpg',
+      'https://user@example.org/photo.jpg',
+      'https://:pass@example.org/photo.jpg',
+      'https:example.org/photo.jpg',
+      'https://',
+      'https://bad host/photo.jpg',
+      '//example.org/photo.jpg',
+      'javascript:alert(1)',
+    ]
+    const backend = await renderDescription(
+      sources.map(src => ({ kind: 'image', src, alt: 'Photo' })),
+      desktop
+    )
+
+    expect(screen.getAllByText('Photo')).toHaveLength(sources.length)
+    expect(document.body.querySelector('img, [src], [href], button')).toBeNull()
+    expect(backend.openedUrls).toEqual([])
   })
 
   it('names an image without alt text and keeps a decorative one silent', async () => {

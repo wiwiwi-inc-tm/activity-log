@@ -4,6 +4,7 @@ Apply [root rules](../AGENTS.md) and these rules together.
 
 ## Capabilities
 
+- Keep the [packaged content policy and native checks](README.md#desktop-content-security-policy) in sync with Tauri IPC and Angular. Use component stylesheets for static styles. Angular writes static host styles as inline attributes, which a style nonce cannot authorize.
 - The webview's capabilities grant no `shell:`, `opener:`, `updater:` or `process:` permission. Updates, notifications and window state are called from Rust only. One test checks every capability file for updater and process. The shell and opener test reads only `default.json`; extend it for a new capability file
 - The one notification permission is the page's `window.Notification` permission query; the page never notifies. Window state never saves visibility or decorations
 

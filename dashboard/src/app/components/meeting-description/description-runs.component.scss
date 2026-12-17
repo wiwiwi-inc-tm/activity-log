@@ -1,5 +1,9 @@
 @use '../dashboard-shared' as ui;
 
+:host {
+  display: contents;
+}
+
 .strong {
   font-weight: 600;
 }

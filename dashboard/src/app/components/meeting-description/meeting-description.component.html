@@ -25,10 +25,11 @@
         </ul>
       }
     } @else if (block.kind === 'image') {
-      @if (block.src && !failedImages().has($index)) {
+      @let src = imageSource(block.src);
+      @if (!isDesktop && src && !failedImages().has($index)) {
         <img
           class="block image"
-          [src]="block.src"
+          [src]="src"
           [alt]="block.alt ?? 'Image'"
           loading="lazy"
           decoding="async"
@@ -37,9 +38,20 @@
           (error)="imageFailed($index)"
         />
       } @else if (block.alt !== '') {
+        @let altId = id + '-alt-' + $index;
         <p class="block image-placeholder">
           <mat-icon aria-hidden="true">image</mat-icon>
-          <span>{{ block.alt ?? 'Image' }}</span>
+          <span [id]="altId">{{ block.alt ?? 'Image' }}</span>
+          @if (isDesktop && src) {
+            <button
+              type="button"
+              class="open-image"
+              [attr.aria-describedby]="altId"
+              [appExternalLink]="src"
+            >
+              Open image in browser
+            </button>
+          }
         </p>
       }
     } @else {

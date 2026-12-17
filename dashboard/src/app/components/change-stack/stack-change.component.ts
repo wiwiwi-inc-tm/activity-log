@@ -12,7 +12,6 @@ import { ExternalLinkDirective } from '../external-link/external-link.directive'
 @Component({
   selector: 'app-stack-change',
   imports: [ExternalLinkDirective, NgTemplateOutlet],
-  host: { style: 'display: contents' },
   template: `@let row = change();
     @let current = row.kind === 'current';
     @if (row.href; as href) {

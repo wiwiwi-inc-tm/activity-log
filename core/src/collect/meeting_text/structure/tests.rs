@@ -327,6 +327,32 @@ fn keeps_an_image_source_as_written_and_only_absolute_https() {
 }
 
 #[test]
+fn rejects_image_credentials_without_turning_bracketed_images_into_links() {
+    assert_eq!(
+        html(
+            r#"<img src="https://user@example.org/a.png" alt="A">
+<img src="https://:pass@example.org/b" alt="B">
+<img src="HTTPS://example.org/c?to=user@example.org" alt="C">"#
+        ),
+        [
+            image(None, Some("A")),
+            image(None, Some("B")),
+            image(Some("https://example.org/c?to=user@example.org"), Some("C")),
+        ]
+    );
+    assert_eq!(
+        plain("[HTTPS://user:pass@example.org/a.JPG?v=2]\n[https://example.org/agenda]"),
+        [
+            image(None, None),
+            paragraph(vec![TextSegment::link(
+                "https://example.org/agenda",
+                "https://example.org/agenda"
+            )]),
+        ]
+    );
+}
+
+#[test]
 fn an_image_in_a_list_comes_after_it() {
     assert_eq!(
         html(

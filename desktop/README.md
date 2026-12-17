@@ -98,6 +98,20 @@ Keep real activity and credentials out of evidence.
 - **Windows.** In a [Windows test environment](../docs/testing-windows-on-mac.md), check classic Outlook stopped and running, compare System events with Event Viewer and confirm a known WSL commit. Check a fresh per-user installation, update in place with settings and cached activity retained, downgrade refusal, then uninstall with and without data removal on separate disposable installs.
 - **Linux.** Check the AppImage replacement and restart. For DEB and RPM, verify the elevation warning, cancellation and retry on an isolated machine. If all prompts fail, look for the failure in General and Logs and confirm the offer remains available.
 
+### Desktop content security policy
+
+Tauri serves the packaged dashboard with a default-deny Content Security Policy (CSP). It permits bundled scripts, styles, fonts and images, and limits connections to Tauri IPC. Tauri hashes the inline startup scripts and replaces the `ngCspNonce` placeholder on `app-root` so Angular can add component styles.
+
+Desktop development loads Angular's `devUrl` without the packaged policy. The same [meeting image rules](../dashboard/README.md#filtering-source-chips-and-entry-details) apply in both modes.
+
+Before shipping a policy or transport change, test the exact candidate packages offline with isolated profiles and synthetic data on Linux WebKitGTK, macOS WKWebView and Windows WebView2. Record the effective response policy and console output from startup through reload on each platform.
+
+- Check that the hashes cover both inline scripts, each Angular `<style>` element has a permitted nonce, and the root nonce changes on reload. Verify the splash, themes, overlays, icons, fonts, keyboard navigation and deep links.
+- Exercise settings, export, events and updater state. Confirm IPC requests use `ipc://localhost` on Linux and macOS and `http://ipc.localhost` on Windows. Reject any `IPC custom protocol failed` warning. Tauri can retry via `postMessage` and make a blocked command appear to work.
+- Verify that an unauthorized connection, script and frame are blocked. Only these deliberate probes may cause CSP violations. Check that viewing a meeting makes no remote image request and that only explicit activation hands an eligible URL to the browser. Repeat the image check and verify hot reload in desktop development.
+
+Block shipment if evidence is missing, a check fails or an exception is unexplained. Keep the last verified build until the fix passes on all three platforms.
+
 ## Native integration
 
 The [Tauri shell](src/lib.rs) registers the [Rust commands](../core/src/ipc/) used by the dashboard.
