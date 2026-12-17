@@ -133,6 +133,26 @@ no OS store. Only the dedicated [real-store tests](core/tests/real_secret_store.
 (`ACTIVITY_LOG_TEST_KEYCHAIN`). Windows and Linux require a CI runner with `CI=true` and
 `ACTIVITY_LOG_REAL_STORE_TESTS=1`. Follow the [store rules](core/AGENTS.md#secrets-vault).
 
+### Routine dependency updates
+
+Before activating [Renovate](renovate.json), confirm that Dependabot owns alerts and security updates, review open security fixes, and authorize repository access and the Dependency Dashboard issue separately. Check that the host can refresh all three locks, including Nix. Pause routine updates if they overlap security work. Keep security fixes enabled.
+
+Renovate groups routine Cargo, pnpm (including the catalog) and Actions changes separately on Mondays UTC. Majors and breaking pre-1.0 changes stay separate. Dashboard requests can bypass the schedule.
+
+Require human review and green CI on the final commit. For changes to any Cargo manifest or `Cargo.lock`, also run `windows.yml` and `macos.yml` manually on the reviewed branch. Require both runs to pass on the final commit before merge. Repeat after any branch refresh.
+
+Preserve exact pins, check the corresponding workspace lock and reject unexplained transitive changes. Stop on a moved action tag and verify its provenance independently. Maintain Node 24, pnpm 10, git-cliff, runner images and action inputs by hand.
+
+Coordinate `tauri`, `tauri-build`, `tauri-plugin-*`, `webview2-com` and `@tauri-apps/*` updates by hand. The Tauri CLI checks that the Rust `tauri` crate and JavaScript `@tauri-apps/api` resolve to the same major and minor versions. Review the manifests, pnpm catalog, `Cargo.lock` and `pnpm-lock.yaml` together.
+
+Other updates can still move transitive dependencies. Hold any such Tauri changes for the same review. Upgrade the Tauri CLI with its NSIS template and [signer pins](RELEASING.md#update-signing) under separate provenance review.
+
+Approve Rust and Nix branches explicitly in the Dependency Dashboard. For either change, record the final commit and locked rust-overlay revision. Run `nix develop --no-update-lock-file .` and `nix develop --no-update-lock-file .#windows`.
+
+Record both shells' `rustc -Vv`, Cargo, rustfmt and Clippy results. Check the exact Rust pin and compare with CI as above. Record a passing `pnpm win:check` for `x86_64-pc-windows-msvc` in the Windows shell. Hold Rust until the locked overlay supplies it. Repeat after any branch refresh.
+
+Review `aes-siv`, `aes`, `cmac` and `ctr` together by hand. For Cargo manifest or lock changes, inspect `cargo tree --locked -p core -e normal -f '{p} {f}'` on each supported target. Confirm the production `aes-siv` edges resolve to the exact direct pins and all four resolved crates have `zeroize`. Reject splits in this chain. Unrelated duplicate transitive dependencies do not establish a split.
+
 ### Chromium for layout tests
 
 Run these commands from the repository root after `pnpm install`. Repeat the browser installation when Playwright changes its Chromium version.
