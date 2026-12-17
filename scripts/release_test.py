@@ -156,6 +156,16 @@ class AssetsTest(unittest.TestCase):
     PREFIX = "https://github.com/example/project/releases/download/v1.2.3/"
 
     def setUp(self):
+        def metadata(command, **_):
+            if command[0] == "rpm":
+                return "activity-log 1.2.3 1 x86_64"
+            return {"Package": "activity-log", "Version": "1.2.3", "Architecture": "amd64"}[command[-1]]
+
+        self.enterContext(patch("release_assets.subprocess.check_output", side_effect=metadata))
+        self.signatures = {name: base64.b64encode(name.encode()).decode() for name in self.FILES.values()}
+
+    def write_bundles(self, *, version="1.2.3", identifier="com.activitylog.desktop", cpu=0x0100000C,
+                      mode=0o755, extra=(), archive_format=tarfile.DEFAULT_FORMAT):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.bundles = root / "desktop-builds"
         self.bundles.mkdir()
@@ -174,25 +184,45 @@ class AssetsTest(unittest.TestCase):
             path.write_bytes(data)
         (self.bundles / "macos").mkdir()
 
-        def metadata(command, **_):
-            if command[0] == "rpm":
-                return "activity-log 1.2.3 1 x86_64"
-            return {"Package": "activity-log", "Version": "1.2.3", "Architecture": "amd64"}[command[-1]]
-
-        self.enterContext(patch("release_assets.subprocess.check_output", side_effect=metadata))
-        self.signatures = {name: base64.b64encode(name.encode()).decode() for name in self.FILES.values()}
-
-    def app_archive(self, *, version="1.2.3", identifier="com.activitylog.desktop", cpu=0x0100000C):
         plist = plistlib.dumps({
             "CFBundleShortVersionString": version,
             "CFBundleIdentifier": identifier,
             "CFBundleExecutable": "activity-log",
         })
-        with tarfile.open(self.bundles / "macos/Activity Log.app.tar.gz", "w:gz") as archive:
-            for path, data in (("Info.plist", plist), ("MacOS/activity-log", struct.pack("<II", 0xFEEDFACF, cpu))):
+        app = self.bundles / "macos/Activity Log.app.tar.gz"
+        with tarfile.open(app, "w:gz", format=archive_format) as archive:
+            for member in extra:
+                archive.addfile(member)
+            for path, data, permissions in (
+                ("Info.plist", plist, 0o644),
+                ("MacOS/activity-log", struct.pack("<II", 0xFEEDFACF, cpu), mode),
+            ):
                 member = tarfile.TarInfo(f"Activity Log.app/Contents/{path}")
+                member.mode = permissions
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
+
+    @staticmethod
+    def directory(name, mode=0o755):
+        member = tarfile.TarInfo(name)
+        member.type = tarfile.DIRTYPE
+        member.mode = mode
+        return member
+
+    def assert_rejected(self, reason=None, **fields):
+        self.write_bundles(**fields)
+
+        def contents():
+            return {p: p.read_bytes() for p in self.bundles.rglob("*") if p.is_file()}
+
+        before = contents()
+        self.assertEqual(len(before), 6)
+        with self.assertRaises(SystemExit) as failure:
+            release_assets.stage(self.bundles, self.staged, "1.2.3")
+        self.assertFalse(self.staged.exists())
+        self.assertEqual(contents(), before)
+        if reason is not None:
+            self.assertRegex(str(failure.exception), reason)
 
     def test_bad_app_bundle_is_refused_before_any_assets_move(self):
         for field, reason in (
@@ -200,14 +230,42 @@ class AssetsTest(unittest.TestCase):
             ({"identifier": "org.example.app"}, "CFBundleIdentifier"),
             ({"cpu": 0x01000007}, "thin arm64 Mach-O"),
         ):
-            with self.subTest(field=field), self.assertRaisesRegex(SystemExit, reason):
-                self.app_archive(**field)
-                release_assets.stage(self.bundles, self.staged, "1.2.3")
-            self.assertFalse(self.staged.exists())
-            self.assertEqual(sum(f.is_file() for f in self.bundles.rglob("*")), 6)
+            with self.subTest(field=field):
+                self.assert_rejected(reason, **field)
+
+    def test_owner_must_be_able_to_reach_and_execute_the_app_binary(self):
+        for mode in (0o644, 0o655):
+            with self.subTest(mode=oct(mode)):
+                self.assert_rejected(mode=mode)
+        for name in ("Activity Log.app", "Activity Log.app/Contents", "Activity Log.app/Contents/MacOS"):
+            with self.subTest(directory=name):
+                self.assert_rejected(extra=[self.directory(name, 0o655)])
+
+    def test_ambiguous_app_paths_are_refused(self):
+        root = "Activity Log.app/Contents/"
+        for path in ("Resources//icon", "Resources/./icon", "Resources/../icon", "Info.plist"):
+            with self.subTest(path=path):
+                self.assert_rejected(extra=[tarfile.TarInfo(root + path)])
+        for paths in (("A", "A-b", "A/sub/file"), ("A/sub/file", "A-b", "A")):
+            with self.subTest(paths=paths):
+                self.assert_rejected(extra=[tarfile.TarInfo(root + path) for path in paths])
+
+    def test_gnu_long_directories_allow_trailing_slashes_but_not_duplicates(self):
+        name = "Activity Log.app/Contents/Resources/" + "a" * 100
+        self.assert_rejected(
+            archive_format=tarfile.GNU_FORMAT,
+            extra=[self.directory(name + "/"), self.directory(name + "//")],
+        )
+        self.write_bundles(mode=0o700, archive_format=tarfile.GNU_FORMAT, extra=[
+            self.directory("Activity Log.app/Contents/MacOS/", 0o700),
+            self.directory(name + "//"),
+        ])
+        original = (self.bundles / "macos/Activity Log.app.tar.gz").read_bytes()
+        release_assets.stage(self.bundles, self.staged, "1.2.3")
+        self.assertEqual((self.staged / self.FILES["darwin-aarch64-app"]).read_bytes(), original)
 
     def test_other_bundles_still_require_the_tag_version_in_the_filename(self):
-        self.app_archive()
+        self.write_bundles()
         bundle = self.bundles / "rpm/Activity Log-1.2.3-1.x86_64.rpm"
         bundle.rename(bundle.with_name("Activity Log-1.2.2-1.x86_64.rpm"))
         with self.assertRaises(SystemExit):
@@ -215,7 +273,7 @@ class AssetsTest(unittest.TestCase):
         self.assertFalse(self.staged.exists())
 
     def test_stages_exactly_six_platform_files(self):
-        self.app_archive()
+        self.write_bundles()
         release_assets.stage(self.bundles, self.staged, "1.2.3")
         self.assertEqual(
             {path.name for path in self.staged.iterdir()},
@@ -223,7 +281,7 @@ class AssetsTest(unittest.TestCase):
         )
 
     def test_refuses_wrong_magic_or_package_metadata(self):
-        self.app_archive()
+        self.write_bundles()
         nsis, = self.bundles.rglob("*.exe")
         nsis.write_bytes(b"bad")
         with self.assertRaises(SystemExit):

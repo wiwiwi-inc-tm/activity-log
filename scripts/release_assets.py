@@ -2,10 +2,12 @@
 
 import base64
 import hashlib
+from itertools import pairwise
 import json
 from pathlib import Path
 import plistlib
 import re
+import stat
 import struct
 import subprocess
 import tarfile
@@ -71,13 +73,21 @@ def check_app_archive(path, version):
         for member in archive:
             total += member.size
             require(total <= 2**31 and len(members) < 20000, "Oversized app bundle")
+            name = member.name.rstrip("/") if member.isdir() else member.name
+            parts = name.split("/")
             require(
-                member.name not in members and (member.isfile() or member.isdir())
-                and (member.name == bundle or member.name.startswith(bundle + "/"))
-                and ".." not in member.name.split("/"),
+                name not in members and (member.isfile() or member.isdir())
+                and parts[0] == bundle and all(part not in ("", ".", "..") for part in parts),
                 "Unexpected app bundle member",
             )
-            members[member.name] = member
+            members[name] = member
+
+        # Sorting with the separator puts a parent directly before its first descendant.
+        for name, following in pairwise(sorted(members, key=lambda name: name + "/")):
+            require(
+                members[name].isdir() or not following.startswith(name + "/"),
+                "App bundle file used as a directory",
+            )
 
         def read_member(name, size):
             member = members[f"{bundle}/Contents/{name}"]
@@ -101,6 +111,11 @@ def check_app_archive(path, version):
         # Little-endian, thin MH_MAGIC_64 and CPU_TYPE_ARM64.
         if header != struct.pack("<II", 0xFEEDFACF, 0x0100000C):
             raise SystemExit(f"{path.name}: expected a thin arm64 Mach-O executable")
+
+        macos = f"{bundle}/Contents/MacOS"
+        for name in (bundle, f"{bundle}/Contents", macos, f"{macos}/{executable}"):
+            if name in members:
+                require(members[name].mode & stat.S_IXUSR, f"{path.name}: missing owner execute bit on {name}")
 
 
 def check_bundle(path, version):
