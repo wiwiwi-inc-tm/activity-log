@@ -24,7 +24,10 @@ use std::{collections::BTreeMap, future::Future, sync::Arc};
 
 use aggregator::make_ids_unique;
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
-use model::{ActivityEntry, CollectOptions, CollectedActivity, ConnectionId, Source};
+use model::{
+    ActivityEntry, CollectMode, CollectOptions, CollectedActivity, CollectedBatch, ConnectionId,
+    Source,
+};
 use provider::{
     ProviderRuntime,
     provider_adapter::{CollectionState, ConnectionEntries, ProviderAdapter},
@@ -93,6 +96,7 @@ where
             (
                 id,
                 Plan::Collect {
+                    mode: CollectMode::Normal,
                     check,
                     carried: None,
                 },
@@ -102,8 +106,8 @@ where
 }
 
 enum Step {
-    Checked(usize, Result<Box<Checked>, Superseded>),
-    Collected(usize, Result<Vec<ActivityEntry>, CollectFailure>),
+    Checked(usize, CollectMode, Result<Box<Checked>, Superseded>),
+    Collected(usize, Result<CollectedBatch, CollectFailure>),
 }
 
 /// Where one connection stands in a collection.
@@ -113,11 +117,11 @@ enum Slot {
     /// Its startup check found it unusable, or was replaced.
     Skipped,
     /// Collected under this key, as the source gave them; what shows is its kind's `finished`.
-    Done(CollectionKey, Vec<ActivityEntry>),
+    Done(CollectionKey, CollectedBatch),
     Failed {
         key: CollectionKey,
         failure: CollectFailure,
-        carried: Option<Arc<[ActivityEntry]>>,
+        carried: Option<Arc<CollectedBatch>>,
     },
     /// Not collected: what an earlier collection found stays.
     Kept(Outcome),
@@ -154,11 +158,15 @@ pub async fn collect_planned(
     let mut steps = FuturesUnordered::<BoxFuture<'static, Step>>::new();
     for (index, plan) in plans.into_iter().enumerate() {
         match plan {
-            Plan::Collect { check, carried } => {
+            Plan::Collect {
+                mode,
+                check,
+                carried,
+            } => {
                 slots.push(Slot::Pending(carried));
                 steps.push(
                     check
-                        .map(move |checked| Step::Checked(index, checked.map(Box::new)))
+                        .map(move |checked| Step::Checked(index, mode, checked.map(Box::new)))
                         .boxed(),
                 );
             }
@@ -169,7 +177,7 @@ pub async fn collect_planned(
 
     while let Some(step) = steps.next().await {
         let index = match step {
-            Step::Checked(index, Ok(checked)) if checked.runtime.usable() => {
+            Step::Checked(index, mode, Ok(checked)) if checked.runtime.usable() => {
                 let Checked { runtime, key } = *checked;
                 keys[index] = key;
                 // Collectors can assume they are called only for supported and configured
@@ -181,15 +189,17 @@ pub async fn collect_planned(
                         state: runtime.adapter().collection_state(),
                         finished: Vec::new(),
                     });
-                steps.push(collect_connection(index, runtime, options, kind.state.clone()).boxed());
+                steps.push(
+                    collect_connection(index, runtime, options, mode, kind.state.clone()).boxed(),
+                );
                 continue;
             }
-            Step::Checked(index, _) => {
+            Step::Checked(index, _, _) => {
                 slots[index] = Slot::Skipped;
                 index
             }
-            Step::Collected(index, Ok(entries)) => {
-                slots[index] = Slot::Done(keys[index], entries);
+            Step::Collected(index, Ok(batch)) => {
+                slots[index] = Slot::Done(keys[index], batch);
                 index
             }
             Step::Collected(index, Err(failure)) => {
@@ -198,7 +208,7 @@ pub async fn collect_planned(
                     Slot::Pending(Some(stored))
                         if stored.key == key && failure.keeps_carried_entries() =>
                     {
-                        Some(stored.entries.clone())
+                        Some(stored.batch.clone())
                     }
                     _ => None,
                 };
@@ -222,20 +232,24 @@ async fn collect_connection(
     index: usize,
     runtime: ProviderRuntime,
     options: CollectOptions,
+    mode: CollectMode,
     state: Option<CollectionState>,
 ) -> Step {
     let started = std::time::Instant::now();
-    let result = match tokio::time::timeout(COLLECT_TIMEOUT, runtime.collect(options, state)).await
-    {
-        Ok(Ok(entries)) => Ok(entries),
-        Ok(Err(err)) => Err(CollectFailure::of(&err)),
-        Err(_) => Err(CollectFailure::timed_out(COLLECT_TIMEOUT)),
-    };
+    let result =
+        match tokio::time::timeout(COLLECT_TIMEOUT, runtime.collect(options, mode, state)).await {
+            Ok(Ok(batch)) => Ok(batch),
+            Ok(Err(err)) => Err(CollectFailure::of(&err)),
+            Err(_) => Err(CollectFailure::timed_out(COLLECT_TIMEOUT)),
+        };
     let elapsed = started.elapsed().as_millis();
     match &result {
-        Ok(entries) => diagnostics::info(
+        _ if runtime.superseded() => {
+            diagnostics::info(runtime.id().to_string(), "Collection superseded")
+        }
+        Ok(batch) => diagnostics::info(
             runtime.id().to_string(),
-            format!("Collected {} entries in {elapsed} ms", entries.len()),
+            format!("Collected {} entries in {elapsed} ms", batch.entries.len()),
         ),
         Err(failure) => diagnostics::error(
             runtime.id().to_string(),
@@ -248,9 +262,9 @@ async fn collect_connection(
     // After the day cache and outside the collection's own timeout: what it adds is true now,
     // never cached, and a slow or failed lookup costs the connection none of its entries.
     let result = match result {
-        Ok(mut entries) => {
-            annotate(&runtime, &mut entries).await;
-            Ok(entries)
+        Ok(mut batch) => {
+            annotate(&runtime, &mut batch.entries).await;
+            Ok(batch)
         }
         Err(failure) => Err(failure),
     };
@@ -289,7 +303,7 @@ fn finish_kind(
     let complete = !of_kind().any(|(_, slot)| matches!(slot, Slot::Pending(_)));
     let done = of_kind()
         .filter_map(|(id, slot)| match slot {
-            Slot::Done(_, entries) => Some((id.clone(), entries.clone())),
+            Slot::Done(_, batch) => Some((id.clone(), batch.entries.clone())),
             _ => None,
         })
         .collect();
@@ -331,15 +345,18 @@ fn report(ids: &[ConnectionId], slots: &[Slot], kinds: &BTreeMap<Source, Kind>) 
                     carried: carried.clone(),
                 }),
                 Slot::Kept(outcome) => ReportSlot::Kept(outcome.clone()),
-                Slot::Done(key, _) => {
+                Slot::Done(key, batch) => {
                     let entries = kinds
                         .get(&id.source)
                         .and_then(|kind| kind.finished.iter().find(|(other, _)| other == id))
-                        .map(|(_, entries)| entries.as_slice())
+                        .map(|(_, entries)| entries.clone())
                         .unwrap_or_default();
                     ReportSlot::Settled(Outcome::Collected(Stored {
                         key: *key,
-                        entries: entries.into(),
+                        batch: Arc::new(CollectedBatch {
+                            entries,
+                            omissions: batch.omissions.clone(),
+                        }),
                     }))
                 }
             };

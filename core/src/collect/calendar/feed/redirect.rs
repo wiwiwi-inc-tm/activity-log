@@ -1,5 +1,6 @@
 use std::{error::Error, fmt};
 
+use crate::provider::backoff::Issued;
 use reqwest::redirect::Policy;
 
 /// A refused HTTPS downgrade. Keep only the original feed host for diagnostics.
@@ -34,7 +35,7 @@ impl fmt::Display for InsecureRedirect {
 
 impl Error for InsecureRedirect {}
 
-pub(super) fn policy(host: String) -> Policy {
+pub(super) fn policy(host: String, issued: Option<Issued>) -> Policy {
     Policy::custom(move |attempt| {
         if attempt.url().scheme() == "http"
             && attempt
@@ -43,6 +44,10 @@ pub(super) fn policy(host: String) -> Policy {
                 .is_some_and(|url| url.scheme() == "https")
         {
             attempt.error(InsecureRedirect { host: host.clone() })
+        } else if let Some(issued) = &issued
+            && let Err(refusal) = issued.admit()
+        {
+            attempt.error(refusal)
         } else {
             Policy::default().redirect(attempt)
         }

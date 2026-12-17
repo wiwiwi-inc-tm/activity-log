@@ -1146,7 +1146,13 @@ END:VEVENT
         end: Utc.with_ymd_and_hms(2026, 4, 1, 0, 0, 0).unwrap(),
     };
 
-    let entries = parse_events(&feed(&events), &all_time, Tz::UTC).unwrap();
+    let (entries, omissions) =
+        super::parse_events_until(&feed(&events), &all_time, Tz::UTC, &AtomicBool::new(false))
+            .unwrap();
+    assert_eq!(
+        omissions.0[&all_time.start.date_naive()],
+        [crate::model::IncompleteReason::SourceLimit].into()
+    );
 
     assert_eq!(
         entries.len(),
@@ -1170,7 +1176,13 @@ END:VEVENT
 "
         ));
     }
-    let entries = parse_events(&feed(&capped), &all_time, Tz::UTC).unwrap();
+    let (entries, omissions) =
+        super::parse_events_until(&feed(&capped), &all_time, Tz::UTC, &AtomicBool::new(false))
+            .unwrap();
+    assert_eq!(
+        omissions.0[&all_time.start.date_naive()],
+        [crate::model::IncompleteReason::SourceLimit].into()
+    );
     assert_eq!(
         entries.len(),
         200_000,
@@ -1376,16 +1388,22 @@ fn in_any_range(events: &str) -> Vec<(String, String, String)> {
     let berlin = Tz::from_str("Europe/Berlin").unwrap();
     let rows = |options: &CollectOptions| {
         // Exact ends: an entry has its length in whole minutes only.
-        let mut rows = super::entries_with_ends(&text, options, berlin, &AtomicBool::new(false))
-            .unwrap()
-            .into_iter()
-            .map(|(entry, end)| {
-                let start = chrono::DateTime::parse_from_rfc3339(entry.timestamp.as_str())
-                    .unwrap()
-                    .to_utc();
-                (start, end, entry.title.unwrap_or_default(), entry.id)
-            })
-            .collect::<Vec<_>>();
+        let mut rows = super::entries_with_ends(
+            &text,
+            options,
+            berlin,
+            &AtomicBool::new(false),
+            &mut Default::default(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|(entry, end)| {
+            let start = chrono::DateTime::parse_from_rfc3339(entry.timestamp.as_str())
+                .unwrap()
+                .to_utc();
+            (start, end, entry.title.unwrap_or_default(), entry.id)
+        })
+        .collect::<Vec<_>>();
         rows.sort();
         rows
     };

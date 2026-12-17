@@ -16,8 +16,8 @@ use crate::{
     },
     diagnostics,
     model::{
-        ActivityEntry, CollectOptions, ConnectionId, GitEntry, IdentityEvidence, ProviderProblem,
-        RemoteIdentity, Source, SupportedOs,
+        ActivityEntry, CollectMode, CollectOptions, CollectedBatch, ConnectionId, GitEntry,
+        IdentityEvidence, IncompleteReason, ProviderProblem, RemoteIdentity, Source, SupportedOs,
     },
     provider::{
         connection::{Connection, ConnectionLocation, ConnectionValues},
@@ -146,7 +146,7 @@ impl ProviderAdapter for TestProvider {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         Box::pin(async { unreachable!("collect is not exercised in provider runtime tests") })
     }
 }
@@ -365,7 +365,7 @@ impl ProviderAdapter for TypedTestProvider {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         Box::pin(async { unreachable!() })
     }
 }
@@ -831,6 +831,8 @@ static CACHED_KEYS: &[ProviderConfigKey] = &[
     ProviderConfigKey::required("TOKEN", ProviderConfigValueType::Password),
 ];
 
+type FetchLog = std::sync::Mutex<Vec<(CollectOptions, bool)>>;
+
 /// A remote kind with the day cache, whose check names `identity` and whose collect counts
 /// its calls.
 struct CachedTestProvider {
@@ -875,8 +877,13 @@ impl ProviderAdapter for CachedTestProvider {
         &self,
         options: CollectOptions,
         context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
         assert_eq!(context.identity(), &self.identity);
+        if let Some(log) = context.collection_state::<FetchLog>() {
+            log.lock()
+                .unwrap()
+                .push((options, context.fetches_recent_days().unwrap()));
+        }
         self.fetches.fetch_add(1, Ordering::SeqCst);
         // One entry three days into the span, as a collector makes it: not yet stamped.
         let entry = ActivityEntry::System(crate::model::SystemEntry {
@@ -887,7 +894,11 @@ impl ProviderAdapter for CachedTestProvider {
             timestamp: (options.start + chrono::Duration::days(3)).into(),
             label: "Unlocked".to_string(),
         });
-        Box::pin(async move { Ok(vec![entry]) })
+        let mut batch = CollectedBatch::from(vec![entry]);
+        batch
+            .omissions
+            .record_day(options.start.date_naive(), IncompleteReason::SourceLimit);
+        Box::pin(async move { Ok(batch) })
     }
 
     fn annotate<'a>(
@@ -940,6 +951,95 @@ async fn cached_runtime(
     (runtime, fetches)
 }
 
+#[tokio::test]
+async fn each_chunk_receives_the_decision_for_all_days_being_fetched() {
+    let dir = tempdir().unwrap();
+    let (runtime, _) =
+        cached_runtime("wide", "https://jira.example", "token-1", verified("alice")).await;
+    let log = Arc::new(FetchLog::default());
+    let start = chrono::Utc::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_utc();
+    let range = |first, end| CollectOptions {
+        start: start + chrono::TimeDelta::days(first),
+        end: start + chrono::TimeDelta::days(end),
+    };
+    runtime
+        .collect_in(
+            dir.path(),
+            range(-1, 94),
+            CollectMode::Normal,
+            Some(log.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [(range(2, 94), true), (range(-1, 2), true)]
+    );
+
+    // Extend on both sides, keeping yesterday and today warm.
+    log.lock().unwrap().clear();
+    runtime
+        .collect_in(
+            dir.path(),
+            range(-7, 95),
+            CollectMode::Normal,
+            Some(log.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [(range(94, 95), false), (range(-7, -1), false)]
+    );
+}
+
+#[tokio::test]
+async fn an_uncached_collection_prepares_the_original_instants() {
+    let dir = tempdir().unwrap();
+    let (runtime, _) = cached_runtime(
+        "direct",
+        "https://jira.example",
+        "token-1",
+        IdentityEvidence::None,
+    )
+    .await;
+    let log = Arc::new(FetchLog::default());
+    let request = last_week();
+    runtime
+        .collect_in(dir.path(), request, CollectMode::Normal, Some(log.clone()))
+        .await
+        .unwrap();
+    assert_eq!(*log.lock().unwrap(), [(request, true)]);
+    assert!(file_names(dir.path()).is_empty());
+}
+
+#[test]
+fn the_recent_day_window_uses_utc_midnight_and_an_exclusive_end() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+    let day = chrono::TimeDelta::days(1);
+    let tick = chrono::TimeDelta::nanoseconds(1);
+    let start = today.and_hms_opt(0, 0, 0).unwrap().and_utc();
+    for (from, to, expected) in [
+        (start - day - tick, start - day, false),
+        (start - day - tick, start - day + tick, true),
+        (start - day, start, true),
+        (start, start + day, true),
+        (start + day, start + day + tick, false),
+    ] {
+        let request = CollectOptions {
+            start: from,
+            end: to,
+        };
+        let prepare = ProviderContext::default().prepare_collection(None, request, today);
+        let context = prepare(&[request.utc_days()]);
+        assert_eq!(context.fetches_recent_days(), Some(expected), "{request:?}");
+    }
+}
+
 fn last_week() -> CollectOptions {
     let end = chrono::Utc::now();
     CollectOptions {
@@ -964,11 +1064,16 @@ async fn collectors_receive_the_startup_checks_identity_evidence() {
         let dir = tempdir().unwrap();
         let (runtime, fetches) =
             cached_runtime("work", "https://jira.example", "token-1", identity).await;
-        runtime
-            .collect_in(dir.path(), last_week(), None)
+        let request = last_week();
+        let batch = runtime
+            .collect_in(dir.path(), request, CollectMode::Normal, None)
             .await
             .unwrap();
         assert!(fetches.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            batch.omissions.0[&request.start.date_naive()],
+            [IncompleteReason::SourceLimit].into()
+        );
     }
 }
 
@@ -1054,7 +1159,7 @@ async fn two_tokens_of_one_principal_share_a_cache_file_and_two_principals_do_no
     ] {
         let (runtime, _) = cached_runtime("default", url, token, identity).await;
         runtime
-            .collect_in(dir.path(), last_week(), None)
+            .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
             .await
             .unwrap();
     }
@@ -1068,7 +1173,7 @@ async fn two_tokens_of_one_principal_share_a_cache_file_and_two_principals_do_no
     // The second token of alice found her days and fetched nothing.
     let (again, fetches) = cached_runtime("default", url, "token-2", verified("alice")).await;
     again
-        .collect_in(dir.path(), last_week(), None)
+        .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
         .await
         .unwrap();
     assert_eq!(fetches.load(Ordering::SeqCst), 0);
@@ -1083,9 +1188,10 @@ async fn entries_are_stamped_before_the_cache_stores_them() {
         cached_runtime("work", "https://jira.example", "token-1", verified("alice")).await;
 
     let entries = runtime
-        .collect_in(dir.path(), last_week(), None)
+        .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
         .await
-        .unwrap();
+        .unwrap()
+        .entries;
 
     assert!(!entries.is_empty());
     assert!(
@@ -1120,11 +1226,11 @@ async fn uncached_connections_touch_no_file_and_log_no_credential() {
         let (runtime, fetches) = cached_runtime(name, url, "token-1", identity).await;
 
         runtime
-            .collect_in(dir.path(), last_week(), None)
+            .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
             .await
             .unwrap();
         runtime
-            .collect_in(dir.path(), last_week(), None)
+            .collect_in(dir.path(), last_week(), CollectMode::Normal, None)
             .await
             .unwrap();
 
@@ -1260,7 +1366,7 @@ fn record_email(collection: &GitCollection, email: &str) {
             email: Some(email.to_string()),
             entries: Vec::new(),
         }],
-        identities: Vec::new(),
+        ..RepoCommits::default()
     });
 }
 
@@ -1689,8 +1795,8 @@ impl ProviderAdapter for OpenedTokenCheck {
         &self,
         _options: CollectOptions,
         _context: ProviderContext,
-    ) -> BoxFuture<'_, anyhow::Result<Vec<ActivityEntry>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    ) -> BoxFuture<'_, anyhow::Result<CollectedBatch>> {
+        Box::pin(async { Ok(CollectedBatch::default()) })
     }
 }
 

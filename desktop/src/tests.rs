@@ -5,9 +5,10 @@ use activity_log_core::{
     menu::{INSTALL_MENU_COMMAND, UPDATE_MENU_COMMAND},
     model::{BackendError, BackendErrorKind},
 };
+use serde_json::{Value, json};
 use tauri::{
     Manager,
-    ipc::{CallbackFn, InvokeBody},
+    ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
     webview::InvokeRequest,
 };
@@ -30,20 +31,24 @@ pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<MockRuntime>) -> bool + Se
     app_commands!()
 }
 
-/// Asks `webview` to run `name` without arguments; the answer does not matter here.
-fn call(webview: &tauri::WebviewWindow<MockRuntime>, name: &str) {
-    let _ = get_ipc_response(
+/// Keep Tauri's argument errors intact alongside the commands' typed rejections.
+pub(crate) fn invoke_json(
+    webview: &tauri::WebviewWindow<MockRuntime>,
+    command: &str,
+    body: Value,
+) -> Result<InvokeResponseBody, Value> {
+    get_ipc_response(
         webview,
         InvokeRequest {
-            cmd: name.into(),
+            cmd: command.into(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
             url: webview.url().unwrap(),
-            body: InvokeBody::Json(serde_json::json!({})),
+            body: InvokeBody::Json(body),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
         },
-    );
+    )
 }
 
 #[test]
@@ -117,7 +122,7 @@ fn every_command_the_dashboard_names_is_registered() {
 
     for name in &names {
         // Without its arguments or state each command refuses; only whether it was taken counts.
-        call(&webview, name);
+        let _ = invoke_json(&webview, name, json!({}));
     }
 
     let taken = taken.lock().unwrap().clone();
@@ -130,8 +135,6 @@ fn every_command_the_dashboard_names_is_registered() {
 
 #[test]
 fn local_fix_ipc_refuses_an_unrecognized_target_as_an_invalid_request() {
-    use serde_json::json;
-
     let app = mock_builder()
         .manage(AppState::start(
             None,
@@ -144,20 +147,13 @@ fn local_fix_ipc_refuses_an_unrecognized_target_as_an_invalid_request() {
         tauri::WebviewWindowBuilder::<MockRuntime, _>::new(&app, "main", Default::default())
             .build()
             .unwrap();
-    let error = get_ipc_response(
+    let error = invoke_json(
         &window,
-        InvokeRequest {
-            cmd: "open_local_fix".into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: window.url().unwrap(),
-            body: InvokeBody::Json(json!({ "request": {
-                    "connection": { "source": "outlook", "name": "work" },
-                    "target": { "kind": "systemSettings", "pane": "fullDiskAccess" },
-                } })),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        },
+        "open_local_fix",
+        json!({ "request": {
+            "connection": { "source": "outlook", "name": "work" },
+            "target": { "kind": "systemSettings", "pane": "fullDiskAccess" },
+        } }),
     )
     .unwrap_err();
     let error: BackendError = serde_json::from_value(error).unwrap();
@@ -182,7 +178,7 @@ fn a_name_the_app_does_not_register_is_not_taken() {
         tauri::WebviewWindowBuilder::<MockRuntime, _>::new(&app, "main", Default::default())
             .build()
             .unwrap();
-    call(&webview, "get_runtime_stat");
+    let _ = invoke_json(&webview, "get_runtime_stat", json!({}));
     assert_eq!(*taken.lock().unwrap(), Some(false));
 }
 

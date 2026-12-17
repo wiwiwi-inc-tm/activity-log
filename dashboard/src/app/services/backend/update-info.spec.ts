@@ -20,6 +20,7 @@ const STATES: readonly UpdateState[] = [
   { state: 'ready', offer: { ...updateOffer, delivery: 'systemPackage' } },
   { state: 'installing', offer: updateOffer },
   { state: 'failed', failure: 'offline', offer: null },
+  { state: 'failed', failure: 'installUncertain', offer: null },
   { state: 'failed', failure: 'packageManagerRefused', offer: withNotes },
 ]
 
@@ -31,6 +32,12 @@ const offering = (offer: unknown): unknown => ({
 })
 
 describe('isUpdateInfo', () => {
+  it('rejects a retry offer while installer status is uncertain', () => {
+    expect(
+      isUpdateInfo(updateInfoOf({ state: 'failed', failure: 'installUncertain', offer: withNotes }))
+    ).toBe(false)
+  })
+
   it.each(STATES)('reads $state', state => {
     expect(isUpdateInfo(updateInfoOf(state, 7))).toBe(true)
   })

@@ -1,48 +1,48 @@
 <div class="source-detail">
   <app-source-health
     [info]="provider().info"
-    [rechecking]="rechecking()"
-    [failure]="recheckError()"
+    [rechecking]="editor.rechecking()"
+    [failure]="editor.recheckError()"
     (recheck)="recheck()"
   />
 
   <section class="config" aria-label="Connection settings">
-    @if (!isDesktop) {
+    @if (editor.screen() === 'web') {
       <p class="u-note">
         <mat-icon>desktop_windows</mat-icon>
         Authentication and provider-specific connection settings are editable only in the desktop
         app.
       </p>
-    } @else if (loadingConfig()) {
+    } @else if (editor.screen() === 'loading') {
       <div class="config-loading" role="status" aria-label="Loading provider settings">
         @for (row of [1, 2]; track row) {
           <span class="u-skeleton config-loading-label"></span>
           <span class="u-skeleton config-loading-field"></span>
         }
       </div>
-    } @else if (removedDraft()) {
+    } @else if (editor.screen() === 'removed') {
       <app-removed-source-draft
         [connection]="provider().info.connection"
         [label]="provider().info.label"
         (opened)="opened.emit($event)"
-        (discarded)="afterDiscard()"
+        (discarded)="removed.emit()"
       />
-    } @else if (!hasConnectionState() && configError()) {
+    } @else if (editor.screen() === 'failed') {
       <app-feedback tone="error" block>
-        {{ configError() }}
-        <button appButton feedbackAction (click)="reload()">Retry</button>
+        {{ editor.error() }}
+        <button appButton feedbackAction (click)="editor.recovery.reload()">Retry</button>
       </app-feedback>
     } @else {
       <form
         class="config-form"
-        [formRoot]="draftForm"
-        [attr.aria-busy]="savingConfig()"
-        (focusout)="checkDraft()"
+        [formRoot]="editor.form"
+        [attr.aria-busy]="editor.saving()"
+        (focusout)="editor.checkDraft()"
       >
-        @if (secretStoreLine(); as line) {
+        @if (editor.secretStoreLine(); as line) {
           <app-feedback [tone]="line.tone" block>{{ line.text }}</app-feedback>
         }
-        <fieldset class="config-fields" [disabled]="savingConfig()">
+        <fieldset class="config-fields" [disabled]="editor.saving()">
           <legend class="u-sr-only">Provider configuration fields</legend>
           <div class="config-field">
             <div class="config-field-head">
@@ -56,24 +56,31 @@
             </div>
             <div class="config-control-row">
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="config-control">
-                <input matInput [id]="labelFieldId()" [formField]="labelForm" autocomplete="off" />
+                <input
+                  matInput
+                  [id]="labelFieldId()"
+                  [formField]="editor.form.label"
+                  [attr.aria-invalid]="editor.labelError() ? true : null"
+                  [aria-describedby]="editor.labelError() ? labelFieldId() + '-error' : ''"
+                  autocomplete="off"
+                />
               </mat-form-field>
             </div>
-            @if (labelError(); as error) {
-              <p class="field-error" [id]="labelFieldId() + '-error'">
+            @if (editor.labelError(); as error) {
+              <p class="field-error" aria-live="polite" [id]="labelFieldId() + '-error'">
                 <mat-icon>error</mat-icon>
                 {{ error }}
               </p>
             }
           </div>
-          @if (configFields().length === 0) {
+          @if (editor.fields().length === 0) {
             <p class="u-note">
               <mat-icon>check</mat-icon>
               {{ provider().kindLabel }} needs no further settings.
             </p>
           }
-          @for (field of configFields(); track field.key) {
-            <div class="config-field" [class.has-error]="fieldError(field.key)">
+          @for (field of editor.fields(); track field.key) {
+            <div class="config-field" [class.has-error]="editor.fieldError(field.key)">
               <div class="config-field-head">
                 <label [id]="fieldId(field) + '-label'" [attr.for]="controlId(field)">{{
                   field.label
@@ -98,15 +105,22 @@
                   appAutoAnimate
                   role="group"
                   [attr.aria-labelledby]="fieldId(field) + '-label'"
+                  [attr.aria-describedby]="
+                    editor.fieldError(field.key) ? fieldId(field) + '-error' : null
+                  "
                 >
-                  @if (isListReset(field)) {
+                  @if (editor.isListReset(field)) {
                     <p class="config-list-note">The default applies after saving.</p>
                     <div class="config-list-actions">
-                      <button appButton variant="ghost" (click)="undoListReset(field)">Undo</button>
+                      <button appButton variant="ghost" (click)="editor.resetList(field, false)">
+                        Undo
+                      </button>
                     </div>
                   } @else {
-                    @for (item of listDrafts()[field.key]; track $index) {
-                      <div class="config-control-row">
+                    @for (item of editor.lists()[field.key]; track $index) {
+                      @let rowError = editor.listItemError(field.key, $index);
+                      @let errorId = fieldId(field) + '-error-' + $index;
+                      <div class="config-control-row" [class.has-error]="rowError">
                         <mat-form-field
                           appearance="outline"
                           subscriptSizing="dynamic"
@@ -115,9 +129,10 @@
                           <input
                             matInput
                             [id]="$first ? fieldId(field) : fieldId(field) + '-' + $index"
-                            [formField]="listForm[field.key][$index]"
+                            [formField]="editor.form.lists[field.key][$index]"
                             [attr.aria-label]="field.label + ' ' + ($index + 1)"
-                            [attr.aria-invalid]="listItemError(field.key, $index) ? true : null"
+                            [attr.aria-invalid]="rowError ? true : null"
+                            [aria-describedby]="rowError ? errorId : ''"
                             autocomplete="off"
                           />
                         </mat-form-field>
@@ -126,16 +141,22 @@
                           variant="danger-ghost"
                           icon="close"
                           [label]="'Remove ' + (item || 'empty row')"
-                          (click)="removeListItem(field, $index)"
+                          (click)="editor.removeListItem(field, $index)"
                         ></button>
                       </div>
+                      @if (rowError) {
+                        <p class="field-error" aria-live="polite" [id]="errorId">
+                          <mat-icon>error</mat-icon>
+                          {{ rowError }}
+                        </p>
+                      }
                     } @empty {
                       <p class="config-list-note">None</p>
                     }
                     <div class="config-list-actions">
-                      <button appButton icon="add" (click)="addListItem(field)">Add</button>
+                      <button appButton icon="add" (click)="editor.addListItem(field)">Add</button>
                       @if (field.isSet) {
-                        <button appButton variant="ghost" (click)="resetList(field)">
+                        <button appButton variant="ghost" (click)="editor.resetList(field, true)">
                           Use default
                         </button>
                       }
@@ -150,10 +171,12 @@
                       hideIcon
                       [id]="fieldId(field)"
                       [aria-labelledby]="fieldId(field) + '-label'"
-                      [aria-describedby]="fieldError(field.key) ? fieldId(field) + '-error' : ''"
-                      [checked]="switchOn(field)"
-                      [disabled]="savingConfig()"
-                      (change)="setSwitch(field, $event.checked)"
+                      [aria-describedby]="
+                        editor.fieldError(field.key) ? fieldId(field) + '-error' : ''
+                      "
+                      [checked]="editor.switchOn(field)"
+                      [disabled]="editor.saving()"
+                      (change)="editor.setSwitch(field, $event.checked)"
                     />
                   } @else {
                     <mat-form-field
@@ -166,14 +189,14 @@
                         [id]="fieldId(field)"
                         [type]="inputTypeFor(field)"
                         [placeholder]="placeholderFor(field)"
-                        [formField]="draftForm[field.key]"
-                        [attr.aria-invalid]="fieldError(field.key) ? true : null"
-                        [attr.aria-describedby]="
-                          fieldError(field.key) ? fieldId(field) + '-error' : null
+                        [formField]="editor.form.values[field.key]"
+                        [attr.aria-invalid]="editor.fieldError(field.key) ? true : null"
+                        [aria-describedby]="
+                          editor.fieldError(field.key) ? fieldId(field) + '-error' : ''
                         "
                         autocomplete="off"
                       />
-                      @if (isSecretFieldSet(field)) {
+                      @if (field.shape === 'secret' && editor.isSecretFieldSet(field)) {
                         <button
                           matSuffix
                           appButton
@@ -181,7 +204,7 @@
                           size="sm"
                           class="field-clear"
                           [attr.aria-label]="'Clear saved ' + field.label"
-                          (click)="clearSecret(field)"
+                          (click)="editor.clearSecret(field)"
                         >
                           Clear
                         </button>
@@ -191,13 +214,13 @@
                 </div>
               }
 
-              @if (fieldError(field.key); as error) {
-                <p class="field-error" [id]="fieldId(field) + '-error'">
+              @if (editor.fieldError(field.key); as error) {
+                <p class="field-error" aria-live="polite" [id]="fieldId(field) + '-error'">
                   <mat-icon>error</mat-icon>
                   {{ error }}
                 </p>
               }
-              @if (fieldFixAction(field); as action) {
+              @if (editor.recovery.fieldFixAction(field, editor.dirty()); as action) {
                 <app-provider-fix-action
                   [connection]="provider().info.connection"
                   [action]="{ kind: 'web', action }"
@@ -208,20 +231,20 @@
         </fieldset>
 
         <div class="config-feedback" appAutoAnimate>
-          @if (conflicted()) {
+          @if (editor.recovery.conflicted()) {
             <app-feedback tone="warn" block>
               {{
-                connectionIssue()?.message ??
+                editor.recovery.connectionIssue()?.message ??
                   'Another program changed this source while you were editing it. Your changes are kept; the fields it changed say what they hold now.'
               }}
-              @if (connectionIssue()?.problem !== 'removed') {
-                <button appButton type="button" feedbackAction (click)="keepMyChanges()">
+              @if (editor.recovery.connectionIssue()?.problem !== 'removed') {
+                <button appButton type="button" feedbackAction (click)="editor.keepMyChanges()">
                   Keep my changes
                 </button>
               }
             </app-feedback>
-          } @else if (configError() && !savingConfig()) {
-            <app-feedback tone="error" block>{{ configError() }}</app-feedback>
+          } @else if (editor.error() && !editor.saving()) {
+            <app-feedback tone="error" block>{{ editor.error() }}</app-feedback>
           }
         </div>
 
@@ -232,17 +255,17 @@
             variant="danger-ghost"
             icon="delete_outline"
             class="remove-btn"
-            [busy]="removing()"
-            [disabled]="removing() || savingConfig()"
+            [busy]="editor.removing()"
+            [disabled]="!editor.canRemove()"
             (click)="removeConnection()"
           >
-            {{ removing() ? 'Removing…' : 'Remove source' }}
+            {{ editor.removing() ? 'Removing…' : 'Remove source' }}
           </button>
           <button
             appButton
             variant="ghost"
-            [disabled]="!dirty() || savingConfig()"
-            (click)="discard()"
+            [disabled]="!editor.canDiscard()"
+            (click)="editor.discard()"
           >
             Discard
           </button>
@@ -251,10 +274,10 @@
             type="submit"
             variant="primary"
             class="save-config-btn"
-            [busy]="savingConfig()"
-            [disabled]="!canSave()"
+            [busy]="editor.saving()"
+            [disabled]="!editor.canSave()"
           >
-            {{ savingConfig() ? 'Saving…' : 'Save settings' }}
+            {{ editor.saving() ? 'Saving…' : 'Save settings' }}
           </button>
         </div>
       </form>

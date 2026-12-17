@@ -129,6 +129,52 @@ fn standard_output_holds_only_the_export() {
 }
 
 #[test]
+fn incomplete_activity_warns_once_on_stderr_and_stays_out_of_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let calendar = dir.path().join("calendar.ics");
+    let config = format!(
+        "[[calendar]]\nname = 'work'\nlabel = 'Work'\nics_url = {0:?}\n\
+         [[calendar]]\nname = 'team'\nlabel = 'Team'\nics_url = {0:?}\n",
+        calendar.display().to_string()
+    );
+    let feed = |event: &str| {
+        fs::write(&calendar, format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:meeting\r\n{event}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )).unwrap();
+    };
+    feed("SUMMARY:Missing start\r\n");
+    for destination in ["-", "export.json"] {
+        let output = collect(dir.path(), &config, &["--output", destination]);
+        let stderr = text(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(
+            stderr.matches("Activity may be incomplete").count(),
+            1,
+            "{stderr}"
+        );
+        let warning = stderr
+            .lines()
+            .find(|line| line.contains("Activity may be incomplete"))
+            .unwrap();
+        assert!(warning.contains("calendar/work") && warning.contains("calendar/team"));
+        assert!(!text(&output.stdout).contains("incomplete"));
+        let json = if destination == "-" {
+            output.stdout
+        } else {
+            fs::read(dir.path().join(destination)).unwrap()
+        };
+        let export: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert!(export["meta"].get("incomplete").is_none());
+        assert_eq!(export["entries"], serde_json::json!([]));
+    }
+
+    feed("DTSTART:20260302T100000Z\r\nDTEND:20260302T103000Z\r\n");
+    let complete = collect(dir.path(), &config, &["--output", "-"]);
+    assert!(complete.status.success(), "{}", text(&complete.stderr));
+    assert!(!text(&complete.stderr).contains("Activity may be incomplete"));
+}
+
+#[test]
 fn without_sources_standard_output_stays_empty() {
     let dir = tempfile::tempdir().unwrap();
     let output = collect(dir.path(), "", &["--output", "-"]);
@@ -196,15 +242,16 @@ fn listing_into_a_closed_pipe_ends_quietly() {
     }
 }
 
-/// `--help` and the README say the same about the exit status.
+/// `--help` and the CLI reference say the same about the exit status.
 #[test]
-fn the_readme_says_what_help_says_about_the_exit_status() {
+fn the_reference_says_what_help_says_about_the_exit_status() {
     let dir = tempfile::tempdir().unwrap();
     let help = text(&cli(dir.path()).arg("--help").output().unwrap().stdout);
-    let readme = include_str!("../../README.md");
+    let reference = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference.md"))
+        .expect("generate cli/reference.md with pnpm cli:reference:generate");
     let said = help
         .lines()
         .find(|line| line.starts_with("Exit status:"))
         .expect("--help states the exit status");
-    assert!(readme.contains(said), "{said}");
+    assert!(reference.contains(said), "{said}");
 }

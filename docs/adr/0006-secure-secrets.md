@@ -1,6 +1,6 @@
 # Secure secrets: sealed values in `config.toml`, one key in the OS store
 
-Tokens and secret links (`GITLAB_TOKEN`, `JIRA_TOKEN`, `CALENDAR_ICS_URL`) are no longer kept in `config.toml` as plain text. Each one stays in its table, but sealed: `token = { sealed = "v1:os:<kid>:<btag>:<base64url>" }`. One random 512-bit key, the only thing in the OS secure store, opens them all. This is the pattern of Chrome's "Safe Storage" and Electron's `safeStorage`.
+Store each token or secret link (`GITLAB_TOKEN`, `JIRA_TOKEN`, `CALENDAR_ICS_URL`) sealed in its own `config.toml` table, as in `token = { sealed = "v1:os:<kid>:<btag>:<base64url>" }`. One random 512-bit key opens them all. Only that key goes in the OS secure store. Chrome's "Safe Storage" and Electron's `safeStorage` use the same pattern.
 
 ## Why sealed values and one key
 

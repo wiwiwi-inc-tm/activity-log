@@ -1,3 +1,5 @@
 # Native desktop APIs for local providers
 
-Outlook and System stay local desktop providers owned by `core`, but their Windows and macOS integrations move from command-based shells and script runners to direct platform APIs. We are choosing this so `cli`, `api`, and `desktop` keep a shared provider model while the local providers stop depending on spawned commands, preserve their current product meaning, and normalize Outlook collection around default-calendar-only overlap filtering.
+Keep Outlook and System in `core` so the CLI, API and desktop app share the same behavior. On Windows and macOS, call platform APIs directly instead of starting shells and script runners.
+
+Keep both providers' existing purpose. For Outlook, collect only meetings on the default calendar that overlap the requested range.

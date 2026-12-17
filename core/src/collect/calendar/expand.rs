@@ -20,10 +20,11 @@ use chrono::{DateTime, Utc};
 use super::{
     BATCH,
     dates::{dates_of, duration_of, instant_of},
+    entry::is_shown,
     overrides::{apply_overrides, recurrence_id},
     prepare::series_key,
 };
-use crate::{diagnostics, platform::blocking::Stopped};
+use crate::{diagnostics, model::IncompleteReason, platform::blocking::Stopped};
 
 /// How many occurrences one recurring series may run through, those before the range and
 /// those it skips included; a series running longer is cut there with a warning, and the
@@ -59,6 +60,7 @@ pub(super) fn expand(
     floating_zone: Tz,
     resolver: &TzResolver<String>,
     cancelled: &AtomicBool,
+    reasons: &mut BTreeSet<IncompleteReason>,
 ) -> Result<Vec<Occurrence>> {
     let zones = calendar
         .components
@@ -99,7 +101,7 @@ pub(super) fn expand(
         if cancelled.load(Ordering::Relaxed) {
             bail!(Stopped);
         }
-        for event in expand_group(calendar, &zones, batch, floating_zone, 0) {
+        for event in expand_group(calendar, &zones, batch, floating_zone, 0, reasons) {
             let component = event.comp_id as usize;
             let start = event.start.to_utc();
             let end = match event.end {
@@ -120,11 +122,18 @@ pub(super) fn expand(
     }
 
     let mut remaining = MAX_OCCURRENCES;
-    for members in &recurring {
+    for (index, members) in recurring.iter().enumerate() {
         if cancelled.load(Ordering::Relaxed) {
             bail!(Stopped);
         }
         if remaining == 0 {
+            if recurring[index..]
+                .iter()
+                .flatten()
+                .any(|&i| is_shown(&calendar.components[i]))
+            {
+                reasons.insert(IncompleteReason::SourceLimit);
+            }
             diagnostics::warn(
                 "calendar",
                 format!(
@@ -134,10 +143,20 @@ pub(super) fn expand(
             break;
         }
         let share = remaining.min(MAX_SERIES_OCCURRENCES);
-        let (planned, attempted, cut) =
-            planned_occurrences(calendar, &zones, members, floating_zone, resolver, share);
+        let (planned, attempted, cut) = planned_occurrences(
+            calendar,
+            &zones,
+            members,
+            floating_zone,
+            resolver,
+            share,
+            reasons,
+        );
         remaining -= attempted;
         if cut {
+            if members.iter().any(|&i| is_shown(&calendar.components[i])) {
+                reasons.insert(IncompleteReason::SourceLimit);
+            }
             let uid = calendar.components[members[0]]
                 .uid()
                 .unwrap_or("(missing UID)");
@@ -164,6 +183,7 @@ fn planned_occurrences(
     floating_zone: Tz,
     resolver: &TzResolver<String>,
     share: usize,
+    reasons: &mut BTreeSet<IncompleteReason>,
 ) -> (Vec<Occurrence>, usize, bool) {
     let mut planned = Vec::new();
     let mut instants = BTreeSet::new();
@@ -198,6 +218,9 @@ fn planned_occurrences(
             let left = share - attempted;
             let expanded = probe.expand_dates(floating_zone, left + 1);
             for error in &expanded.errors {
+                if is_shown(component) {
+                    reasons.insert(IncompleteReason::Unreadable);
+                }
                 diagnostics::warn(
                     "calendar",
                     format!("Could not expand event UID {uid}: {}", error.error),
@@ -223,10 +246,15 @@ fn planned_occurrences(
         } else if component.property(&ICalendarProperty::Rrule).is_none() {
             match own_occurrence(component, index, resolver) {
                 Some(start) => own.push(start),
-                None => diagnostics::warn(
-                    "calendar",
-                    format!("Could not expand event UID {uid}: it has no start"),
-                ),
+                None => {
+                    if is_shown(component) {
+                        reasons.insert(IncompleteReason::Unreadable);
+                    }
+                    diagnostics::warn(
+                        "calendar",
+                        format!("Could not expand event UID {uid}: it has no start"),
+                    );
+                }
             }
         }
         // An extra date given as a period keeps its own end over the rule's for that start.
@@ -320,6 +348,7 @@ fn expand_group(
     members: &[usize],
     floating_zone: Tz,
     limit: usize,
+    reasons: &mut BTreeSet<IncompleteReason>,
 ) -> Vec<CalcardEvent> {
     let mut group = ICalendar {
         components: zone_components(calendar, zones, members),
@@ -332,9 +361,11 @@ fn expand_group(
     );
     let expanded = group.expand_dates(floating_zone, limit);
     for error in &expanded.errors {
-        let uid = group.components[error.comp_id as usize]
-            .uid()
-            .unwrap_or("(missing UID)");
+        let component = &group.components[error.comp_id as usize];
+        if is_shown(component) {
+            reasons.insert(IncompleteReason::Unreadable);
+        }
+        let uid = component.uid().unwrap_or("(missing UID)");
         diagnostics::warn(
             "calendar",
             format!("Could not expand event UID {uid}: {}", error.error),

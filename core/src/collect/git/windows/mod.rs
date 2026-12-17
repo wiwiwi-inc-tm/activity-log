@@ -7,10 +7,8 @@
 
 use chrono::{DateTime, Utc};
 
-#[cfg(target_os = "windows")]
-use super::RepoCommits;
-use super::{RepoHistory, UnreadableStashBase, WslTarget, warn_unreadable_refs};
-use crate::model::{CollectOptions, GitEntry, Timestamp};
+use super::{RepoCommits, RepoHistory, UnreadableStashBase, WslTarget, warn_unreadable_refs};
+use crate::model::{CollectOptions, GitEntry, IncompleteReason, Omissions, Timestamp};
 #[cfg(target_os = "windows")]
 use crate::{diagnostics, platform::run_wsl_script};
 
@@ -46,6 +44,7 @@ pub(crate) struct WslScan {
     /// The distribution's global `user.email`, an identity even where repositories lack one.
     pub global_email: Option<String>,
     pub repos: Vec<WslRepoReport>,
+    pub unreadable_history: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,14 +70,25 @@ pub(crate) fn collect_wsl(
             target.distro
         ),
     );
-    Ok(RepoCommits {
-        identities: scan.global_email.into_iter().collect(),
-        repos: scan
-            .repos
-            .into_iter()
-            .map(|repo| repo_history(&target.distro, repo, options))
-            .collect(),
-    })
+    Ok(scan.into_commits(&target.distro, options))
+}
+
+impl WslScan {
+    fn into_commits(self, distro: &str, options: &CollectOptions) -> RepoCommits {
+        let mut omissions = Omissions::default();
+        if self.unreadable_history {
+            omissions.record(options, IncompleteReason::Unreadable);
+        }
+        RepoCommits {
+            identities: self.global_email.into_iter().collect(),
+            repos: self
+                .repos
+                .into_iter()
+                .map(|repo| repo_history(distro, repo, options, &mut omissions))
+                .collect(),
+            omissions,
+        }
+    }
 }
 
 /// One reported repository, with the commits whose author time is in the range (`--since`
@@ -88,10 +98,12 @@ pub(crate) fn repo_history(
     distro: &str,
     repo: WslRepoReport,
     options: &CollectOptions,
+    omissions: &mut Omissions,
 ) -> RepoHistory {
     let name = repo_name(&repo.path).to_string();
     let label = format!("{distro}:{name}");
     if let Some(first) = repo.unreadable_bases.first() {
+        omissions.record(options, IncompleteReason::Unreadable);
         warn_unreadable_refs(&label, repo.unreadable_bases.len(), first);
     }
     // The script prints a commit twice when an old tip's history meets the rest.
@@ -100,7 +112,10 @@ pub(crate) fn repo_history(
         .commits
         .into_iter()
         .filter_map(|commit| {
-            let at = Timestamp::parse(commit.author_time).ok()?;
+            let Ok(at) = Timestamp::parse(commit.author_time) else {
+                omissions.record(options, IncompleteReason::Unreadable);
+                return None;
+            };
             (options.contains(at.utc()) && seen.insert(commit.hash.clone())).then(|| {
                 GitEntry::new(
                     name.clone(),
@@ -184,6 +199,10 @@ leads_to_stash() {{
   case $(git -C "$1" symbolic-ref -q "$2" 2>/dev/null) in refs/stash|refs/stash/*) return 0 ;; esac
   return 1
 }}
+report_unreadable_history() {{
+  printf '\036U\n'
+  return "$1"
+}}
 seen=' '
 {{ if [ -z "$since" ]; then repos; else repos | sort -u; fi; }} | while IFS= read -r repo; do
   [ -n "$repo" ] && [ -e "$repo/.git" ] || continue
@@ -217,16 +236,16 @@ seen=' '
     aliases="$aliases --exclude=HEAD"
     head=
   fi
-  git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' $aliases --all $bases --since="$since" --format="$format" 2>/dev/null
+  git -C "$repo" log --exclude=refs/stash --exclude='refs/stash/*' $aliases --all $bases --since="$since" --format="$format" 2>/dev/null || report_unreadable_history "$?"
   # `--since` leaves out a tip recorded before it, and what is behind it: such a tip is read
   # with its parents' history.
   {{ git -C "$repo" for-each-ref --format='%(objectname) %(committerdate:unix) %(refname)' refs/heads refs/remotes refs/tags 2>/dev/null; [ -z "$head" ] || git -C "$repo" log -1 --format='%H %ct' HEAD 2>/dev/null; for base in $bases; do git -C "$repo" log -1 --format='%H %ct' "$base" 2>/dev/null; done; }} |
   while read -r tip date name; do
     case "$aliases " in *" --exclude=$name "*) continue ;; esac
     [ -n "$date" ] && [ "$date" -lt "$since_unix" ] || continue
-    git -C "$repo" log -1 --format="$format" "$tip" 2>/dev/null
+    git -C "$repo" log -1 --format="$format" "$tip" 2>/dev/null || report_unreadable_history "$?"
     parents=$(git -C "$repo" rev-parse "$tip^@" 2>/dev/null)
-    [ -z "$parents" ] || git -C "$repo" log --since="$since" --format="$format" $parents 2>/dev/null
+    [ -z "$parents" ] || git -C "$repo" log --since="$since" --format="$format" $parents 2>/dev/null || report_unreadable_history "$?"
   done
 done
 "#,
@@ -246,6 +265,7 @@ pub(crate) fn parse_output(stdout: &str) -> WslOutput {
         let mut fields = record.split(FIELD);
         match fields.next() {
             Some("E") => return WslOutput::Failed(fields.next().unwrap_or_default().to_string()),
+            Some("U") => scan.unreadable_history = true,
             Some("G") => scan.global_email = non_empty(fields.next()),
             Some("R") => {
                 let path = fields.next().unwrap_or_default().to_string();
@@ -273,6 +293,7 @@ pub(crate) fn parse_output(stdout: &str) -> WslOutput {
                     scan.repos.last_mut(),
                     [fields.next(), fields.next(), fields.next(), fields.next()],
                 ) else {
+                    scan.unreadable_history = true;
                     continue;
                 };
                 let refs = fields.next().unwrap_or_default();

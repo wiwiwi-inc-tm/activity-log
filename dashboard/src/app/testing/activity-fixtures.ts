@@ -30,7 +30,7 @@ import {
 } from '../services/backend/backend-contract'
 import type { ConnectionKey } from '../providers/connection'
 import { BackendFailure } from '../services/backend/backend-failure'
-import { BackendTransport } from '../services/backend/backend-transport'
+import { BackendTransport, type UpdateStreamHandlers } from '../services/backend/backend-transport'
 import type { RuntimeStream, RuntimeStreamHandlers } from '../services/backend/runtime-stream'
 
 /**
@@ -175,6 +175,26 @@ export const githubPullRequestEntry = {
     webUrl: 'https://github.com/acme/widgets/pull/12',
   },
 } satisfies GitHubEntry
+
+export const incompleteLog: ActivityLog = {
+  ...activityLog,
+  meta: {
+    ...activityLog.meta,
+    incomplete: [
+      { connection: providerInfo[0].connection, reasons: ['unreadable'] },
+      {
+        connection: providerInfo[1].connection,
+        reasons: ['partialResponse', 'accessRestricted', 'sourceLimit'],
+      },
+    ],
+  },
+}
+
+export const incompleteAnswer = {
+  ...incompleteLog,
+  kind: 'ready',
+  stamp: { epoch: 'a', authority: '1', revision: 1 },
+} satisfies CollectAnswer
 
 /** `activityLog` while its collection still runs: Git is in, Jira is pending. */
 export const collectingLog: ActivityLog = {
@@ -400,11 +420,17 @@ export class MockBackendTransport implements BackendTransport {
     return Promise.resolve()
   }
 
-  /** Hands over `updateInfo`, then each one `pushUpdate` sends, as the desktop app would. */
-  followUpdates(sink: (info: UpdateInfo) => void): Promise<void> {
-    this.updateSink = sink
-    if (this.updateInfo !== null) sink(this.updateInfo)
-    return Promise.resolve()
+  openUpdateStream(handlers: UpdateStreamHandlers): RuntimeStream | null {
+    if (!this.updateInfo) return null
+    this.updateSink = handlers.update
+    queueMicrotask(() => {
+      if (this.updateSink === handlers.update) handlers.listening()
+    })
+    return {
+      close: (): void => {
+        if (this.updateSink === handlers.update) this.updateSink = null
+      },
+    }
   }
 
   /** The desktop app's `update` event: `info` is what it says now. */
@@ -512,6 +538,10 @@ export class MockBackendTransport implements BackendTransport {
         const { epoch, authority, revision, state } = this.showActivity(response)
         return this.gated(this.collectGate, collectAnswerOf(state, { epoch, authority, revision }))
       }
+      case BackendOperations.getUpdateState:
+        return this.updateInfo
+          ? Promise.resolve(this.updateInfo)
+          : Promise.reject(new BackendFailure('unsupported', 'Updates are desktop only'))
       case BackendOperations.checkForUpdate:
         return this.updateCommand({ command: 'check' })
       case BackendOperations.downloadUpdate:

@@ -5,11 +5,7 @@ use activity_log_core::{
     model::{BackendError, BackendErrorKind},
     settings::{ConfigFile, Precondition},
 };
-use tauri::{
-    ipc::{CallbackFn, InvokeBody},
-    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
-    webview::InvokeRequest,
-};
+use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 
 use super::{update_config, web_url, write_export};
 use crate::app_state::AppState;
@@ -160,19 +156,7 @@ fn invoke(
         tauri::WebviewWindowBuilder::<MockRuntime, _>::new(&app, "main", Default::default())
             .build()
             .unwrap();
-    get_ipc_response(
-        &webview,
-        InvokeRequest {
-            cmd: command.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: webview.url().unwrap(),
-            body: InvokeBody::Json(body),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        },
-    )
-    .map(|answer| answer.deserialize().unwrap())
+    crate::tests::invoke_json(&webview, command, body).map(|answer| answer.deserialize().unwrap())
 }
 
 fn refusal(state: AppState, command: &str, request: serde_json::Value) -> BackendError {
@@ -255,7 +239,7 @@ fn commands_refuse_with_the_kinds_the_api_answers() {
     );
 }
 
-/// Tauri refuses a call it cannot pass to the command (no `request`) with a plain string, not
+/// Tauri refuses a call it cannot pass to the command with a plain string, not
 /// a `BackendError`; the dashboard's transport reads that as an internal failure. The same
 /// call with its request reaches the command, so the refusal is Tauri's own.
 #[test]
@@ -267,20 +251,25 @@ fn tauri_refuses_a_call_it_cannot_decode_with_a_string() {
         invoke(
             AppState::start(None, activity_log_core::vault::Secrets::none()),
             "collect",
-            request
+            request.clone()
         )
         .is_ok()
     );
 
-    let rejected = invoke(
-        AppState::start(None, activity_log_core::vault::Secrets::none()),
-        "collect",
-        serde_json::json!({}),
-    )
-    .unwrap_err();
-
-    assert!(rejected.is_string(), "{rejected}");
-    assert!(serde_json::from_value::<BackendError>(rejected).is_err());
+    let mut malformed = request;
+    malformed["request"]["mode"] = serde_json::Value::Null;
+    let mut unknown = malformed.clone();
+    unknown["request"]["mode"] = "refresh".into();
+    for body in [serde_json::json!({}), malformed, unknown] {
+        let rejected = invoke(
+            AppState::start(None, activity_log_core::vault::Secrets::none()),
+            "collect",
+            body,
+        )
+        .unwrap_err();
+        assert!(rejected.is_string(), "{rejected}");
+        assert!(serde_json::from_value::<BackendError>(rejected).is_err());
+    }
 }
 
 /// Without a settings location a save fails as such, and nothing is written.
@@ -457,6 +446,100 @@ fn the_runtime_state_read_is_the_state_event_of_the_same_value() {
     assert_eq!(
         read,
         serde_json::from_str::<serde_json::Value>(&event.to_json()).unwrap()
+    );
+}
+
+#[test]
+fn incomplete_activity_matches_across_ipc_and_events() {
+    use activity_log_core::{
+        model::{
+            CollectMode, CollectedBatch, ConnectionId, IncompleteReason, ProviderInfo,
+            ProviderStatus, Source, SupportedOs,
+        },
+        runtime::{FixSurface, Host, Outcome, Plan, RunReport, RuntimeMessage, Slot, Stored},
+    };
+    use futures::FutureExt;
+    use std::sync::Arc;
+
+    let provider = ProviderInfo {
+        connection: ConnectionId::new(Source::Git, "default"),
+        label: "Git".into(),
+        wsl_distro: None,
+        status: ProviderStatus::Available,
+        usable: true,
+        supported_os: vec![SupportedOs::Linux],
+        reason: None,
+        problem: None,
+        recheckable: false,
+        checked_at: "2026-03-01T00:00:00Z".into(),
+        fix_action: None,
+    };
+    let host = Host::with_collector(
+        Arc::new(|options, mut plans, _| {
+            Box::pin(async move {
+                let (id, Plan::Collect { mode, check, .. }) = plans.pop().unwrap() else {
+                    panic!("expected a collection");
+                };
+                let mut batch = CollectedBatch::default();
+                if mode == CollectMode::Normal {
+                    batch
+                        .omissions
+                        .record(&options, IncompleteReason::AccessRestricted);
+                    batch
+                        .omissions
+                        .record(&options, IncompleteReason::PartialResponse);
+                }
+                let stored = Stored {
+                    key: check.await.unwrap().key,
+                    batch: batch.into(),
+                };
+                RunReport {
+                    slots: vec![(id, Slot::Settled(Outcome::Collected(stored)))],
+                }
+            })
+        }),
+        vec![provider],
+        Arc::new(|work| {
+            assert!(
+                work.now_or_never().flatten().is_some(),
+                "a recorded check is ready"
+            );
+        }),
+        FixSurface::Desktop,
+        SupportedOs::Linux,
+    );
+    let state = AppState {
+        host,
+        snapshots: Default::default(),
+    };
+    let mut request = serde_json::json!({
+        "request": {"start": "2026-03-01T00:00:00Z", "end":"2026-03-06T00:00:00Z"}
+    });
+    let collect_and_read = |body| {
+        invoke(state.clone(), "collect", body).unwrap();
+        let published = state.host.subscribe().borrow().clone();
+        let read = invoke(state.clone(), "get_runtime_state", serde_json::json!({})).unwrap();
+        let event = RuntimeMessage::activity(&published);
+        assert_eq!(
+            read["activity"],
+            serde_json::from_str::<serde_json::Value>(&event.to_json()).unwrap()
+        );
+        read
+    };
+    let read = collect_and_read(request.clone());
+    assert_eq!(
+        read["activity"]["state"]["log"]["meta"]["incomplete"],
+        serde_json::json!([{
+            "connection": {"source":"git", "name":"default"},
+            "reasons": ["partialResponse", "accessRestricted"]
+        }])
+    );
+    request["request"]["mode"] = "force".into();
+    let refreshed = collect_and_read(request);
+    assert!(
+        refreshed["activity"]["state"]["log"]["meta"]
+            .get("incomplete")
+            .is_none()
     );
 }
 

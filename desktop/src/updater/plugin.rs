@@ -3,7 +3,10 @@
 
 use std::{io::ErrorKind, time::Duration};
 
-use activity_log_core::{diagnostics, model::UpdateFailure};
+use activity_log_core::{
+    diagnostics,
+    model::{UpdateDelivery, UpdateFailure},
+};
 use semver::Version;
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_updater::{Error, Updater, UpdaterExt};
@@ -18,7 +21,7 @@ pub(crate) enum Transport {
     /// Every request and redirect is `https`, the download URL from the unsigned manifest too.
     HttpsOnly,
     /// The tests' loopback server.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     LoopbackHttp,
 }
 
@@ -27,7 +30,11 @@ pub(crate) fn updater<R: Runtime>(
     endpoint: Url,
     transport: Transport,
 ) -> tauri_plugin_updater::Result<Updater> {
-    let https_only = transport == Transport::HttpsOnly;
+    let https_only = match transport {
+        Transport::HttpsOnly => true,
+        #[cfg(test)]
+        Transport::LoopbackHttp => false,
+    };
     app.updater_builder()
         .endpoints(vec![endpoint])?
         .version_comparator(|installed, release| stable_newer(&installed, &release.version))
@@ -71,6 +78,30 @@ pub(crate) fn failure_of(error: &Error) -> UpdateFailure {
             UpdateFailure::PackageManagerRefused
         }
         _ => UpdateFailure::Failed,
+    }
+}
+
+/// Only a failure known to precede launch or follow completion permits another install.
+/// For deb/rpm the plugin can return Io from spawn, writing sudo's stdin *or* wait.
+pub(crate) fn install_failure(delivery: UpdateDelivery, error: &Error) -> UpdateFailure {
+    match error {
+        Error::Io(_) if delivery == UpdateDelivery::InPlace => failure_of(error),
+        #[cfg(windows)]
+        Error::Extract(_) => failure_of(error),
+        Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::SignedVersionMismatch { .. }
+        | Error::MissingSignedVersion
+        | Error::TempDirNotOnSameMountPoint
+        | Error::TempDirNotFound
+        | Error::BinaryNotFoundInArchive
+        | Error::InvalidUpdaterFormat
+        | Error::PreviousAppNotRestored(_)
+        | Error::PackageInstallFailed
+        | Error::DebInstallFailed
+        | Error::AuthenticationFailed => failure_of(error),
+        _ => UpdateFailure::InstallUncertain,
     }
 }
 

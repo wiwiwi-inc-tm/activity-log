@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MockBackendTransport } from '../../testing/activity-fixtures'
+import { incompleteLog, MockBackendTransport } from '../../testing/activity-fixtures'
 import { BackendFailure } from './backend-failure'
 import { openEventStream, RUNTIME_EVENTS_URL, RUNTIME_SILENCE_MS } from './http-runtime-stream'
 import type { RuntimeStreamHandlers } from './runtime-stream'
@@ -98,6 +98,23 @@ describe('the HTTP event stream', () => {
       ['state', activity.revision],
       ['providers', 5],
     ])
+  })
+
+  it('delivers incomplete activity and ends at malformed evidence', async () => {
+    const served = fakeFetch()
+    const { handlers, seen } = recording()
+    const update = { ...activity, state: { kind: 'ready', log: incompleteLog } }
+    const delivered = vi.fn()
+    openEventStream({ ...handlers, activity: delivered })
+    await flush()
+    const log = { ...incompleteLog, meta: { ...incompleteLog.meta, incomplete: null } }
+    served[0]?.write(
+      event('activity', update) + event('activity', { ...activity, state: { kind: 'ready', log } })
+    )
+    await flush()
+
+    expect(delivered).toHaveBeenCalledExactlyOnceWith(update)
+    expect(seen).toEqual([['lost', expect.objectContaining({ kind: 'internal' })]])
   })
 
   it('keeps a large event that takes longer than the silence rule, as long as bytes come', async () => {

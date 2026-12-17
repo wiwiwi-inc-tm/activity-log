@@ -128,6 +128,13 @@ pub struct SourceFailure {
 }
 
 impl SourceFailure {
+    pub(crate) fn throttled(message: String) -> Self {
+        Self {
+            classification: ClassifiedProblem::plain(ProviderProblem::Throttled),
+            message,
+        }
+    }
+
     pub fn new(problem: SourceProblem, message: impl Into<String>) -> Self {
         Self {
             classification: ClassifiedProblem::plain(problem.into()),
@@ -159,6 +166,9 @@ pub fn problem_of(err: &anyhow::Error) -> Option<ClassifiedProblem> {
             return Some(ClassifiedProblem::caused(FixCause::FeedUnavailable(
                 failure.service,
             )));
+        }
+        if let Some(crate::provider::backoff::Refusal::Waiting(_)) = cause.downcast_ref() {
+            return Some(ClassifiedProblem::plain(ProviderProblem::Throttled));
         }
         if let Some(failure) = cause.downcast_ref::<RemoteFailure>() {
             return failure.error.problem().map(ClassifiedProblem::plain);

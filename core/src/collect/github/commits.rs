@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::{CollectOptions, Timestamp, github::GitHubAction},
+    model::{CollectOptions, IncompleteReason, Timestamp, github::GitHubAction},
     provider::{
         github::api::{
             GitHubApi,
@@ -204,6 +204,8 @@ impl Collection<'_> {
                         Err(error) => return Err(error),
                     }
                 }
+                self.omissions
+                    .record(&window, IncompleteReason::AccessRestricted);
                 self.unreadable_repositories.insert(id.clone());
             }
         }
@@ -228,9 +230,7 @@ impl Collection<'_> {
                 )
                 .await?;
             let discovery = response.viewer.contributions_collection;
-            self.restricted = self
-                .restricted
-                .max(discovery.restricted_contributions_count);
+            self.restricted_in(discovery.restricted_contributions_count, window);
             let at_limit =
                 discovery.commit_contributions_by_repository.len() >= DISCOVERY_REPOSITORY_LIMIT;
             let found: HashSet<_> = discovery
@@ -246,7 +246,11 @@ impl Collection<'_> {
                     split_window(window).ok_or(CollectionError::IncompleteCommitDiscovery)?;
                 pending.extend([right, left]);
             } else {
-                self.undiscovered_repositories = self.undiscovered_repositories.max(missing);
+                if missing > 0 {
+                    self.undiscovered_repositories = self.undiscovered_repositories.max(missing);
+                    self.omissions
+                        .record(&window, IncompleteReason::AccessRestricted);
+                }
                 repositories.extend(found);
             }
         }
@@ -293,7 +297,7 @@ impl Collection<'_> {
             )
             .await?
         {
-            self.skipped += batch.skipped;
+            self.skipped_in(batch.skipped, window);
             commits.extend(
                 batch
                     .rows

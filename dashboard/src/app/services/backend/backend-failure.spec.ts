@@ -99,7 +99,13 @@ describe('BackendFailure', () => {
       (await rejection(http.call(BackendOperations.installUpdate, { version: '1.4.0' }))).kind,
     ]
     const seen: unknown[] = []
-    await http.followUpdates(info => seen.push(info))
+    expect(
+      http.openUpdateStream({
+        update: info => seen.push(info),
+        listening: () => seen.push('listening'),
+        lost: error => seen.push(error),
+      })
+    ).toBeNull()
 
     expect(kinds).toEqual(['unsupported', 'unsupported', 'unsupported', 'unsupported'])
     expect(seen).toEqual([])

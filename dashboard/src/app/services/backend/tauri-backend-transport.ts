@@ -1,9 +1,14 @@
 import { resource, type ResourceRef, Service } from '@angular/core'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { BackendOperations, type BackendOperation, type ReadOperation } from './backend-contract'
+import {
+  BackendOperations,
+  checkedResponse,
+  type BackendOperation,
+  type ReadOperation,
+} from './backend-contract'
 import { BackendFailure, tauriFailureOf, unsupportedIn } from './backend-failure'
-import type { BackendTransport } from './backend-transport'
+import type { BackendTransport, UpdateStreamHandlers } from './backend-transport'
 import { decodeRuntimeMessage } from './runtime-message'
 import { isUpdateInfo } from './update-info'
 import {
@@ -14,12 +19,7 @@ import {
   type RuntimeStream,
   type RuntimeStreamHandlers,
 } from './runtime-stream'
-import {
-  DESKTOP_EVENTS,
-  type ExportOutcome,
-  type ExportRequest,
-  type UpdateInfo,
-} from '../../generated/activity'
+import { DESKTOP_EVENTS, type ExportOutcome, type ExportRequest } from '../../generated/activity'
 
 @Service()
 export class TauriBackendTransport implements BackendTransport {
@@ -41,15 +41,7 @@ export class TauriBackendTransport implements BackendTransport {
       .catch((error: unknown) => {
         throw tauriFailureOf(error)
       })
-      .then(response => {
-        if (operation.validate && !operation.validate(response)) {
-          throw new BackendFailure(
-            'internal',
-            `The desktop app sent an unreadable response for ${operation.label}`
-          )
-        }
-        return response
-      })
+      .then(response => checkedResponse(operation, response, 'desktop app'))
     // An invoke cannot be cancelled: an abort only stops the caller waiting for it.
     return signal === undefined ? answer : Promise.race([answer, abortOf(signal)])
   }
@@ -166,43 +158,42 @@ export class TauriBackendTransport implements BackendTransport {
     release()
   }
 
-  /**
-   * Listens to the `update` event first and keeps the highest revision it brings, then reads the
-   * state (`get_update_state`) and hands over the higher of the two; after that each event as it
-   * comes. Nothing falls between the read and the first event. A payload that does not fit is
-   * logged and dropped; the read is checked by its operation. When the read fails, the kept event
-   * is handed over and events follow all the same.
-   */
-  async followUpdates(sink: (info: UpdateInfo) => void): Promise<void> {
-    let kept: UpdateInfo | null = null
-    let reading = true
-    const higher = (a: UpdateInfo | null, b: UpdateInfo): UpdateInfo =>
-      a !== null && a.revision > b.revision ? a : b
-    await listen<unknown>(DESKTOP_EVENTS.update, event => {
-      const info = event.payload
-      if (!isUpdateInfo(info)) {
-        console.warn('The desktop app sent an update state this dashboard cannot read', info)
-      } else if (reading) {
-        kept = higher(kept, info)
-      } else {
-        sink(info)
+  openUpdateStream(handlers: UpdateStreamHandlers): RuntimeStream {
+    // A rejected listen leaves a callback in Tauri without an unlisten handle. Retire its target.
+    let sink: UpdateStreamHandlers | null = handlers
+    let unlisten: UnlistenFn | undefined
+    const remove = async (stop: UnlistenFn): Promise<void> => {
+      try {
+        await stop()
+      } catch (error) {
+        console.warn('Removing the update listener failed', tauriFailureOf(error).kind)
       }
-    }).catch((error: unknown) => {
-      throw tauriFailureOf(error)
-    })
-    const handOver = (read: UpdateInfo | null): void => {
-      reading = false
-      const first = read === null ? kept : higher(kept, read)
-      kept = null
-      if (first !== null) sink(first)
     }
-    const read = await this.call(BackendOperations.getUpdateState, undefined).catch(
-      (error: unknown) => {
-        handOver(null)
-        throw error
+    const close = (): void => {
+      sink = null
+      if (unlisten) void remove(unlisten)
+      unlisten = undefined
+    }
+    const register = async (): Promise<void> => {
+      let stop: UnlistenFn
+      try {
+        stop = await listen<unknown>(DESKTOP_EVENTS.update, ({ payload }) => {
+          if (!sink) return
+          if (isUpdateInfo(payload)) sink.update(payload)
+          else console.warn('The desktop app sent an unreadable update state')
+        })
+      } catch (error) {
+        const current = sink
+        close()
+        current?.lost(tauriFailureOf(error))
+        return
       }
-    )
-    handOver(read)
+      if (!sink) return remove(stop)
+      unlisten = stop
+      sink.listening()
+    }
+    void register()
+    return { close }
   }
 }
 

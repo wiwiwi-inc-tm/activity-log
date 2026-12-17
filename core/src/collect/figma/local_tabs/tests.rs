@@ -58,6 +58,8 @@ fn distinguishes_absent_unrecognized_and_oversize_input() {
 fn refuses_world_writable_input_and_never_follows_a_symlink() {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
+    use rustix::io::Errno;
+
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("settings.json");
     fs::write(&path, br#"{"lastOpenWindow":{"tabs":[]}}"#).unwrap();
@@ -68,6 +70,6 @@ fn refuses_world_writable_input_and_never_follows_a_symlink() {
     let link = temp.path().join("link.json");
     symlink(&path, &link).unwrap();
     assert!(
-        matches!(read(&link), Outcome::Unreadable(error) if error.raw_os_error() == Some(libc::ELOOP))
+        matches!(read(&link), Outcome::Unreadable(error) if Errno::from_io_error(&error) == Some(Errno::LOOP))
     );
 }

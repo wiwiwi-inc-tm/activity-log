@@ -17,6 +17,7 @@ import {
   activityLog,
   collectingLog,
   gitlabProvider,
+  incompleteLog,
   MockBackendTransport,
   providerInfo,
   provideMockBackend,
@@ -206,6 +207,7 @@ describe('ActivityDataService', () => {
 
     // Nothing collected and no range in the URL: no range on screen.
     expect(service.collectShownRange()).toBeNull()
+    expect(service.forceCollectShownRange()).toBeNull()
     expect(calls(backend, BackendOperations.collect)).toEqual([])
 
     await service.initLoad()
@@ -215,6 +217,71 @@ describe('ActivityDataService', () => {
     expect(calls(backend, BackendOperations.collect)).toEqual([
       localDayRange('2026-05-10', '2026-05-11'),
     ])
+  })
+
+  describe('refreshing the visible range', () => {
+    const range = localDayRange('2026-05-17', '2026-05-18')
+    const refresh = { ...range, mode: 'force' }
+
+    it('sends one refresh while the command is pending and while the host is collecting', async () => {
+      const { backend, service } = setup()
+      await service.initLoad()
+      vi.spyOn(backend, 'call')
+      const pending = held()
+      backend.collectGate = pending.gate
+      backend.collectResponse = collectingLog
+      backend.activityResponse = collectingLog
+
+      const sent = service.forceCollectShownRange()
+      expect(service.isLoading()).toBe(true)
+      expect(service.forceCollectShownRange()).toBeNull()
+      pending.release()
+      await sent
+      expect(service.collectionStatus().kind).toBe('collecting')
+      expect(service.forceCollectShownRange()).toBeNull()
+
+      backend.activityResponse = activityLog
+      await pushed(backend)
+      expect(service.isLoading()).toBe(false)
+      await service.collectShownRange()
+      expect(calls(backend, BackendOperations.collect)).toStrictEqual([refresh, range])
+    })
+
+    it('shows a refused refresh and leaves explicit Retry on the ordinary policy', async () => {
+      const { backend, service } = setup()
+      await service.initLoad()
+      vi.spyOn(backend, 'call')
+      backend.collectError = new BackendFailure('busy', 'Try again later')
+
+      await service.forceCollectShownRange()
+      expect(service.collectionStatus()).toMatchObject({
+        kind: 'failed',
+        origin: 'collect',
+        failure: { cause: backend.collectError },
+      })
+      expect(service.allEntries()).toEqual(activityLog.entries)
+      expect(service.isLoading()).toBe(false)
+      backend.collectError = null
+      await service.retryCollection()
+      expect(service.collectionStatus().kind).toBe('idle')
+      expect(calls(backend, BackendOperations.collect)).toStrictEqual([refresh, range])
+    })
+
+    it('follows the host after a lost refresh reply without replaying the command', async () => {
+      const { backend, service } = setup()
+      backend.activityResponses = [incompleteLog]
+      await service.initLoad()
+      expect(service.meta()?.incomplete).toEqual(incompleteLog.meta.incomplete)
+      vi.spyOn(backend, 'call')
+      // The mock host installs the complete log before the answer is lost.
+      backend.collectGate = Promise.reject(new BackendFailure('unreachable', 'Connection reset'))
+      await service.forceCollectShownRange()
+      expect(service.collectionStatus()).toMatchObject({ kind: 'failed', origin: 'collect' })
+      await vi.advanceTimersByTimeAsync(GIVE_UP_MS)
+      expect(service.meta()?.incomplete).toBeUndefined()
+      expect(service.allEntries()).toEqual(activityLog.entries)
+      expect(calls(backend, BackendOperations.collect)).toStrictEqual([refresh])
+    })
   })
 
   describe('opened on a URL with a range', () => {
@@ -236,6 +303,26 @@ describe('ActivityDataService', () => {
       expect(calls(backend, BackendOperations.collect)).toEqual([range])
       expect(service.allEntries()).toEqual(activityLog.entries)
       expect([viewState.dateFrom(), viewState.dateTo()]).toEqual(['2026-05-17', '2026-05-18'])
+    })
+
+    it('refreshes this tab’s selected dates, keeping later edits and ordinary requests independent', async () => {
+      const { backend, service, viewState } = openOnRange()
+      await service.initLoad()
+      await viewState.setRange('2026-05-10', '2026-05-18')
+      const pending = held()
+      backend.collectGate = pending.gate
+      const sent = service.forceCollectShownRange()
+      await viewState.setDateFrom('2026-05-14')
+      pending.release()
+      await sent
+      await service.collectShownRange()
+
+      expect(calls(backend, BackendOperations.collect)).toStrictEqual([
+        range,
+        { ...localDayRange('2026-05-10', '2026-05-18'), mode: 'force' },
+        localDayRange('2026-05-14', '2026-05-18'),
+      ])
+      expect(TestBed.inject(Location).path()).toMatch(/\?from=2026-05-14&to=2026-05-18$/)
     })
 
     it('makes a range this tab’s own and collects it', async () => {
@@ -697,6 +784,7 @@ describe('ActivityDataService', () => {
       backend.stateError = new BackendFailure('unreachable', 'connection refused')
       // The reconnects give up long before the collect's answer would count as lost.
       await vi.advanceTimersByTimeAsync(20_000)
+      expect(service.forceCollectShownRange()).toBeNull()
 
       expect(service.collectionStatus()).toMatchObject({
         kind: 'failed',

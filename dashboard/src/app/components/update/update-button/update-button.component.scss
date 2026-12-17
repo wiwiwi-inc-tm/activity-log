@@ -4,26 +4,36 @@
   display: contents;
 }
 
-// Material's icon button at the size of the sidebar's rows beside it, square as they are.
+:host(.settings-footer) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 6px 20px;
+  border-top: 1px solid var(--hairline);
+}
+
+.update-label {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.announcement {
+  @include ui.visually-hidden;
+}
+
 .update-button {
-  --mat-icon-button-state-layer-size: 38px;
-  --mat-icon-button-touch-target-size: 38px;
+  --mat-icon-button-state-layer-size: 44px;
+  --mat-icon-button-touch-target-size: 44px;
   --mat-icon-button-container-shape: var(--radius-sm);
   --mat-icon-button-icon-color: var(--accent);
   --mat-icon-button-state-layer-color: var(--accent);
   --mat-icon-button-ripple-color: color-mix(in srgb, var(--accent) 16%, transparent);
   flex: none;
 
-  // The rail's rows are 44 px high, as a finger needs.
-  &.is-rail {
-    --mat-icon-button-state-layer-size: 44px;
-    --mat-icon-button-touch-target-size: 44px;
-  }
-
-  // A finger gets 44 px around the row-high button, which keeps its place (Material's touch
-  // target), and a tap leaves no hover look, as `ui.hover` keeps for the app's own controls.
   @include ui.no-hover {
-    --mat-icon-button-touch-target-size: 44px;
     --mat-icon-button-hover-state-layer-opacity: 0;
   }
 
