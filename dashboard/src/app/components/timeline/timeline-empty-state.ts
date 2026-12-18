@@ -65,8 +65,8 @@ function timelineText(state: TimelineEmptyState): EmptyText {
   switch (state.reason) {
     case 'noMatches':
       return {
-        title: `No matches for “${state.query}”`,
-        message: 'Try a different term, or filter by repo, branch, ticket key or author.',
+        title: `No Timeline rows match “${state.query}”`,
+        message: 'Clear the filter to see all activity in the selected dates and sources.',
         action: { kind: 'clear-search' },
       }
     case 'notCollected':

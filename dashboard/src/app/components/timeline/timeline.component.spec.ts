@@ -23,6 +23,8 @@ import {
   figmaEntries,
   githubPullRequestEntry,
   meetingWeightOf,
+  MockBackendTransport,
+  provideMockBackend,
 } from '../../testing/activity-fixtures'
 import { addDaysToKey } from '../../utils/local-day'
 import { stubLayoutObservers } from '../../testing/observers'
@@ -85,6 +87,7 @@ function mockActivity(overrides: { status?: CollectionStatus; query?: string } =
 /** The services the timeline reads, each faked with only what it takes from it. */
 function servicesOf(activity: TimelineActivityMock): Provider[] {
   const selection = {
+    eligibleEntries: signal(activity.groupedByDay().flatMap(day => day.entries)),
     groupedByDay: activity.groupedByDay,
     rangeCoverage: activity.rangeCoverage,
   } satisfies Partial<ActivitySelection>
@@ -92,6 +95,8 @@ function servicesOf(activity: TimelineActivityMock): Provider[] {
     searchQuery: activity.searchQuery,
     setSearchQuery: activity.setSearchQuery,
     currentView: activity.currentView,
+    dateFrom: signal(null),
+    dateTo: signal(null),
     settings: activity.settings,
     detailsOpen: activity.detailsOpen,
     activeConnections: activity.activeConnections,
@@ -99,6 +104,7 @@ function servicesOf(activity: TimelineActivityMock): Provider[] {
     openGroup: activity.openGroup,
   } satisfies Partial<ActivityViewStateService>
   const data = {
+    activitySnapshot: signal({ epoch: 'test', authority: '1', revision: 1, request: 1 }),
     allEntries: activity.allEntries,
     isLoading: activity.isLoading,
     collectionStatus: activity.collectionStatus,
@@ -107,6 +113,7 @@ function servicesOf(activity: TimelineActivityMock): Provider[] {
     collectRange: activity.collectRange,
   } satisfies Partial<ActivityDataService>
   return [
+    provideMockBackend(new MockBackendTransport()),
     { provide: ActivitySelection, useValue: selection },
     { provide: ActivityViewStateService, useValue: viewState },
     { provide: ActivityDataService, useValue: data },

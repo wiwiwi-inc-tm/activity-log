@@ -16,6 +16,19 @@ Find the bundle under `target/release/bundle/`. To develop with separate default
 `pnpm desktop:dev` on the [dev profile](../CONTRIBUTING.md#dev-profile). Set `ACTIVITY_LOG_DEVTOOLS=1`
 for that command to open the web inspector.
 
+## Offline Find
+
+**Related** suggests visible activity with similar titles in English or German. Search runs
+locally using the [bundled Univo model](resources/univo/ATTRIBUTION.md). Open Settings
+for the model and runtime notices. The first search verifies and loads the model on a
+background thread. Only the model stays in memory between searches. If it cannot load,
+direct matches remain available.
+
+The main window sends `find_related` a nonblank query and 1–256 nonblank titles per call,
+each at most 512 UTF-8 bytes. The command returns up to five zero-based positions with
+cosine similarity of at least 0.55, highest first. Ties keep input order. A second request
+while a worker is running returns `busy`, even if the caller stopped waiting for that worker.
+
 ## Native controls
 
 - **Platform chrome:** macOS uses an overlay title bar with traffic lights over the header; Windows uses a frameless window with custom caption buttons and Windows 11 snap layouts over the maximize button.

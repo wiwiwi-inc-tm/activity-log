@@ -56,6 +56,8 @@ describe('ActivitySelection', () => {
 
     await router.navigateByUrl('/timeline?q=DASHBOARD')
     expect(ids(selection.filteredEntries())).toEqual(['abcdef123456'])
+    expect(ids(selection.eligibleEntries())).toEqual(['abcdef123456', 'AL-1:updated'])
+    expect(ids(selection.exportedEntries())).toEqual(['abcdef123456'])
   })
 
   it('draws a meeting that runs into the range in the calendar views, without the filter', async () => {

@@ -7,4 +7,10 @@
     <h3 id="general-keyboard-title" class="general-section-title">Keyboard</h3>
     <app-settings-keyboard-card />
   </section>
+  @if (searchNotices) {
+    <details>
+      <summary>Search model and licenses</summary>
+      <pre>{{ searchNotices }}</pre>
+    </details>
+  }
 </div>

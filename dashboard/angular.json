@@ -28,6 +28,7 @@
             "index": "src/index.html",
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.json",
+            "loader": { ".txt": "text" },
             "assets": [
               "src/favicon.svg",
               {

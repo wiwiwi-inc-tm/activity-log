@@ -56,20 +56,20 @@ export class ActivitySelection {
       .filter(entry => entry.connections.some(key => active.has(key)))
   })
 
-  /** Entries of the connections the source filter shows, in this tab's range; Timeline filter applied. */
-  readonly filteredEntries: Signal<readonly EntryUiAdapter[]> = computed(() => {
+  /** The Timeline's range and shown connections, before the text filter narrows the list. */
+  readonly eligibleEntries = computed(() => {
     const from = this.viewState.dateFrom()
     const to = this.viewState.dateTo()
+    return this.shownEntries().filter(
+      entry => (!from || entry.dayKey >= from) && (!to || entry.dayKey <= to)
+    )
+  })
+
+  readonly filteredEntries: Signal<readonly EntryUiAdapter[]> = computed(() => {
     const query =
       this.viewState.currentView() === 'list' ? this.viewState.searchQuery().toLowerCase() : ''
-
-    return this.shownEntries().filter(entry => {
-      const day = entry.dayKey
-      if (from && day < from) return false
-      if (to && day > to) return false
-      if (query && !entry.searchText.includes(query)) return false
-      return true
-    })
+    const entries = this.eligibleEntries()
+    return query ? entries.filter(entry => entry.searchText.includes(query)) : entries
   })
 
   /**

@@ -98,6 +98,9 @@ describe('HttpBackendTransport', () => {
       kind: 'unsupported',
     })
     await expect(
+      transport.call(BackendOperations.findRelated, { query: 'private', titles: ['local'] })
+    ).rejects.toMatchObject({ kind: 'unsupported' })
+    await expect(
       transport.call(BackendOperations.saveProviderConfig, {
         connection: { source: 'git', name: 'default' },
         values: [],

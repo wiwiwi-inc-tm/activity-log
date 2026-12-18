@@ -1,0 +1,63 @@
+@if (find.results(); as result) {
+  <section aria-label="Find results">
+    <header>
+      <h2>Find results</h2>
+      <button
+        appIconButton
+        icon="close"
+        size="sm"
+        label="Dismiss results"
+        matTooltip="Dismiss results"
+        (click)="dismiss.emit()"
+      ></button>
+    </header>
+    @if (result.ambiguousPrefix) {
+      <p>Several commits share this prefix. Type more characters to narrow it down.</p>
+    }
+    @for (row of rows(); track row.trackKey) {
+      @if ($index === result.direct.length) {
+        <h3>Related</h3>
+      }
+      <button class="hit" type="button" (click)="find.open(row)">
+        <app-source-badge
+          size="sm"
+          [source]="row.source"
+          [label]="provider(row.source).label"
+          iconOnlyOnPhone
+        />
+        <span class="subject">
+          <span>{{ row.title }}</span>
+          @if (row.evidence) {
+            <span class="evidence">{{ row.evidence }}</span>
+          }
+        </span>
+        <time [attr.datetime]="row.dayKey"
+          >{{ row.dayKey | date: 'd MMM y' }} · {{ row.timeLabel }}</time
+        >
+      </button>
+    }
+    <p role="status" [class.u-sr-only]="result.kind === 'done' && rows().length > 0">
+      @switch (result.kind) {
+        @case ('pending') {
+          Looking for related activity…
+        }
+        @case ('unavailable') {
+          Related suggestions are unavailable.
+        }
+        @case ('tooLong') {
+          Shorten the query for related suggestions.
+        }
+        @case ('done') {
+          @if (rows().length === 0) {
+            No results in the selected dates and sources.
+          } @else {
+            {{ rows().length }} {{ rows().length === 1 ? 'result' : 'results' }}
+          }
+        }
+      }
+    </p>
+    @if (result.kind === 'unavailable') {
+      <button appButton size="sm" [disabled]="find.busy()" (click)="find.submit()">Retry</button>
+    }
+  </section>
+}

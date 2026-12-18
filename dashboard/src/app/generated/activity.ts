@@ -529,6 +529,10 @@ export type BackendError = { kind: BackendErrorKind,
  */
 error: string, };
 
+export type RelatedRequest = { query: string, titles: Array<string>, };
+
+export type RelatedResponse = { indices: Array<number>, };
+
 export type OutputFormat = "json" | "markdown";
 
 export type ExportRequest = { format: OutputFormat, start: string, end: string, timeZone: string, entries: Array<ActivityEntry>, };
@@ -618,6 +622,11 @@ export type MenuCommand = { generation: number, key: MenuItemKey, };
 /** The longest range the backend collects or exports, in days (`CollectOptions::MAX_DAYS`). */
 export const COLLECT_MAX_DAYS = 3653
 
+/** Offline Find limits per batch, per text and across both result groups. */
+export const RELATED_MAX_TITLES = 256
+export const RELATED_MAX_TEXT_BYTES = 512
+export const FIND_LIMIT = 5
+
 /** Every `BackendErrorKind`, for telling a backend error body from any other. */
 export const BACKEND_ERROR_KINDS = ["noData", "invalidRequest", "notFound", "alreadyExists", "busy", "conflict", "noLocation", "unprotectable", "badConfig", "tooLarge", "secretStoreUnavailable", "secretStoreRefused", "internal"] as const satisfies readonly BackendErrorKind[]
 
@@ -637,7 +646,7 @@ export const MENU_SUBMENUS = ["app", "file", "edit", "view", "window", "help"] a
 export const MENU_COMMANDS = { install: "install_menu", update: "update_menu" } as const
 
 /** The desktop app's commands, by the names it registers them under (`core::ipc`). */
-export const DESKTOP_COMMANDS = { getRuntimeState: "get_runtime_state", collect: "collect", getProviderConfig: "get_provider_config", checkProviderConfig: "check_provider_config", saveProviderConfig: "save_provider_config", addConnection: "add_connection", removeConnection: "remove_connection", recheckConnection: "recheck_connection", saveExport: "save_export", openUrl: "open_url", openLocalFix: "open_local_fix", getLogs: "get_logs", clearLogs: "clear_logs", takeLaunchDeepLink: "take_launch_deep_link", takeLegacyImportReport: "take_legacy_import_report", importLegacySettings: "import_legacy_settings", attachMaximizeButton: "attach_maximize_button", getUpdateState: "get_update_state", checkForUpdate: "check_for_update", downloadUpdate: "download_update", installUpdate: "install_update" } as const
+export const DESKTOP_COMMANDS = { getRuntimeState: "get_runtime_state", collect: "collect", getProviderConfig: "get_provider_config", checkProviderConfig: "check_provider_config", saveProviderConfig: "save_provider_config", addConnection: "add_connection", removeConnection: "remove_connection", recheckConnection: "recheck_connection", findRelated: "find_related", saveExport: "save_export", openUrl: "open_url", openLocalFix: "open_local_fix", getLogs: "get_logs", clearLogs: "clear_logs", takeLaunchDeepLink: "take_launch_deep_link", takeLegacyImportReport: "take_legacy_import_report", importLegacySettings: "import_legacy_settings", attachMaximizeButton: "attach_maximize_button", getUpdateState: "get_update_state", checkForUpdate: "check_for_update", downloadUpdate: "download_update", installUpdate: "install_update" } as const
 
 /** The desktop app's own events (`core::ipc`); the host's state comes as `RUNTIME_EVENTS`. */
 export const DESKTOP_EVENTS = { deepLink: "deep-link", maximizeButton: "maximize-button", update: "update" } as const

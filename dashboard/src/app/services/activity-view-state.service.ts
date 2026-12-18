@@ -95,7 +95,7 @@ export class ActivityViewStateService {
   })
   readonly searchQuery = computed(() => this.typedQuery() ?? this.url().q)
   private readonly commitQueryLater = debounceCallback(
-    () => void this.commitQuery(),
+    () => void this.flushQuery(),
     inject(SEARCH_URL_DELAY_MS)
   )
   /** The range shown: the URL's, else the collection's; null where neither names a day. */
@@ -201,13 +201,25 @@ export class ActivityViewStateService {
     this.commitQueryLater()
   }
 
-  /** Puts the typed filter text into the URL, in place of the current entry. */
-  private async commitQuery(): Promise<void> {
+  private committing: { query: string; done: Promise<boolean> } | null = null
+
+  /** Replace the current history entry before details push another, even on an early Find. */
+  flushQuery(): Promise<boolean> {
     const query = this.typedQuery()
-    if (query === null) return
-    const shown = await this.go([], { q: query || null }, REPLACE)
-    // Text typed meanwhile stays until its own commit.
-    if (shown && this.typedQuery() === query) this.typedQuery.set(null)
+    if (query === null) return Promise.resolve(true)
+    if (this.committing?.query === query) return this.committing.done
+    const done = this.go([], { q: query || null }, REPLACE)
+      .then(shown => {
+        // A navigation to an unchanged URL is skipped.
+        const current = (shown || this.url().q === query) && this.typedQuery() === query
+        if (current) this.typedQuery.set(null)
+        return current
+      })
+      .finally(() => {
+        if (this.committing?.done === done) this.committing = null
+      })
+    this.committing = { query, done }
+    return done
   }
 
   setDateFrom(day: DayKey | null): Promise<boolean> {

@@ -8,6 +8,7 @@ mod devtools;
 mod fix_action;
 mod legacy_import;
 mod provider_config;
+mod related;
 mod runtime_events;
 mod updater;
 mod window_chrome;
@@ -38,6 +39,7 @@ macro_rules! app_commands {
             commands::add_connection,
             commands::remove_connection,
             commands::recheck_connection,
+            crate::related::find_related,
             commands::save_export,
             commands::open_url,
             fix_action::open_local_fix,
@@ -90,6 +92,7 @@ pub fn run() {
         )
         .manage(app_menu::AppMenu::<tauri::Wry>::default())
         .manage(commands::ExportTurn::default())
+        .manage(related::Related::default())
         .manage(legacy_import::ImportReport::default())
         .on_menu_event(|app, event| app_menu::chosen(app, event.id()))
         .on_page_load(|webview, payload| {

@@ -4,3 +4,11 @@ cli/reference.md eol=lf
 core/src/aggregator/projection.golden.json eol=lf
 dashboard/src/app/generated/*.ts eol=lf
 scripts/checkout-release.sh text eol=lf
+
+# Preserve the pinned embedding files byte-for-byte, including the original JSON whitespace.
+desktop/resources/univo/*.json -text
+desktop/resources/univo/*.safetensors binary
+desktop/resources/univo/ATTRIBUTION.md text eol=lf
+desktop/resources/univo/LICENSE text eol=lf
+desktop/resources/model2vec-rs-0.6.1-MIT.txt text eol=lf
+dashboard/src/assets/third-party/related.txt text eol=lf

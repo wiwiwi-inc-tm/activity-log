@@ -18,3 +18,19 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+
+summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 44px;
+  cursor: pointer;
+}
+
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}

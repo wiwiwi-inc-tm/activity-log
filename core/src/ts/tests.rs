@@ -428,3 +428,33 @@ fn update_requests_and_unit_variants_keep_their_serialized_shapes() {
         assert_eq!(to_value(failure).unwrap(), json!(name));
     }
 }
+
+#[test]
+fn related_search_keeps_queries_and_titles_out_of_its_response() {
+    use crate::model::{RelatedRequest, RelatedResponse};
+    use serde_json::json;
+
+    let request = json!({"query":"menu", "titles":["A", "B"]});
+    let decoded: RelatedRequest = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), request);
+    assert_eq!(
+        serde_json::to_value(RelatedResponse {
+            indices: vec![1, 0]
+        })
+        .unwrap(),
+        json!({"indices":[1,0]})
+    );
+    let output = activity_typescript();
+    assert!(
+        output.contains("export type RelatedRequest = { query: string, titles: Array<string>, };")
+    );
+    assert!(output.contains("export type RelatedResponse = { indices: Array<number>, };"));
+    assert!(output.contains("findRelated: \"find_related\""));
+    for (name, value) in [
+        ("RELATED_MAX_TITLES", RelatedRequest::MAX_TITLES),
+        ("RELATED_MAX_TEXT_BYTES", RelatedRequest::MAX_TEXT_BYTES),
+        ("FIND_LIMIT", RelatedResponse::MAX_RESULTS),
+    ] {
+        assert!(output.contains(&format!("export const {name} = {value}\n")));
+    }
+}

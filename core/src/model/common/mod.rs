@@ -47,6 +47,8 @@ pub mod provider_problem;
 pub mod provider_status;
 pub mod providers_response;
 pub mod range_error;
+pub mod related_request;
+pub mod related_response;
 pub mod remote_identity;
 pub mod remove_connection_request_dto;
 pub mod secret_store_info;
