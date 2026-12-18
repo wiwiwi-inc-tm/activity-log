@@ -77,7 +77,7 @@ Domain words: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). The p
 - Require all three builds and both native checks on the prepared commit before signing. Keep artifact IDs, digests and producer attempts together across reruns (`scripts/release_artifacts.py`).
 - Keep signers free of project code, checkout and token permissions. Verify the pinned Tauri CLI packages. Sign five updates with `--app-version`, excluding the DMG. Only `sign-main` uses the `release` environment, even on dry runs. Other branches require `dry_run` and use `sign-disposable`.
 - Assemble the six bundles and `latest.json` without keys. Verify those exact bytes on a separate runner with `check-update-files`. Never use checker output to select the candidate.
-- Only `publish` may request write access. Recheck the candidate, lease both refs and compare remote assets before and after publication (`scripts/release_publish.py`). Follow [release recovery](RELEASING.md#build-and-publish) for interrupted uploads.
+- Only `publish` may request write access. Recheck the candidate and reviewed main SHA, push only a new leased tag and compare remote assets before and after publication (`scripts/release_publish.py`). Follow [release recovery](RELEASING.md#build-and-publish) for interrupted uploads.
 
 ## Changes and docs
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Override with a version such as 1.2.3 (optional)'
+        description: 'Version for a branch dry run (main uses the merged release PR)'
         type: string
       draft:
         description: 'Leave the GitHub Release as a draft for editing'
@@ -88,7 +88,7 @@ jobs:
           tool: git-cliff@2.14.2
           fallback: none
 
-      - name: Prepare release commit and notes
+      - name: Read reviewed release metadata or prepare a branch dry run
         id: release
         env:
           VERSION: ${{ inputs.version }}
@@ -98,16 +98,20 @@ jobs:
           export -n RELEASE_GITHUB_TOKEN
           dir="$RUNNER_TEMP/release-input"
           mkdir -p "$dir"
-          tag=$(GITHUB_TOKEN="$RELEASE_GITHUB_TOKEN" python3 scripts/release.py prepare --version "$VERSION" \
-            --notes "$dir/notes.md" --changelog "$dir/changelog.md")
-          if [[ -z $tag ]]; then
-            echo "No pending release."
-            exit 0
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag=$(GH_TOKEN="$RELEASE_GITHUB_TOKEN" python3 scripts/release_artifacts.py reviewed)
+          else
+            tag=$(GITHUB_TOKEN="$RELEASE_GITHUB_TOKEN" python3 scripts/release.py prepare --version "$VERSION" \
+              --notes "$dir/notes.md" --changelog "$dir/changelog.md")
+            if [[ -z $tag ]]; then
+              echo "No pending release."
+              exit 0
+            fi
+            git add -- Cargo.toml Cargo.lock CHANGELOG.md
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "chore(release): $tag"
           fi
-          git add -- Cargo.toml Cargo.lock CHANGELOG.md
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m "chore(release): $tag"
           sha=$(git rev-parse --verify HEAD)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
           git bundle create "$dir/release.bundle" HEAD
@@ -146,7 +150,7 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/input-zip
       - id: check
-        name: Require this dispatch, the exact parent and only release metadata changes
+        name: Check the dispatched SHA, release metadata and notes
         env:
           WORKFLOW_REF: ${{ github.workflow_ref }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -576,7 +580,7 @@ jobs:
       - *download-candidate
       - name: Recheck the approved commit and all seven files
         run: python3 scripts/release_publish.py validate
-      - name: Push leased refs and reconcile the verified release
+      - name: Tag the reviewed commit and reconcile the verified release
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release_publish.py publish
