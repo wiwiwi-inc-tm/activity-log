@@ -51,14 +51,15 @@ def check_refs(approved):
 
 def verify_pushed(approved, candidate, *, push=False):
     base, sha, tag = approved["base"], approved["sha"], approved["tag"]
+    require(sha == base, "Only the reviewed main commit can be tagged")
     tag_ref = f"refs/tags/{tag}"
     message = f"Release {tag}\n\nCandidate {candidate['id']} SHA256 {fingerprint(candidate)}"
     head, existing = remote_refs(approved)
     if existing is None:
         require(push and head == base, "Main advanced or the release tag disappeared")
         git("tag", "-a", tag, sha, "-m", message)
-        git("push", "--atomic", "--no-follow-tags", f"--force-with-lease={MAIN}:{base}",
-            f"--force-with-lease={tag_ref}:", REMOTE, f"{sha}:{MAIN}", f"{tag_ref}:{tag_ref}")
+        git("push", "--no-follow-tags", f"--force-with-lease={tag_ref}:", REMOTE,
+            f"{tag_ref}:{tag_ref}")
         head, existing = remote_refs(approved)
     require(existing is not None, "Missing release tag")
     git("fetch", "--no-tags", REMOTE, MAIN, tag_ref)

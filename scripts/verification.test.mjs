@@ -159,7 +159,7 @@ function checkRelease(jobs) {
   )
   assert.deepEqual(jobs.publish.permissions, { contents: 'write' })
   assert.deepEqual(jobs.publish.steps.at(-1).env, {
-    GH_TOKEN: '${{ secrets.RELEASE_PAT || github.token }}',
+    GH_TOKEN: '${{ github.token }}',
   })
   assert.equal(jobs.publish.steps.at(-1).run, 'python3 scripts/release_publish.py publish')
   assert.equal(jobs.publish.steps.at(-2).run, 'python3 scripts/release_publish.py validate')
