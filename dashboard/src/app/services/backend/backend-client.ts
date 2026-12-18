@@ -15,9 +15,12 @@ import type {
   ProviderConfigSnapshotDto,
   RemoveConnectionRequestDto,
   RecheckAnswer,
+  RelatedRequest,
+  RelatedResponse,
   UpdateInfo,
 } from '../../generated/activity'
 import { BackendOperations, type ReadOperation } from './backend-contract'
+import { BackendFailure } from './backend-failure'
 import { BackendTransport, type UpdateStreamHandlers } from './backend-transport'
 import type { RuntimeStream } from './runtime-stream'
 
@@ -33,6 +36,15 @@ export class ActivityBackendClient {
 
   collect(request: CollectRequest): Promise<CollectAnswer> {
     return this.transport.call(BackendOperations.collect, request)
+  }
+
+  async findRelated(request: RelatedRequest): Promise<RelatedResponse> {
+    const count = request.titles.length
+    const answer = await this.transport.call(BackendOperations.findRelated, request)
+    if (answer.indices.some(index => index >= count)) {
+      throw new BackendFailure('internal', 'The desktop app returned an unknown title index')
+    }
+    return answer
   }
 
   getProviderConfig(): Promise<ProviderConfigSnapshotDto> {

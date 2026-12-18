@@ -25,11 +25,11 @@ use crate::{
         ProviderConfigSaveRequestDto, ProviderConfigSaveResponseDto, ProviderConfigSaveValueDto,
         ProviderConfigSnapshotDto, ProviderConfigValueDto, ProviderConfigValueTypeDto,
         ProviderFixAction, ProviderInfo, ProviderKindDto, ProviderProblem, ProviderStatus,
-        ProvidersResponse, ProvidersUpdate, RecheckAnswer, RemoveConnectionRequestDto, RuntimePing,
-        RuntimeState, SecretStoreInfo, SecretStoreKindDto, SecretStoredDto, ShownActivity, Source,
-        StackCut, StackedChange, SupportedOs, SystemEntry, SystemEntryType, SystemSettingsPane,
-        TextSegment, UpdateDelivery, UpdateFailure, UpdateInfo, UpdateOffer, UpdateRequest,
-        UpdateState, UpdatesOff, WebFixAction,
+        ProvidersResponse, ProvidersUpdate, RecheckAnswer, RelatedRequest, RelatedResponse,
+        RemoveConnectionRequestDto, RuntimePing, RuntimeState, SecretStoreInfo, SecretStoreKindDto,
+        SecretStoredDto, ShownActivity, Source, StackCut, StackedChange, SupportedOs, SystemEntry,
+        SystemEntryType, SystemSettingsPane, TextSegment, UpdateDelivery, UpdateFailure,
+        UpdateInfo, UpdateOffer, UpdateRequest, UpdateState, UpdatesOff, WebFixAction,
         github::{
             CommentTarget, GitHubAction, GitHubEntry, GitHubReviewState, IssueRef, Item,
             PullRequestRef, ReleaseRef,
@@ -134,6 +134,8 @@ pub fn activity_typescript() -> String {
         export_decl::<CollectionFailedResponse>(&cfg),
         export_decl::<BackendErrorKind>(&cfg),
         export_decl::<BackendError>(&cfg),
+        export_decl::<RelatedRequest>(&cfg),
+        export_decl::<RelatedResponse>(&cfg),
         export_decl::<OutputFormat>(&cfg),
         export_decl::<ExportRequest>(&cfg),
         export_decl::<ExportFile>(&cfg),
@@ -187,6 +189,10 @@ fn constants() -> String {
     format!(
         "/** The longest range the backend collects or exports, in days (`CollectOptions::MAX_DAYS`). */\n\
          export const COLLECT_MAX_DAYS = {}\n\n\
+         /** Offline Find limits per batch, per text and across both result groups. */\n\
+         export const RELATED_MAX_TITLES = {}\n\
+         export const RELATED_MAX_TEXT_BYTES = {}\n\
+         export const FIND_LIMIT = {}\n\n\
          /** Every `BackendErrorKind`, for telling a backend error body from any other. */\n\
          export const BACKEND_ERROR_KINDS = [{kinds}] as const satisfies readonly BackendErrorKind[]\n\n\
          /** Every source kind, in the backend's order. */\n\
@@ -206,6 +212,9 @@ fn constants() -> String {
          /** The events the host's state comes as, on `GET /api/events` and from the desktop app. */\n\
          export const RUNTIME_EVENTS = [{}] as const\n",
         CollectOptions::MAX_DAYS,
+        RelatedRequest::MAX_TITLES,
+        RelatedRequest::MAX_TEXT_BYTES,
+        RelatedResponse::MAX_RESULTS,
         PING_INTERVAL.as_secs(),
         json(MENU_COMMAND_EVENT),
         json(INSTALL_MENU_COMMAND),

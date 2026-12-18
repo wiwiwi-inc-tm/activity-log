@@ -7,7 +7,9 @@
       clearLabel="Clear filter"
       shortcut="timeline.filter"
       [value]="viewState.searchQuery()"
-      (valueChange)="viewState.setSearchQuery($event)"
+      [findActive]="find.active()"
+      (valueChange)="find.edit($event)"
+      (submitFind)="submitFind()"
     />
     @if (showDayIndex()) {
       <app-day-index
@@ -21,6 +23,7 @@
   </div>
 
   <div class="timeline-wrap" #content>
+    <app-find-results (dismiss)="dismissFind()" />
     @if (data.isLoading() && selection.groupedByDay().length === 0) {
       <div class="skeleton" aria-hidden="true">
         @for (group of skeletonGroups; track group) {

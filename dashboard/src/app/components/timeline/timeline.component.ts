@@ -42,6 +42,8 @@ import { followFeedKeys } from './feed-keys'
 import { trackAttachment } from './attachment'
 import { timelineEmptyState, timelineEmptyView } from './timeline-empty-state'
 import { TimelineRows, type TimelineRow } from './timeline-rows'
+import { TimelineFind } from './timeline-find.service'
+import { FindResultsComponent } from './find-results.component'
 import { drawnDays, drawnIndexes, timelineItems } from './timeline-items'
 import { indicatorDistance, pullToRefresh, type PullState } from './pull-to-refresh'
 import { TopLayer } from '../../layouts/shell/top-layer.service'
@@ -71,7 +73,14 @@ function pixelsOf(style: CSSStyleDeclaration, property: string, fallback: number
 
 @Component({
   selector: 'app-timeline',
-  imports: [EmptyStateComponent, ButtonComponent, SearchBarComponent, DayIndexComponent],
+  imports: [
+    EmptyStateComponent,
+    ButtonComponent,
+    SearchBarComponent,
+    DayIndexComponent,
+    FindResultsComponent,
+  ],
+  providers: [TimelineFind],
   templateUrl: './timeline.component.html',
   styleUrl: './timeline.component.scss',
 })
@@ -79,6 +88,8 @@ export class TimelineComponent {
   protected readonly selection = inject(ActivitySelection)
   protected readonly viewState = inject(ActivityViewStateService)
   protected readonly data = inject(ActivityDataService)
+  protected readonly find = inject(TimelineFind)
+  private readonly search = viewChild.required(SearchBarComponent)
 
   /** Row widths (in %) for the loading skeleton. */
   protected readonly skeletonGroups = [
@@ -123,6 +134,7 @@ export class TimelineComponent {
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller')
   private readonly content = viewChild.required<ElementRef<HTMLElement>>('content')
   private readonly controls = viewChild.required<ElementRef<HTMLElement>>('controls')
+  private readonly results = viewChild.required(FindResultsComponent, { read: ElementRef })
   private readonly list = viewChild<ElementRef<HTMLElement>>('list')
   private readonly measured = viewChildren<ElementRef<HTMLElement>>('measured')
   private readonly injector = inject(Injector)
@@ -301,6 +313,9 @@ export class TimelineComponent {
       scrolled: () => this.motion.dropGhosts(),
     })
     restoresScroll(this.scroller, () => 0, place)
+    listener(this.scroller, 'keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Escape') this.dismissFind(event)
+    })
     followFeedKeys({
       scroller: this.scroller,
       count: () => this.days().length,
@@ -318,7 +333,10 @@ export class TimelineComponent {
     const fonts = this.host.ownerDocument.fonts
     if (fonts) listener(fonts, 'loadingdone', () => this.measureTitle(true))
     afterNextRender({ read: measure })
-    resizeObserver([this.scroller, this.content, this.controls], measure)
+    resizeObserver([this.scroller, this.content, this.controls, this.results], measure)
+    watcher(this.attached, attached => {
+      if (!attached) this.find.dismiss()
+    })
     afterRenderEffect({
       write: () => {
         this.virtualRows().shouldAdjustScrollPositionOnItemSizeChange = NO_ADJUSTMENT
@@ -549,6 +567,19 @@ export class TimelineComponent {
 
   protected collectRange(range: DayRange): void {
     void this.data.collectRange(range)
+  }
+
+  protected submitFind(): void {
+    this.find.submit()
+    this.scroller().nativeElement.scrollTop = 0
+  }
+
+  protected dismissFind(event?: KeyboardEvent): void {
+    if (!this.find.active() || event?.isComposing || event?.keyCode === 229) return
+    event?.preventDefault()
+    if (event?.repeat) return
+    this.search().focus()
+    this.find.dismiss()
   }
 
   protected focusFirstEntry(day: DayKey): void {

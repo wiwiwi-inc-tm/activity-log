@@ -30,6 +30,15 @@ run on your machine. Remote sources contact the services you configure, and supp
 bundles [check GitHub Releases for updates](desktop/README.md#updating-the-app). Keep settings,
 cache files and exports private.
 
+## Find activity
+
+Type a name, ticket key or commit hash in the Timeline filter. **Find** shows up to five matches
+above the list after a short pause. Press Enter to search immediately. Open a result to see its
+details. The Timeline and export still use the text filter.
+
+The desktop app can also suggest **Related** entries in German and English. It runs the model
+offline on titles from the selected dates and sources. The browser shows direct matches only.
+
 ## Platform support
 
 Git, GitLab, GitHub, Jira (Cloud and Data Center), Calendar (ICS) and Figma work on Windows,
@@ -55,3 +64,5 @@ on Windows. Figma can discover open desktop tabs on Windows and macOS.
 ## License
 
 Activity Log is released under the [MIT License](LICENSE).
+See [third-party notices](dashboard/src/assets/third-party/related.txt) for the desktop search
+model and runtime. You can also read them in **Settings → General** on desktop.

@@ -9,6 +9,9 @@
 }
 
 .search-dock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   max-width: var(--content-max-width);
   margin: 0 auto;
@@ -16,6 +19,8 @@
 }
 
 .search-field {
+  flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;

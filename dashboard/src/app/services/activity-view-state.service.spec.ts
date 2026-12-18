@@ -296,6 +296,21 @@ describe('ActivityViewStateService URL state', () => {
     await vi.waitFor(() => expect(router.url).toBe('/timeline?from=2026-11-02&to=2026-11-09'))
   })
 
+  it('replaces the filter once before pushing an early Find result, preserving q on Back', async () => {
+    const { service, router, location } = await open('/timeline')
+    service.setSearchQuery('local')
+    const first = service.flushQuery()
+    expect(service.flushQuery()).toBe(first)
+    expect(await first).toBe(true)
+    await service.openEvent('git/default/abc')
+    await new Promise(resolve => setTimeout(resolve, 250))
+    expect(location.urlChanges).toHaveLength(2)
+    expect(location.urlChanges[0]).toBe('replace: /timeline?q=local')
+    await service.closeDetail()
+    expect(router.url).toBe('/timeline?q=local')
+    expect(service.searchQuery()).toBe('local')
+  })
+
   it('drops filter text not yet in the URL when the view switches', async () => {
     const { service, router } = await open('/timeline')
 

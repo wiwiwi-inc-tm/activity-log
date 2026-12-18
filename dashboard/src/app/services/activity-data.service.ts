@@ -1,4 +1,4 @@
-import { Service, computed, inject, linkedSignal, signal } from '@angular/core'
+import { Service, computed, inject, linkedSignal, signal, untracked } from '@angular/core'
 import type {
   ActivityEntry,
   ActivityLog,
@@ -132,7 +132,7 @@ export class ActivityDataService {
    */
   private pendingActivations: readonly InstallReceipt[] = []
   private resync = NO_RESYNC
-  private latestToken = 0
+  private readonly latestToken = signal(0)
   /**
    * The range the old host showed, which the URL may have followed, from a restart until the new
    * host shows a range of its own; none where a collect was on its way, whose range decides.
@@ -148,6 +148,13 @@ export class ActivityDataService {
     return state?.kind === 'running' || state?.kind === 'ready' ? state.log : null
   })
   readonly allEntries = computed(() => this.log()?.entries ?? NO_ENTRIES)
+  /** Invalidate work on the displayed activity even when the new account or run repeats every row. */
+  readonly activitySnapshot = computed(() => {
+    const activity = this.installed()?.activity
+    if (!activity || this.collectCommand()?.phase === 'sending') return null
+    const { epoch, authority, revision } = activity
+    return { epoch, authority, revision, request: this.latestToken() }
+  })
   /** The entries' adapters; an entry that a new answer repeats unchanged keeps its adapter. */
   readonly allEntryAdapters = linkedSignal<ActivityEntry[], EntryUiAdapter[]>({
     source: this.allEntries,
@@ -505,7 +512,9 @@ export class ActivityDataService {
   private dispatch(operation: CollectionOperation): number {
     this.operation.set(operation)
     this.collectCommand.set(null)
-    return ++this.latestToken
+    const token = untracked(this.latestToken) + 1
+    this.latestToken.set(token)
+    return token
   }
 
   /**
@@ -514,7 +523,7 @@ export class ActivityDataService {
    * backend answered (a source that gave up connects again).
    */
   private accept(token: number, install: () => void): void {
-    if (token === this.latestToken) install()
+    if (token === untracked(this.latestToken)) install()
     this.source.follow()
   }
 
