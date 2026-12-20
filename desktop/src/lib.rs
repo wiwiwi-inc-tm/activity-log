@@ -8,6 +8,7 @@ mod devtools;
 mod fix_action;
 mod legacy_import;
 mod provider_config;
+mod related;
 mod runtime_events;
 mod updater;
 mod window_chrome;
@@ -38,6 +39,9 @@ macro_rules! app_commands {
             commands::add_connection,
             commands::remove_connection,
             commands::recheck_connection,
+            crate::related::smart_suggestions_enabled,
+            crate::related::set_smart_suggestions,
+            crate::related::find_related,
             commands::save_export,
             commands::open_url,
             fix_action::open_local_fix,
@@ -99,6 +103,13 @@ pub fn run() {
         })
         .invoke_handler(app_commands!())
         .setup(move |app| {
+            app.manage(related::Related::new(app.path().cache_dir().ok().map(
+                |dir| {
+                    dir.join(profile.folder())
+                        .join("cache")
+                        .join("find-univo-ee7c2cb7.bin")
+                },
+            )));
             deep_link::setup(app.handle());
             if let Some(window) = app.get_webview_window(deep_link::MAIN_WINDOW) {
                 if profile == activity_log_core::profile::Profile::Dev {

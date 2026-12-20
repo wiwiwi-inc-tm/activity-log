@@ -32,7 +32,7 @@ import {
   viewCommands,
   type ViewMode,
 } from '../utils/app-url'
-import { addDaysToKey, dateOfKey, type DayKey, todayKey } from '../utils/local-day'
+import { addDaysToKey, mondayOf, type DayKey, todayKey } from '../utils/local-day'
 import { DEFAULT_HOUR_HEIGHT, hourHeightSerializer } from '../utils/calendar-zoom'
 
 /** How long typing in the filter pauses before the URL follows it. */
@@ -95,7 +95,7 @@ export class ActivityViewStateService {
   })
   readonly searchQuery = computed(() => this.typedQuery() ?? this.url().q)
   private readonly commitQueryLater = debounceCallback(
-    () => void this.commitQuery(),
+    () => void this.flushQuery(),
     inject(SEARCH_URL_DELAY_MS)
   )
   /** The range shown: the URL's, else the collection's; null where neither names a day. */
@@ -118,7 +118,7 @@ export class ActivityViewStateService {
   })
 
   readonly weekDays = computed<DayKey[]>(() => {
-    const start = this.mondayOf(this.selectedDay())
+    const start = mondayOf(this.selectedDay())
     return Array.from({ length: 7 }, (_, i) => addDaysToKey(start, i))
   })
 
@@ -201,13 +201,25 @@ export class ActivityViewStateService {
     this.commitQueryLater()
   }
 
-  /** Puts the typed filter text into the URL, in place of the current entry. */
-  private async commitQuery(): Promise<void> {
+  private committing: { query: string; done: Promise<boolean> } | null = null
+
+  /** Replace the current history entry before details push another, even on an early Find. */
+  flushQuery(): Promise<boolean> {
     const query = this.typedQuery()
-    if (query === null) return
-    const shown = await this.go([], { q: query || null }, REPLACE)
-    // Text typed meanwhile stays until its own commit.
-    if (shown && this.typedQuery() === query) this.typedQuery.set(null)
+    if (query === null) return Promise.resolve(true)
+    if (this.committing?.query === query) return this.committing.done
+    const done = this.go([], { q: query || null }, REPLACE)
+      .then(shown => {
+        // A navigation to an unchanged URL is skipped.
+        const current = (shown || this.url().q === query) && this.typedQuery() === query
+        if (current) this.typedQuery.set(null)
+        return current
+      })
+      .finally(() => {
+        if (this.committing?.done === done) this.committing = null
+      })
+    this.committing = { query, done }
+    return done
   }
 
   setDateFrom(day: DayKey | null): Promise<boolean> {
@@ -454,11 +466,6 @@ export class ActivityViewStateService {
     providers: readonly ProviderInfo[]
   ): ProviderInfo | undefined {
     return providers.find(provider => connectionKey(provider.connection) === key)
-  }
-
-  private mondayOf(dateKey: DayKey): DayKey {
-    const weekDay = dateOfKey(dateKey).getDay()
-    return addDaysToKey(dateKey, -(weekDay === 0 ? 6 : weekDay - 1))
   }
 }
 

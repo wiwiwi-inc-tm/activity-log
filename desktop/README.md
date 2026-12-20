@@ -16,6 +16,37 @@ Find the bundle under `target/release/bundle/`. To develop with separate default
 `pnpm desktop:dev` on the [dev profile](../CONTRIBUTING.md#dev-profile). Set `ACTIVITY_LOG_DEVTOOLS=1`
 for that command to open the web inspector.
 
+## Offline Find
+
+Direct Find works without a model. **Settings → General → Smart suggestions → Download
+and enable** downloads the [Univo model](resources/univo/ATTRIBUTION.md) from Hugging Face.
+Only this action starts a download. The app verifies the size and SHA-256 of each file
+before installing 15,267,949 bytes in the profile’s OS cache folder. Clearing the cached model turns suggestions off. The copies in
+this repository are for tests and training only.
+
+After restart the first search verifies and loads the local model on a background thread.
+Only the model stays in memory between searches. **Turn off and remove model** clears
+it from memory and deletes the download. If loading fails, direct matches remain available.
+To replace a damaged download, remove the model and enable suggestions again.
+
+A small classifier scores the query embedding for activity overviews, people, greetings
+and topic searches. Uncertain queries use title similarity. The dashboard resolves names
+and local dates against the selected activity. No training happens on user data.
+
+The main window sends `find_related` a nonblank query and up to 256 nonblank titles per
+call, each at most 512 UTF-8 bytes. The command returns an intent or up to five zero-based
+positions with cosine similarity of at least 0.55, highest first. Ties keep input order.
+A second request while a worker is running returns `busy`, even if the caller stopped waiting.
+
+To retrain after editing the [synthetic examples](examples/find-training.txt), run these
+commands from the repository root. Only the trained coefficients ship with the encoder.
+
+```sh
+cargo run --locked -p activity-log-desktop --example train_find > target/find-weights.in
+cp target/find-weights.in desktop/src/related/weights.in
+cargo test --locked -p activity-log-desktop --lib related::
+```
+
 ## Native controls
 
 - **Platform chrome:** macOS uses an overlay title bar with traffic lights over the header; Windows uses a frameless window with custom caption buttons and Windows 11 snap layouts over the maximize button.

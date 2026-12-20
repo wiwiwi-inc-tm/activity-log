@@ -88,6 +88,11 @@ export function addDaysToKey(key: DayKey, days: number): DayKey {
   return localDateKey(date)
 }
 
+export function mondayOf(dateKey: DayKey): DayKey {
+  const weekDay = dateOfKey(dateKey).getDay()
+  return addDaysToKey(dateKey, -(weekDay === 0 ? 6 : weekDay - 1))
+}
+
 /** The instants `[start, end)` covering the local days `fromKey` to `toKey`, inclusive. */
 export function localDayRange(fromKey: DayKey, toKey: DayKey): { start: string; end: string } {
   const startOf = (key: DayKey): string => {

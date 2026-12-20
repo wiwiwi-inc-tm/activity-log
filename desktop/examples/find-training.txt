@@ -1,0 +1,265 @@
+[overview]
+Catch me up on my recent work
+Recap my day
+How did I spend my time
+What have I been working on lately
+My work history
+Show me my activity
+Tell me what I accomplished
+What was I doing today
+Which tasks did I finish
+Give me an overview of my work
+Summarize yesterday's activities
+What did I get done last week
+Remind me what I did
+List my recent changes
+Where did my day go
+What have I done so far
+My latest tasks
+How have I been keeping busy
+Review the work I did this week
+Show my progress for yesterday
+What was on my plate
+Wie habe ich meine Zeit verbracht
+Was habe ich heute geschafft
+Zeig mir meine letzten Aktivitäten
+Gib mir einen Überblick über meine Arbeit
+Was war gestern bei mir los
+Womit war ich beschäftigt
+Meine letzten Änderungen
+Fasse meinen Arbeitstag zusammen
+Welche Aufgaben habe ich erledigt
+Was habe ich diese Woche gemacht
+Wie lief mein Tag
+Meine Arbeit von gestern
+Was habe ich zuletzt bearbeitet
+Zeig mir woran ich heute gearbeitet habe
+Was stand letzte Woche an
+[person]
+Find my calls with Maria
+Who did I meet with yesterday
+Show work by Vincent
+What did I talk about with Rosa
+Did Bob and I speak today
+Messages from Sara
+Look up meetings organized by Tim
+Work I did with David
+When did I last meet with Charlie
+Pull up Anna's commits
+Find Chris's changes
+Conversations with Alex
+Discussions with Ben
+Which projects did I work on with Mia
+What did Alice and I discuss
+Show me activity involving Peter
+Wonach hat Sofia gefragt
+Zeig mir die Termine mit Thomas
+Was habe ich mit Anna besprochen
+Wann habe ich mit Lea gesprochen
+Besprechungen mit Martin
+Änderungen von Max
+Was hat Sophie gemacht
+Gemeinsame Arbeit mit Nora
+Anrufe mit Julia
+Commits von Daniel
+[greeting]
+hi
+hello
+hey there
+hi there
+hello there
+good morning
+good afternoon
+good evening
+howdy
+hey
+hello again
+hallo
+guten Morgen
+guten Tag
+servus
+moin
+grüß dich
+hallo zusammen
+[search]
+login
+reset my password
+sign in problems
+login trouble on checkout
+dashboard
+build
+deployment rollback
+activity-log
+Kevin
+Laya
+Jana Müller
+sprint planning
+yesterday
+today
+last week
+search
+work
+activity
+changes
+time tracking
+fix working directory
+work item permissions
+my account
+change my email
+move the meeting
+daily activity report
+add a recent activity widget
+how does the cache work
+where is the export button
+why did the build fail
+what is the weather today
+fix my login
+which tickets mention OAuth
+find the branch I pushed
+show me the billing issue
+what did I change in the checkout
+where did I fix the release workflow
+what did we decide about sign in
+discussion about storage
+add new project
+update hello world example
+help
+meeting notes
+my projects
+list bug fixes
+commits
+calendar invite
+who broke the build
+offline model
+missing time entries
+release notes
+new domain registration
+Anmeldung fehlgeschlagen
+Fehler im Kalender
+Was ist das Passwort
+Wie funktioniert die Suche
+Wann ist der nächste Termin
+Hallo Welt
+Zeige Änderungen am Dashboard
+Meine Einstellungen
+Arbeitszeit erfassen
+letzte Woche
+Daten importieren
+Zahlungen
+Absturz beim Start
+Überblick über die Kosten
+my username
+my credentials
+meine Daten
+was ist mein Benutzername
+welches Kennwort brauche ich
+my work email
+what is my job title
+show me the app settings
+when did I last sign in
+hello world application
+fix date selection
+was kostet das
+my branch
+good first issue
+hey Siri integration
+project discussion
+change list
+work in progress
+record time
+account settings
+activity feed
+what was the decision on API limits
+[overview]
+Can you recap what I've been working on
+Show me what I got done
+Wie war mein Arbeitstag
+[person]
+Show me work from Andrew
+Was hat Markus zuletzt bearbeitet
+Alles was ich mit Helga gemacht habe
+Was habe ich zusammen mit Simon erledigt
+Changes from Robin
+Wann hat Juri daran gearbeitet
+Was habe ich mit Markus gestern besprochen
+Was hat Sarah am Projekt geändert
+Find what I did with Marc
+Remind me of our conversation with Patrick
+Mit wem habe ich telefoniert
+Was ist bei Martin zuletzt passiert
+My chats with Chris
+What did I get done with Alice
+Wer war bei Tom im Meeting
+Was habe ich mit Alex zusammen gemacht
+[overview]
+Wie war mein Tag heute
+Was habe ich gestern alles geschafft
+Was waren meine wichtigsten Aufgaben
+Kannst du meine Arbeit zusammenfassen
+What did I spend time on last week
+What was I working on this morning
+What was keeping me occupied
+Can you tell me what I worked on yesterday
+[search]
+Wie kann ich meine Einstellungen ändern
+Wie melde ich mich an
+Wo finde ich meine Rechnungen
+Kann ich mein Passwort ändern
+Was ist mit meinem Account
+Wie aktualisiere ich mein Profil
+Guten Tag Text im Header
+edit welcome message
+greeting notification
+my activity log settings
+how do I update my profile
+how do I work with git
+what is a work item
+are there new releases
+my new task
+help me
+what is this
+check my inbox
+what is my password
+project overview
+tickets assigned to me
+[person]
+Talks with Michael
+Find appointments with Lily
+Have I met Sophia yet
+Get all meetings with James
+What did I speak to Rebecca about
+Contributions from Jan
+What did Eric do yesterday
+Find work by Mara
+What was I discussing with Marie
+Show me Frank's updates
+When did I talk to Jack
+Hatte ich einen Anruf mit Paul
+Was habe ich mit Simon gestern geklärt
+Zeige die Änderungen von Ingo
+Suche Gespräche mit Daniel
+Was habe ich mit Kira diskutiert
+Finde meine Termine mit Laura
+Was hat Nora geschrieben
+Was hat Christian diese Woche verändert
+Zeig mir die Commits von Lukas
+[overview]
+Welche Aufgaben waren heute dran
+Woran habe ich diese Woche gesessen
+Was war mein Fortschritt
+Was habe ich neulich getan
+Was war diese Woche los
+How did I use my time this week
+What was my work about
+Summarize what I've been doing this week
+[search]
+project deadlines
+this week's release schedule
+last build
+time spent on checkout
+historical activity graph
+Zugriff auf GitLab
+Am Projekt arbeiten
+Teilen mit Kollegen
+issues with deployment
+commit message style

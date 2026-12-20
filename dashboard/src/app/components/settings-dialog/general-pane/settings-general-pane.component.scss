@@ -18,3 +18,35 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+
+summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 44px;
+  cursor: pointer;
+}
+
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.suggestions {
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 13.5px;
+
+  p {
+    margin: 4px 0 10px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+}

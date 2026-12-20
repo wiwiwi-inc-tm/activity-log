@@ -56,20 +56,20 @@ export class ActivitySelection {
       .filter(entry => entry.connections.some(key => active.has(key)))
   })
 
-  /** Entries of the connections the source filter shows, in this tab's range; Timeline filter applied. */
-  readonly filteredEntries: Signal<readonly EntryUiAdapter[]> = computed(() => {
+  /** The Timeline's range and shown connections, before the text filter narrows the list. */
+  readonly eligibleEntries = computed(() => {
     const from = this.viewState.dateFrom()
     const to = this.viewState.dateTo()
+    return this.shownEntries().filter(
+      entry => (!from || entry.dayKey >= from) && (!to || entry.dayKey <= to)
+    )
+  })
+
+  readonly filteredEntries: Signal<readonly EntryUiAdapter[]> = computed(() => {
     const query =
       this.viewState.currentView() === 'list' ? this.viewState.searchQuery().toLowerCase() : ''
-
-    return this.shownEntries().filter(entry => {
-      const day = entry.dayKey
-      if (from && day < from) return false
-      if (to && day > to) return false
-      if (query && !entry.searchText.includes(query)) return false
-      return true
-    })
+    const entries = this.eligibleEntries()
+    return query ? entries.filter(entry => entry.searchText.includes(query)) : entries
   })
 
   /**
@@ -86,18 +86,9 @@ export class ActivitySelection {
   })
 
   /** `filteredEntries` by local day, newest day first. */
-  readonly groupedByDay: Signal<readonly DayGroup<EntryUiAdapter>[]> = computed(() => {
-    const byDay = new Map<DayKey, EntryUiAdapter[]>()
-    for (const entry of this.filteredEntries()) {
-      const day = entry.dayKey
-      const entries = byDay.get(day)
-      if (entries) entries.push(entry)
-      else byDay.set(day, [entry])
-    }
-    return Array.from(byDay.entries())
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([date, entries]) => ({ date, entries }))
-  })
+  readonly groupedByDay: Signal<readonly DayGroup<EntryUiAdapter>[]> = computed(() =>
+    groupByDay(this.filteredEntries())
+  )
 
   /** What Export writes for the view on screen: the Timeline's list or what a calendar view draws. */
   readonly exportedEntries: Signal<readonly EntryUiAdapter[]> = computed(() =>
@@ -130,4 +121,17 @@ export class ActivitySelection {
   isolateConnection(key: ConnectionKey): void {
     this.viewState.isolateConnection(key, this.data.providerInfo())
   }
+}
+
+export function groupByDay(rows: readonly EntryUiAdapter[]): DayGroup<EntryUiAdapter>[] {
+  const byDay = new Map<DayKey, EntryUiAdapter[]>()
+  for (const entry of rows) {
+    const day = entry.dayKey
+    const entries = byDay.get(day)
+    if (entries) entries.push(entry)
+    else byDay.set(day, [entry])
+  }
+  return Array.from(byDay.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([date, entries]) => ({ date, entries }))
 }

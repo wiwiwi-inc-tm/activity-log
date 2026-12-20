@@ -7,4 +7,56 @@
     <h3 id="general-keyboard-title" class="general-section-title">Keyboard</h3>
     <app-settings-keyboard-card />
   </section>
+  @if (searchNotices) {
+    <section class="general-section" aria-labelledby="general-find-title">
+      <h3 id="general-find-title" class="general-section-title">Timeline Find</h3>
+      <div class="suggestions">
+        <strong>Smart suggestions</strong>
+        <p>
+          Find related titles and ask questions in English or German. Results can be inaccurate.
+          Searches stay on this computer.
+        </p>
+        <p role="status">
+          @switch (suggestions.busy()) {
+            @case ('checking') {
+              Checking for a local model…
+            }
+            @case ('downloading') {
+              Downloading and verifying the model…
+            }
+            @case ('removing') {
+              Removing the model…
+            }
+            @default {
+              @if (suggestions.enabled()) {
+                On · Works offline. Turning this off removes the model.
+              } @else {
+                Off · Uses a 15.3 MB download from Hugging Face.
+              }
+            }
+          }
+        </p>
+        @if (suggestions.error(); as error) {
+          <p role="alert">{{ error.message }} Direct Find is still available.</p>
+        }
+        <button
+          appButton
+          type="button"
+          size="sm"
+          [disabled]="!!suggestions.busy()"
+          (click)="suggestions.change(!suggestions.enabled())"
+        >
+          {{
+            suggestions.enabled() || suggestions.busy() === 'removing'
+              ? 'Turn off and remove model'
+              : 'Download and enable'
+          }}
+        </button>
+      </div>
+    </section>
+    <details>
+      <summary>Search model and licenses</summary>
+      <pre>{{ searchNotices }}</pre>
+    </details>
+  }
 </div>

@@ -10,7 +10,7 @@
       [placeholder]="placeholder()"
       [formField]="query"
       [appShortcut]="shortcut()"
-      (keydown.escape)="clear()"
+      (keydown)="key($event)"
     />
     @if (value()) {
       <button

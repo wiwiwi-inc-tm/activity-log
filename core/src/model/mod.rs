@@ -50,7 +50,7 @@ pub use common::{
     collect_options::CollectOptions, collect_request::CollectRequest,
     collection_failed_response::CollectionFailedResponse, connection_id::ConnectionId,
     export_file::ExportFile, export_outcome::ExportOutcome, export_request::ExportRequest,
-    identity_evidence::IdentityEvidence, key_file_reason::KeyFileReason,
+    find_intent::FindIntent, identity_evidence::IdentityEvidence, key_file_reason::KeyFileReason,
     legacy_file_dto::LegacyFileDto, legacy_import_report_dto::LegacyImportReportDto,
     legacy_import_skip_dto::LegacyImportSkipDto, legacy_skip_reason::LegacySkipReason,
     legacy_source::LegacySource, legacy_store_wait::LegacyStoreWait, local_app::LocalApp,
@@ -74,11 +74,11 @@ pub use common::{
     provider_fix_action::ProviderFixAction, provider_info::ProviderInfo,
     provider_kind_dto::ProviderKindDto, provider_problem::ProviderProblem,
     provider_status::ProviderStatus, providers_response::ProvidersResponse,
-    range_error::RangeError, remote_identity::RemoteIdentity,
-    remove_connection_request_dto::RemoveConnectionRequestDto, secret_store_info::SecretStoreInfo,
-    secret_store_kind_dto::SecretStoreKindDto, secret_stored_dto::SecretStoredDto, source::Source,
-    supported_os::SupportedOs, system_settings_pane::SystemSettingsPane, timestamp::Timestamp,
-    web_fix_action::WebFixAction,
+    range_error::RangeError, related_request::RelatedRequest, related_response::RelatedResponse,
+    remote_identity::RemoteIdentity, remove_connection_request_dto::RemoveConnectionRequestDto,
+    secret_store_info::SecretStoreInfo, secret_store_kind_dto::SecretStoreKindDto,
+    secret_stored_dto::SecretStoredDto, source::Source, supported_os::SupportedOs,
+    system_settings_pane::SystemSettingsPane, timestamp::Timestamp, web_fix_action::WebFixAction,
 };
 pub use diagnostics::{log_entry::LogEntry, log_level::LogLevel, logs_response::LogsResponse};
 pub use figma::{FigmaActivity, FigmaEditor, FigmaEntry, FigmaRunStart};

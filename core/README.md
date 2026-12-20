@@ -317,7 +317,10 @@ The [aggregator](src/aggregator/) orders entries newest first. A local Git row c
 matching push from GitLab and one commit from GitHub by full SHA and still counts as one fold.
 Unpaired events remain separate. The [exporter](src/export/) renders JSON or Markdown using the
 reader's time zone for day boundaries. The [Rust models](src/model/) own the contract. The
-[TypeScript generator](src/ts/mod.rs) supplies the dashboard.
+[TypeScript generator](src/ts/mod.rs) supplies the dashboard. For desktop Find, it exports
+`RelatedRequest` (query and visible titles), `RelatedResponse` (title positions or an intent)
+and the commands to check, change and use [optional smart suggestions](../desktop/README.md#offline-find).
+Direct Find runs in the dashboard without a model.
 
 Read the [core rules](AGENTS.md) and decisions on [connections](../docs/adr/0005-provider-connections.md),
 [sealed secrets](../docs/adr/0006-secure-secrets.md), [GitHub origins](../docs/adr/0007-github-api-origin.md)

@@ -33,7 +33,7 @@ import { SearchBarComponent } from '../search-bar/search-bar.component'
 import type { EntryUiAdapter } from '../../providers/types'
 import { dayIndexOf } from '../../utils/day-index'
 import { injectMinuteClock } from '../../utils/clock'
-import { dayKeyOf, type DayKey } from '../../utils/local-day'
+import { dayKeyOf, longDayLabel, type DayKey } from '../../utils/local-day'
 import { DayIndexComponent } from './day-index/day-index.component'
 import { type DayPositions, trackActiveDay } from './active-day'
 import { keepPlace, type Placement } from './keep-place'
@@ -42,6 +42,7 @@ import { followFeedKeys } from './feed-keys'
 import { trackAttachment } from './attachment'
 import { timelineEmptyState, timelineEmptyView } from './timeline-empty-state'
 import { TimelineRows, type TimelineRow } from './timeline-rows'
+import { TimelineFind } from './timeline-find.service'
 import { drawnDays, drawnIndexes, timelineItems } from './timeline-items'
 import { indicatorDistance, pullToRefresh, type PullState } from './pull-to-refresh'
 import { TopLayer } from '../../layouts/shell/top-layer.service'
@@ -72,6 +73,7 @@ function pixelsOf(style: CSSStyleDeclaration, property: string, fallback: number
 @Component({
   selector: 'app-timeline',
   imports: [EmptyStateComponent, ButtonComponent, SearchBarComponent, DayIndexComponent],
+  providers: [TimelineFind],
   templateUrl: './timeline.component.html',
   styleUrl: './timeline.component.scss',
 })
@@ -79,6 +81,8 @@ export class TimelineComponent {
   protected readonly selection = inject(ActivitySelection)
   protected readonly viewState = inject(ActivityViewStateService)
   protected readonly data = inject(ActivityDataService)
+  protected readonly find = inject(TimelineFind)
+  private readonly search = viewChild.required(SearchBarComponent)
 
   /** Row widths (in %) for the loading skeleton. */
   protected readonly skeletonGroups = [
@@ -86,16 +90,32 @@ export class TimelineComponent {
     [58, 80],
   ]
 
+  protected readonly matches = computed(() => {
+    const result = this.find.results()
+    const labels = new Map<string, string>()
+    if (!result || (result.kind === 'done' && result.intent === 'overview')) return labels
+    for (const [index, hit] of result.direct.entries()) {
+      if (index === 0) labels.set(hit.trackKey, 'Top match')
+      else if (hit.evidence) labels.set(hit.trackKey, 'Match')
+    }
+    if (result.kind === 'done') {
+      for (const hit of result.related) labels.set(hit.trackKey, 'Related')
+    }
+    return labels
+  })
+
   protected readonly summary = computed(() => {
-    const groups = this.selection.groupedByDay()
+    const groups = this.find.groups()
     const events = groups.reduce((total, group) => total + group.entries.length, 0)
     const query = this.viewState.searchQuery().trim()
     const base = `${events} ${events === 1 ? 'event' : 'events'} across ${groups.length} ${groups.length === 1 ? 'day' : 'days'}`
+    const result = this.find.results()
+    if (result?.kind === 'done' && result.intent === 'overview') return 'Recent activity · ' + base
     return query ? `${base} matching “${query}”` : base
   })
 
-  protected readonly emptyState = computed(() =>
-    timelineEmptyView(
+  protected readonly emptyState = computed(() => {
+    const empty = timelineEmptyView(
       timelineEmptyState({
         query: this.viewState.searchQuery().trim(),
         status: this.data.collectionStatus(),
@@ -104,7 +124,52 @@ export class TimelineComponent {
         coverage: this.selection.rangeCoverage(),
       })
     )
-  )
+    if (empty.action?.kind !== 'clear-search') return empty
+    const date = this.find.date()
+    if (date) {
+      const day = date.day
+      if (!day)
+        return { ...empty, title: 'Invalid date', message: 'Check the day, month and year.' }
+      const from = this.viewState.dateFrom()
+      const to = this.viewState.dateTo()
+      const label = longDayLabel(day)
+      if ((from && day < from) || (to && day > to))
+        return {
+          ...empty,
+          title: label + ' is outside the selected dates',
+          message: 'Change the date range and collect again.',
+        }
+      return {
+        ...empty,
+        title: 'No matches on ' + label,
+        message: 'Check the selected sources or try another search.',
+      }
+    }
+    const result = this.find.results()
+    if (result?.kind !== 'done') return empty
+    switch (result.intent) {
+      case 'greeting':
+        return {
+          ...empty,
+          title: 'Hello!',
+          message: 'Try a name, a project or a question like “What kept me busy yesterday?”',
+        }
+      case 'overview':
+        return {
+          ...empty,
+          title: 'No work found for that period',
+          message: 'Check the selected dates and sources.',
+        }
+      case 'person':
+        return {
+          ...empty,
+          title: 'No matching author or meeting organizer',
+          message: 'Check the selected dates and sources.',
+        }
+      default:
+        return empty
+    }
+  })
 
   private readonly clock = injectMinuteClock()
   /** Today, which changes at midnight: the timeline stays open all session. */
@@ -112,9 +177,7 @@ export class TimelineComponent {
 
   private readonly rows = new TimelineRows()
   /** The list, ready to draw: the template binds plain values, not per-row function calls. */
-  protected readonly days = computed(() =>
-    this.rows.days(this.selection.groupedByDay(), this.todayKey())
-  )
+  protected readonly days = computed(() => this.rows.days(this.find.groups(), this.todayKey()))
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement
   private readonly isPhone = inject(BreakpointState).phone
@@ -212,7 +275,7 @@ export class TimelineComponent {
   /** The side day index, from the oldest to the newest day the list shows. */
   protected readonly dayIndex = computed(() =>
     dayIndexOf(
-      new Map(this.selection.groupedByDay().map(group => [group.date, group.entries.length])),
+      new Map(this.find.groups().map(group => [group.date, group.entries.length])),
       this.todayKey()
     )
   )
@@ -301,6 +364,20 @@ export class TimelineComponent {
       scrolled: () => this.motion.dropGhosts(),
     })
     restoresScroll(this.scroller, () => 0, place)
+    listener(this.scroller, 'keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Escape') this.dismissFind(event)
+      if (
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        this.find.hits().length
+      )
+        this.moveMatch(event)
+    })
     followFeedKeys({
       scroller: this.scroller,
       count: () => this.days().length,
@@ -312,13 +389,16 @@ export class TimelineComponent {
     })
     // A window blur can send focusout with no destination. Keep the item until a focusin
     // actually moves focus to another element, including one outside the scroller.
-    listener(this.host.ownerDocument, 'focusin', (event: FocusEvent) =>
+    listener(this.host.ownerDocument, 'focusin', (event: FocusEvent) => {
       this.followFocus(event.target)
-    )
+    })
     const fonts = this.host.ownerDocument.fonts
     if (fonts) listener(fonts, 'loadingdone', () => this.measureTitle(true))
     afterNextRender({ read: measure })
     resizeObserver([this.scroller, this.content, this.controls], measure)
+    watcher(this.attached, attached => {
+      if (!attached) this.find.dismiss()
+    })
     afterRenderEffect({
       write: () => {
         this.virtualRows().shouldAdjustScrollPositionOnItemSizeChange = NO_ADJUSTMENT
@@ -508,7 +588,7 @@ export class TimelineComponent {
   private announceSettled(): void {
     const announcer = inject(LiveAnnouncer)
     const shown = computed(() =>
-      !this.data.isLoading() && this.selection.groupedByDay().length > 0 ? this.summary() : null
+      !this.data.isLoading() && this.find.groups().length > 0 ? this.summary() : null
     )
     const onScreen = computed(
       () =>
@@ -551,6 +631,36 @@ export class TimelineComponent {
     void this.data.collectRange(range)
   }
 
+  protected submitFind(): void {
+    const first = this.find.hits()[0]
+    if (first) void this.find.open(first)
+    else this.find.submit()
+  }
+
+  private moveMatch(event: KeyboardEvent): void {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    const layout = this.layout()
+    const key = target.dataset['entry']
+    const index = target instanceof HTMLInputElement ? -1 : key && layout.indexes.get(key)
+    if (typeof index !== 'number') return
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    if (index === -1 && step < 0) return
+    event.preventDefault()
+    for (let next = index + step; next < layout.items.length; next += step) {
+      if (next < 0) return this.search().focus()
+      if (layout.items[next]?.kind === 'row') return this.focusItem(next)
+    }
+  }
+
+  protected dismissFind(event?: KeyboardEvent): void {
+    if (!this.find.active() || event?.isComposing || event?.keyCode === 229) return
+    event?.preventDefault()
+    if (event?.repeat) return
+    this.search().focus()
+    this.find.dismiss()
+  }
+
   protected focusFirstEntry(day: DayKey): void {
     const header = this.layout().indexes.get(day)
     if (header !== undefined) this.focusItem(header + 1)
@@ -562,6 +672,8 @@ export class TimelineComponent {
       void this.viewState.openGroup(row.members.map(member => member.trackKey))
       return
     }
-    void this.viewState.openEvent(row.entry.trackKey)
+    const hit = this.find.hits().find(hit => hit.trackKey === row.key)
+    if (hit) void this.find.open(hit)
+    else void this.viewState.openEvent(row.entry.trackKey)
   }
 }

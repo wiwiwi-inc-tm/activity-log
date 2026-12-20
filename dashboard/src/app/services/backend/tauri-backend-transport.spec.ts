@@ -13,6 +13,7 @@ import {
 } from '../../testing/activity-fixtures'
 import type { RuntimeState, UpdateInfo } from '../../generated/activity'
 import { BackendOperations } from './backend-contract'
+import { ActivityBackendClient } from './backend-client'
 import { BackendFailure } from './backend-failure'
 import type { RuntimeStreamHandlers } from './runtime-stream'
 import { TauriBackendTransport } from './tauri-backend-transport'
@@ -40,6 +41,55 @@ describe('TauriBackendTransport', () => {
   function setup(): TauriBackendTransport {
     return TestBed.inject(TauriBackendTransport)
   }
+
+  it('separates the local installation check from explicit model changes', async () => {
+    const calls = mockInvoke(command => command === 'set_smart_suggestions')
+    const client = TestBed.inject(ActivityBackendClient)
+    await expect(client.smartSuggestionsEnabled()).resolves.toBe(false)
+    await expect(client.setSmartSuggestions(true)).resolves.toBe(true)
+    expect(calls).toEqual([
+      { command: 'smart_suggestions_enabled', args: {} },
+      { command: 'set_smart_suggestions', args: { request: true } },
+    ])
+  })
+
+  it('sends just the query and titles and preserves the local ranking', async () => {
+    const calls = mockInvoke(() => ({ indices: [1, 0] }))
+    const request = { query: 'sign in', titles: ['Login', 'Anmelden'] }
+    await expect(TestBed.inject(ActivityBackendClient).findRelated(request)).resolves.toEqual({
+      indices: [1, 0],
+    })
+    expect(calls).toEqual([{ command: 'find_related', args: { request } }])
+  })
+
+  it('accepts a classifier answer without a title index', async () => {
+    mockInvoke(() => ({ intent: 'overview' }))
+    await expect(
+      TestBed.inject(ActivityBackendClient).findRelated({ query: 'private', titles: [] })
+    ).resolves.toEqual({ intent: 'overview' })
+  })
+
+  it.each([
+    null,
+    {},
+    { intent: 'other' },
+    { intent: 'person', indices: [] },
+    { intent: 'greeting', query: 'echo' },
+    { indices: null },
+    { indices: [0], query: 'echo' },
+    { indices: ['0'] },
+    { indices: [0, 0] },
+    { indices: [0.1] },
+    { indices: [-1] },
+    { indices: [6] },
+    { indices: [0, 1, 2, 3, 4, 5] },
+  ])('refuses an invalid Related reply %j', async reply => {
+    mockInvoke(() => reply)
+    const client = TestBed.inject(ActivityBackendClient)
+    await expect(
+      client.findRelated({ query: 'private', titles: Array(6).fill('local') })
+    ).rejects.toMatchObject({ kind: 'internal' })
+  })
 
   it('invokes reads by command name without a payload', async () => {
     const invocations = mockInvoke(() => ({ entries: [] }))

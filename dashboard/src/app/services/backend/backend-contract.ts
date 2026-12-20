@@ -1,5 +1,6 @@
 import {
   DESKTOP_COMMANDS,
+  FIND_LIMIT,
   type AddConnectionRequestDto,
   type AddConnectionResponseDto,
   type CollectAnswer,
@@ -17,13 +18,15 @@ import {
   type ProviderConfigSnapshotDto,
   type RemoveConnectionRequestDto,
   type RecheckAnswer,
+  type RelatedRequest,
+  type RelatedResponse,
   type RuntimeState,
   type UpdateInfo,
   type UpdateRequest,
 } from '../../generated/activity'
 import { BackendFailure } from './backend-failure'
 import { hasSavedSettings, isSettingsCheck, isSettingsSnapshot } from './provider-config-response'
-import { isCollectAnswer } from './runtime-message'
+import { isCollectAnswer, isRecord } from './runtime-message'
 import { isUpdateInfo } from './update-info'
 
 /** A command the desktop app registers (`core::ipc`). */
@@ -98,6 +101,34 @@ function command<Req, Res>(
 }
 
 export const BackendOperations = {
+  smartSuggestionsEnabled: read<boolean>({
+    label: 'Smart suggestions',
+    tauri: DESKTOP_COMMANDS.smartSuggestionsEnabled,
+    validate: value => typeof value === 'boolean',
+  }),
+  setSmartSuggestions: command<boolean, boolean>({
+    label: 'Change smart suggestions',
+    tauri: DESKTOP_COMMANDS.setSmartSuggestions,
+    validate: value => typeof value === 'boolean',
+  }),
+  findRelated: command<RelatedRequest, RelatedResponse>({
+    label: 'Related activity',
+    tauri: DESKTOP_COMMANDS.findRelated,
+    validate: (value): boolean => {
+      if (!isRecord(value) || Object.keys(value).length !== 1) return false
+      if ('intent' in value) {
+        const intent = value['intent']
+        return intent === 'overview' || intent === 'person' || intent === 'greeting'
+      }
+      const indices = value['indices']
+      return (
+        Array.isArray(indices) &&
+        indices.length <= FIND_LIMIT &&
+        indices.every(index => Number.isSafeInteger(index) && index >= 0) &&
+        new Set(indices).size === indices.length
+      )
+    },
+  }),
   /**
    * Both parts of the host's state, as one coherent pair with the host's stamps: the desktop
    * app's handshake before its events. The browser follows `GET /api/events` instead.
