@@ -8,7 +8,8 @@ import type {
 } from '../generated/activity'
 import type { ConnectionKey } from '../providers/connection'
 import { createEntryAdapter } from '../providers/provider-adapter'
-import { findActivity, type FindResult } from './find-activity'
+import { addDaysToKey } from '../utils/local-day'
+import { findActivity, findDate, intentRows, type FindResult } from './find-activity'
 
 const timestamp = '2026-11-17T10:10:00Z'
 const sha = 'abcdef0123456789abcdef0123456789abcdef01'
@@ -69,7 +70,64 @@ function meeting(title: string, organizer?: string): CalendarEntry {
   }
 }
 
+describe('Find dates', () => {
+  it.each([
+    ['What kept me busy at 14 dec? ', '2026-12-14', 'What kept me busy'],
+    ['What kept me busy 20 november?', '2026-11-20', 'What kept me busy'],
+    ['Was habe ich am 14. Dez. gemacht?', '2026-12-14', 'Was habe ich gemacht'],
+    ['Dec 14, 2025', '2025-12-14', ''],
+    ['Review on 2026-12-14', '2026-12-14', 'Review'],
+    ['PAY-42 on 14 December', '2026-12-14', 'PAY-42'],
+    ['29 Feb 2024', '2024-02-29', ''],
+    ['31 November', null, ''],
+    ['2026-02-29', null, ''],
+  ])('separates the calendar day in %s', (text, day, query) => {
+    expect(findDate(text!, '2026-11-20', '2027-01-03')).toEqual({ day, query })
+  })
+
+  it('leaves identifiers and ordinary words alone', () => {
+    for (const text of ['PAY-14 Dec', '14 decisions', 'owner/repo#20 November', 'December release'])
+      expect(findDate(text, null, null)).toBeUndefined()
+  })
+})
+
 describe('findActivity', () => {
+  it('limits overviews to the requested local day and visible parts, keeping specific queries literal', () => {
+    const rows = [createEntryAdapter(folded)]
+    const active = new Set<ConnectionKey>(['gitlab/work'])
+    const day = rows[0].dayKey
+    const tomorrow = addDaysToKey(day, 1)
+    for (const query of ['What did I work on yesterday?', 'Was habe ich gestern gemacht?']) {
+      const result = intentRows('overview', rows, active, query, tomorrow)
+      expect(result).toMatchObject([
+        { source: 'gitlab', title: 'Lab subject', evidence: 'org/labrepo' },
+      ])
+      expect(intentRows('overview', rows, active, query, day)).toEqual([])
+    }
+    expect(intentRows('overview', rows, active, 'what did I do today', day)).toHaveLength(1)
+    expect(intentRows('overview', rows, active, 'this week', tomorrow)).toHaveLength(1)
+    expect(intentRows('overview', rows, active, 'last week', tomorrow)).toEqual([])
+    expect(intentRows('overview', rows, active, 'letzte Woche', addDaysToKey(day, 7))).toHaveLength(
+      1
+    )
+    expect(intentRows('person', rows, active, 'work with Kev')).toEqual([])
+  })
+
+  it('restricts person requests to whole visible names, and never invents greeting results', () => {
+    const rows = [git, meeting('Review', 'Kevin Brown'), meeting('Design', 'Kev')].map(entry =>
+      createEntryAdapter(entry)
+    )
+    const active = new Set(rows.flatMap(row => row.connections))
+    expect(intentRows('person', rows, active, 'What did I discuss with Kevin?')).toMatchObject([
+      { title: 'Review', evidence: 'Kevin Brown' },
+    ])
+    expect(intentRows('person', rows, active, 'work by Kev').map(row => row.title)).toEqual([
+      'Local subject',
+      'Design',
+    ])
+    expect(intentRows('greeting', rows, active, 'Hi')).toEqual([])
+  })
+
   it('keeps keys whole, placing a typed key before a mention in a title', () => {
     const issue: JiraEntry = {
       source: 'jira',

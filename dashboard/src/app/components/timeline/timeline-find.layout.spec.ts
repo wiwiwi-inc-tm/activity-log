@@ -2,6 +2,7 @@
 import { TestBed } from '@angular/core/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
+import { SmartSuggestions } from '../../services/smart-suggestions.service'
 import { ActivitySelection } from '../../services/activity-selection.service'
 import { ActivityBackendClient } from '../../services/backend/backend-client'
 import { RuntimeEnvironmentService } from '../../services/backend/runtime-environment.service'
@@ -11,10 +12,8 @@ import { waitForLayout } from '../../testing/layout'
 
 const field = (): ReturnType<typeof page.getByRole> =>
   page.getByRole('searchbox', { name: 'Filter activity' })
-const results = (): ReturnType<typeof page.getByRole> =>
-  page.getByRole('region', { name: 'Find results' })
 const hits = (): HTMLButtonElement[] => [
-  ...document.querySelectorAll<HTMLButtonElement>('app-find-results .hit'),
+  ...document.querySelectorAll<HTMLButtonElement>('app-timeline .timeline .entry'),
 ]
 
 async function openTimeline(width: number): Promise<OpenApp> {
@@ -38,45 +37,104 @@ async function openTimeline(width: number): Promise<OpenApp> {
   return app
 }
 
-describe('Find above the Timeline', () => {
-  it('finds an author absent from the filter and restores the same button on close', async () => {
+describe('Find in the Timeline', () => {
+  it.each([1440, 900, 390])(
+    'aligns the field with the day card at %i px and shows each match once',
+    async width => {
+      await openTimeline(width)
+      const input = document.querySelector('.search-field')!
+      const checkEdges = (): void => {
+        const fieldBox = input.getBoundingClientRect()
+        const card = document.querySelector('.entries')!.getBoundingClientRect()
+        expect(Math.abs(fieldBox.left - card.left)).toBeLessThan(1)
+        expect(Math.abs(fieldBox.right - card.right)).toBeLessThan(1)
+      }
+      checkEdges()
+      const top = page.getByRole('feed').element().getBoundingClientRect().top
+      await field().fill('login')
+      await expect.element(page.getByText('Top match')).toBeVisible()
+      await waitForLayout()
+      checkEdges()
+      expect(hits()).toHaveLength(1)
+      expect(hits()[0]?.textContent).toContain('checkout')
+      expect(page.getByRole('feed').element().getBoundingClientRect().top).toBe(top)
+    }
+  )
+
+  it('opens the actual author match by click and restores focus on close', async () => {
     const { router, backend } = await openTimeline(1280)
     const calls = backend.requests.length
     await field().fill('Laya')
-    await expect.element(results()).toBeVisible()
+    await expect.element(page.getByText('Top match')).toBeVisible()
     const hit = hits()[0]!
     expect(hit.textContent).toContain('Repair sign-in')
     expect(backend.requests).toHaveLength(calls)
     expect(TestBed.inject(ActivitySelection).exportedEntries()).toEqual([])
-    await waitForLayout()
-    for (let i = 0; i < 6 && document.activeElement !== hit; i++) await userEvent.keyboard('{Tab}')
-    expect(document.activeElement).toBe(hit)
-    await userEvent.keyboard('{Enter}')
+    await userEvent.click(hit)
     await expect.poll(() => document.activeElement?.id).toBe('event-detail-title')
     expect(router.url).toContain('q=Laya')
+    expect(TestBed.inject(ActivitySelection).selectedEntry()?.source).toBe('git')
     await userEvent.keyboard('{Escape}')
     await expect.poll(() => document.activeElement).toBe(hit)
     expect(router.url).toBe('/timeline?q=Laya')
     await userEvent.keyboard('{Escape}')
-    await expect.element(results()).not.toBeInTheDocument()
     await expect.element(field()).toHaveValue('Laya')
     await expect.element(field()).toHaveFocus()
     await userEvent.keyboard('{Escape}')
     await expect.element(field()).toHaveValue('')
   })
 
-  it('puts Related below direct results, leaves the list alone and fits a phone', async () => {
+  it('opens the best match on Enter after results arrive', async () => {
+    await openTimeline(1280)
+    await field().fill('login')
+    await expect.element(page.getByText('Top match')).toBeVisible()
+    await userEvent.keyboard('{Enter}')
+    await expect.poll(() => document.activeElement?.id).toBe('event-detail-title')
+    expect(TestBed.inject(ActivitySelection).selectedEntry()?.source).toBe('jira')
+  })
+
+  it('uses the day cards for activity questions and reports missing or invalid days', async () => {
+    await openTimeline(1280)
+    vi.spyOn(TestBed.inject(RuntimeEnvironmentService), 'isTauri').mockReturnValue(true)
+    vi.spyOn(TestBed.inject(ActivityBackendClient), 'setSmartSuggestions').mockResolvedValue(true)
+    await TestBed.inject(SmartSuggestions).change(true)
+    const model = vi.spyOn(TestBed.inject(ActivityBackendClient), 'findRelated')
+    model.mockResolvedValueOnce({ intent: 'greeting' }).mockResolvedValue({ intent: 'overview' })
+    await field().fill('Hey there')
+    await expect.element(page.getByText('Hello!', { exact: true })).toBeVisible()
+    expect(hits()).toHaveLength(0)
+    await field().fill('What kept me busy at 18 May? ')
+    await expect.element(page.getByText(/Recent activity · 2 events/)).toBeVisible()
+    expect(hits()).toHaveLength(2)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(hits()[0])
+    await userEvent.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(hits()[1])
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}')
+    await expect.element(field()).toHaveFocus()
+    await field().fill('What kept me busy 20 november?')
+    await expect.element(page.getByText(/20 November 2026 is outside/)).toBeVisible()
+    expect(hits()).toHaveLength(0)
+    await field().fill('31 November')
+    await expect.element(page.getByText('Invalid date')).toBeVisible()
+    await field().fill('17 May')
+    await expect.element(page.getByText(/No matches on .*17 May 2026/)).toBeVisible()
+    expect(model).toHaveBeenCalledTimes(2)
+  })
+
+  it('merges Related into the same phone list, keeps exports literal and opens the related event', async () => {
     await openTimeline(390)
     vi.spyOn(TestBed.inject(RuntimeEnvironmentService), 'isTauri').mockReturnValue(true)
+    vi.spyOn(TestBed.inject(ActivityBackendClient), 'setSmartSuggestions').mockResolvedValue(true)
+    await TestBed.inject(SmartSuggestions).change(true)
     const related = vi
       .spyOn(TestBed.inject(ActivityBackendClient), 'findRelated')
       .mockResolvedValue({ indices: [0] })
+    // Let live results settle. Enter after the debounce would open the first row.
     await field().fill('login trouble')
-    await userEvent.keyboard('{Enter}')
-    await expect.poll(() => hits().length).toBe(2)
-    expect(hits()[0]?.textContent).toContain('checkout')
-    expect(hits()[1]?.previousElementSibling?.textContent).toContain('Related')
-    expect(hits()[1]?.textContent).toContain('Repair sign-in')
+    await expect.element(page.getByText('Related', { exact: true })).toBeVisible()
+    expect(hits()).toHaveLength(2)
+    expect(document.querySelectorAll('.entries')).toHaveLength(1)
     expect(
       TestBed.inject(ActivitySelection)
         .exportedEntries()
@@ -87,17 +145,9 @@ describe('Find above the Timeline', () => {
       expect(hit.scrollWidth).toBeLessThanOrEqual(hit.clientWidth)
       expect(hit.getBoundingClientRect().right).toBeLessThanOrEqual(390)
     }
-    await page.viewport(1280, 800)
-    await waitForLayout()
-    await page.getByRole('button', { name: 'Find', exact: true }).click()
     expect(related).toHaveBeenCalledTimes(1)
-    const dismiss = page.getByRole('button', { name: 'Dismiss results' })
-    await dismiss.hover()
-    await expect
-      .poll(() => document.querySelector('.cdk-overlay-container')?.textContent)
-      .toContain('Dismiss results')
-    await dismiss.click()
-    await expect.element(field()).toHaveValue('login trouble')
-    await expect.element(results()).not.toBeInTheDocument()
+    await page.getByRole('button', { name: /Repair sign-in/ }).click()
+    await expect.poll(() => document.activeElement?.id).toBe('event-detail-title')
+    expect(TestBed.inject(ActivitySelection).selectedEntry()?.source).toBe('git')
   })
 })

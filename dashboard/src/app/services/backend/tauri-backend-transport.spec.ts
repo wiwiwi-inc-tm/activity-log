@@ -42,6 +42,17 @@ describe('TauriBackendTransport', () => {
     return TestBed.inject(TauriBackendTransport)
   }
 
+  it('separates the local installation check from explicit model changes', async () => {
+    const calls = mockInvoke(command => command === 'set_smart_suggestions')
+    const client = TestBed.inject(ActivityBackendClient)
+    await expect(client.smartSuggestionsEnabled()).resolves.toBe(false)
+    await expect(client.setSmartSuggestions(true)).resolves.toBe(true)
+    expect(calls).toEqual([
+      { command: 'smart_suggestions_enabled', args: {} },
+      { command: 'set_smart_suggestions', args: { request: true } },
+    ])
+  })
+
   it('sends just the query and titles and preserves the local ranking', async () => {
     const calls = mockInvoke(() => ({ indices: [1, 0] }))
     const request = { query: 'sign in', titles: ['Login', 'Anmelden'] }
@@ -51,9 +62,19 @@ describe('TauriBackendTransport', () => {
     expect(calls).toEqual([{ command: 'find_related', args: { request } }])
   })
 
+  it('accepts a classifier answer without a title index', async () => {
+    mockInvoke(() => ({ intent: 'overview' }))
+    await expect(
+      TestBed.inject(ActivityBackendClient).findRelated({ query: 'private', titles: [] })
+    ).resolves.toEqual({ intent: 'overview' })
+  })
+
   it.each([
     null,
     {},
+    { intent: 'other' },
+    { intent: 'person', indices: [] },
+    { intent: 'greeting', query: 'echo' },
     { indices: null },
     { indices: [0], query: 'echo' },
     { indices: ['0'] },

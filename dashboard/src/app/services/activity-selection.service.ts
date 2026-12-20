@@ -86,18 +86,9 @@ export class ActivitySelection {
   })
 
   /** `filteredEntries` by local day, newest day first. */
-  readonly groupedByDay: Signal<readonly DayGroup<EntryUiAdapter>[]> = computed(() => {
-    const byDay = new Map<DayKey, EntryUiAdapter[]>()
-    for (const entry of this.filteredEntries()) {
-      const day = entry.dayKey
-      const entries = byDay.get(day)
-      if (entries) entries.push(entry)
-      else byDay.set(day, [entry])
-    }
-    return Array.from(byDay.entries())
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([date, entries]) => ({ date, entries }))
-  })
+  readonly groupedByDay: Signal<readonly DayGroup<EntryUiAdapter>[]> = computed(() =>
+    groupByDay(this.filteredEntries())
+  )
 
   /** What Export writes for the view on screen: the Timeline's list or what a calendar view draws. */
   readonly exportedEntries: Signal<readonly EntryUiAdapter[]> = computed(() =>
@@ -130,4 +121,17 @@ export class ActivitySelection {
   isolateConnection(key: ConnectionKey): void {
     this.viewState.isolateConnection(key, this.data.providerInfo())
   }
+}
+
+export function groupByDay(rows: readonly EntryUiAdapter[]): DayGroup<EntryUiAdapter>[] {
+  const byDay = new Map<DayKey, EntryUiAdapter[]>()
+  for (const entry of rows) {
+    const day = entry.dayKey
+    const entries = byDay.get(day)
+    if (entries) entries.push(entry)
+    else byDay.set(day, [entry])
+  }
+  return Array.from(byDay.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([date, entries]) => ({ date, entries }))
 }

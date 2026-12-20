@@ -8,6 +8,12 @@ Apply [root rules](../AGENTS.md) and these rules together.
 - The webview's capabilities grant no `shell:`, `opener:`, `updater:` or `process:` permission. Updates, notifications and window state are called from Rust only. One test checks every capability file for updater and process. The shell and opener test reads only `default.json`; extend it for a new capability file
 - The one notification permission is the page's `window.Notification` permission query; the page never notifies. Window state never saves visibility or decorations
 
+## Timeline Find
+
+- Direct Find stays in the dashboard. Only the main desktop window can check, install or remove the optional model and call `find_related`.
+- Only **Download and enable** may start a model download. Keep the pinned HTTPS destinations, byte bounds, digest checks and atomic cache installation in `src/related/install/`. Never send queries or titles with a download. Opening a local model rechecks it. Removal drops the in-memory model under the search lock and deletes its file.
+- The model files in `resources/univo/` are for tests and training. Keep them out of production builds.
+
 ## Local fixes (`src/fix_action/`)
 
 - `open_local_fix` decodes its request strictly (typed connection and target, no URL or argument) and acts only in the main window on macOS, only for the exact action the host currently publishes for that connection

@@ -35,6 +35,7 @@ tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
 # AWS-LC.
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["zip", "system-proxy"] }
 tauri-plugin-window-state = "2.5.1"
+tempfile = "3.27.0"
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -62,7 +63,6 @@ minisign-verify = "0.3"
 muda = { version = "0.22.2", default-features = false }
 rustls = { version = "0.23.48", default-features = false }
 strum.workspace = true
-tempfile = "3.27.0"
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # The mock runtime, to call commands as the dashboard does and see what they answer.
 tauri = { version = "2.13.0", features = ["test"] }

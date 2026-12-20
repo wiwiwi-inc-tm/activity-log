@@ -25,7 +25,4 @@
       <app-key-tag class="search-hint" [shortcut]="id" />
     }
   </div>
-  @if (findActive() !== null && value().trim()) {
-    <button appButton (click)="submitFind.emit()">Find</button>
-  }
 </div>

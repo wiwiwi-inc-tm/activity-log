@@ -39,6 +39,8 @@ macro_rules! app_commands {
             commands::add_connection,
             commands::remove_connection,
             commands::recheck_connection,
+            crate::related::smart_suggestions_enabled,
+            crate::related::set_smart_suggestions,
             crate::related::find_related,
             commands::save_export,
             commands::open_url,
@@ -92,7 +94,6 @@ pub fn run() {
         )
         .manage(app_menu::AppMenu::<tauri::Wry>::default())
         .manage(commands::ExportTurn::default())
-        .manage(related::Related::default())
         .manage(legacy_import::ImportReport::default())
         .on_menu_event(|app, event| app_menu::chosen(app, event.id()))
         .on_page_load(|webview, payload| {
@@ -102,6 +103,13 @@ pub fn run() {
         })
         .invoke_handler(app_commands!())
         .setup(move |app| {
+            app.manage(related::Related::new(app.path().cache_dir().ok().map(
+                |dir| {
+                    dir.join(profile.folder())
+                        .join("cache")
+                        .join("find-univo-ee7c2cb7.bin")
+                },
+            )));
             deep_link::setup(app.handle());
             if let Some(window) = app.get_webview_window(deep_link::MAIN_WINDOW) {
                 if profile == activity_log_core::profile::Profile::Dev {

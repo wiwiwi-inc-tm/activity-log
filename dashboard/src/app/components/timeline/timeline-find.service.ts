@@ -1,12 +1,23 @@
 import { DestroyRef, Service, computed, effect, inject, linkedSignal, signal } from '@angular/core'
 import { debounceCallback } from '@signality/core/scheduling/debounce-callback'
-import { FIND_LIMIT, RELATED_MAX_TEXT_BYTES, RELATED_MAX_TITLES } from '../../generated/activity'
-import { findActivity, type DirectHit, type FindRow } from '../../models/find-activity'
+import {
+  FIND_LIMIT,
+  RELATED_MAX_TEXT_BYTES,
+  RELATED_MAX_TITLES,
+  type FindIntent,
+} from '../../generated/activity'
+import {
+  findActivity,
+  findDate,
+  intentRows,
+  type DirectHit,
+  type FindRow,
+} from '../../models/find-activity'
 import { ActivityDataService } from '../../services/activity-data.service'
-import { ActivitySelection } from '../../services/activity-selection.service'
+import { ActivitySelection, groupByDay } from '../../services/activity-selection.service'
 import { ActivityViewStateService } from '../../services/activity-view-state.service'
 import { ActivityBackendClient } from '../../services/backend/backend-client'
-import { RuntimeEnvironmentService } from '../../services/backend/runtime-environment.service'
+import { SmartSuggestions } from '../../services/smart-suggestions.service'
 
 const encoder = new TextEncoder()
 // Match Rust's whitespace check, including U+0085 which JS trim() leaves behind.
@@ -26,7 +37,11 @@ interface Pending extends Results {
 type Answer =
   | Pending
   | (Results & { readonly kind: 'unavailable' | 'tooLong' })
-  | (Results & { readonly kind: 'done'; readonly related: readonly FindRow[] })
+  | (Results & {
+      readonly kind: 'done'
+      readonly intent?: FindIntent
+      readonly related: readonly FindRow[]
+    })
 
 /** Find has no URL of its own. Only an edit or explicit submission starts it. */
 @Service({ autoProvided: false })
@@ -34,7 +49,7 @@ export class TimelineFind {
   private readonly view = inject(ActivityViewStateService)
   private readonly selection = inject(ActivitySelection)
   private readonly data = inject(ActivityDataService)
-  private readonly runtime = inject(RuntimeEnvironmentService)
+  private readonly suggestions = inject(SmartSuggestions)
   private readonly client = inject(ActivityBackendClient)
   private readonly lifetime = inject(DestroyRef)
 
@@ -43,12 +58,18 @@ export class TimelineFind {
     if (!HAS_TEXT.test(query.trim()) || this.view.currentView() !== 'list') return null
     const snapshot = this.data.activitySnapshot()
     if (!snapshot) return null
+    const from = this.view.dateFrom()
+    const to = this.view.dateTo()
+    const date = findDate(query, from, to)
+    const entries = this.selection.eligibleEntries()
     return {
       query,
-      from: this.view.dateFrom(),
-      to: this.view.dateTo(),
+      from,
+      to,
+      date,
       snapshot,
-      entries: this.selection.eligibleEntries(),
+      smart: this.suggestions.enabled(),
+      entries: date ? entries.filter(entry => entry.dayKey === date.day) : entries,
       active: this.view.activeConnections(),
     }
   })
@@ -74,16 +95,43 @@ export class TimelineFind {
         [...scope.active].some(key => !old.active.has(key))
       )
         return null
-      if (previous.value.kind === 'waiting' || scope.snapshot.revision === old.snapshot.revision)
+      if (
+        previous.value.kind === 'waiting' ||
+        (scope.smart === old.smart && scope.snapshot.revision === old.snapshot.revision)
+      )
         return previous.value
       return this.search(scope)
     },
   })
-  readonly active = computed(() => this.attempt() !== null)
   readonly results = computed(() => {
     const attempt = this.attempt()
     return attempt?.kind === 'waiting' ? null : attempt
   })
+  readonly date = computed(() => (this.attempt() ? this.scope()?.date : undefined))
+  readonly hits = computed<readonly DirectHit[]>(() => {
+    const result = this.results()
+    if (!result) return []
+    return result.kind === 'done' ? [...result.direct, ...result.related] : result.direct
+  })
+  readonly active = computed(() => {
+    const result = this.attempt()
+    return (
+      !!result &&
+      (result.kind !== 'done' || !!result.intent || !!this.date() || this.hits().length > 0)
+    )
+  })
+
+  // Keep the Timeline's day order and render each matching event once. Export stays literal.
+  readonly groups = computed(() => {
+    const scope = this.scope()
+    if (!scope || (!this.date() && !this.hits().length)) return this.selection.groupedByDay()
+    const keys = new Set(this.hits().map(row => row.trackKey))
+    if (!this.date()) {
+      for (const row of this.selection.filteredEntries()) keys.add(row.trackKey)
+    }
+    return groupByDay(scope.entries.filter(row => keys.has(row.trackKey)))
+  })
+
   private readonly invoking = signal(false)
   readonly busy = this.invoking.asReadonly()
   private readonly later = debounceCallback((waiting: { kind: 'waiting' }) => {
@@ -126,19 +174,30 @@ export class TimelineFind {
   }
 
   private search(scope: NonNullable<ReturnType<typeof this.scope>>): Answer {
-    const query = scope.query.trim()
+    const original = scope.query.trim()
+    const query = scope.date?.query ?? original
+    if (scope.date && (!scope.entries.length || !query)) {
+      return {
+        kind: 'done',
+        intent: 'overview',
+        ambiguousPrefix: false,
+        related: [],
+        direct: intentRows('overview', scope.entries, scope.active, ''),
+      }
+    }
     const { direct, ambiguousPrefix, idOnly, relatedCandidates } = findActivity(
       scope.entries,
       scope.active,
-      query
+      query,
+      scope.smart
     )
     const results = { direct, ambiguousPrefix }
-    if (!this.runtime.isTauri() || idOnly || direct.length === FIND_LIMIT) {
+    if (!scope.smart || idOnly || direct.length === FIND_LIMIT) {
       return { ...results, kind: 'done', related: [] }
     }
     if (
-      query.length > RELATED_MAX_TEXT_BYTES ||
-      encoder.encode(query).length > RELATED_MAX_TEXT_BYTES
+      original.length > RELATED_MAX_TEXT_BYTES ||
+      encoder.encode(original).length > RELATED_MAX_TEXT_BYTES
     )
       return { ...results, kind: 'tooLong' }
     return { ...results, kind: 'pending', query, candidates: relatedCandidates() }
@@ -178,10 +237,27 @@ export class TimelineFind {
     let rows: FindRow[] = []
     let titles: string[] = []
     let winners: FindRow[] = []
+    let sent = false
     // Earlier winners go first, preserving chronological ties. Rows already below fifth
     // can never enter the top five when more rows are added.
     const batch = async (): Promise<void> => {
-      const { indices } = await this.client.findRelated({ query, titles })
+      sent = true
+      const answer = await this.client.findRelated({ query, titles })
+      if (!this.current(attempt)) return
+      if ('intent' in answer) {
+        const scope = this.scope()
+        if (!scope) return
+        // Preserve literal hits (including names and titles such as “Hello world”).
+        if (direct.length) {
+          this.attempt.set({ kind: 'done', direct, ambiguousPrefix, related: [] })
+        } else {
+          const intent = answer.intent
+          const hits = intentRows(intent, scope.entries, scope.active, query)
+          this.attempt.set({ kind: 'done', intent, direct: hits, ambiguousPrefix, related: [] })
+        }
+        return
+      }
+      const { indices } = answer
       winners = indices.map(i => rows[i])
       rows = [...winners]
       titles = indices.map(i => titles[i])
@@ -198,7 +274,7 @@ export class TimelineFind {
           if (!this.current(attempt)) return
         }
       }
-      if (rows.length > winners.length) await batch()
+      if (rows.length > winners.length || (!sent && !direct.length)) await batch()
       if (!this.current(attempt)) return
       const related = winners.slice(0, FIND_LIMIT - direct.length)
       this.attempt.set({ kind: 'done', direct, ambiguousPrefix, related })

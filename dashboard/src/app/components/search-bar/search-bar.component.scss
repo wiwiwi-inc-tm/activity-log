@@ -15,7 +15,7 @@
   width: 100%;
   max-width: var(--content-max-width);
   margin: 0 auto;
-  padding: 20px 28px 14px;
+  padding: 20px var(--search-end-padding, 28px) 14px 28px;
 }
 
 .search-field {
@@ -89,13 +89,13 @@
 
 @include ui.down('tablet') {
   .search-dock {
-    padding: 14px 16px 12px;
+    padding: 14px var(--search-end-padding, 16px) 12px 16px;
   }
 }
 
 @include ui.down('phone') {
   .search-dock {
-    padding: 10px 10px 6px;
+    padding: 10px var(--search-end-padding, 10px) 6px 10px;
   }
 
   .search-field {

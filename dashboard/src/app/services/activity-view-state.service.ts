@@ -32,7 +32,7 @@ import {
   viewCommands,
   type ViewMode,
 } from '../utils/app-url'
-import { addDaysToKey, dateOfKey, type DayKey, todayKey } from '../utils/local-day'
+import { addDaysToKey, mondayOf, type DayKey, todayKey } from '../utils/local-day'
 import { DEFAULT_HOUR_HEIGHT, hourHeightSerializer } from '../utils/calendar-zoom'
 
 /** How long typing in the filter pauses before the URL follows it. */
@@ -118,7 +118,7 @@ export class ActivityViewStateService {
   })
 
   readonly weekDays = computed<DayKey[]>(() => {
-    const start = this.mondayOf(this.selectedDay())
+    const start = mondayOf(this.selectedDay())
     return Array.from({ length: 7 }, (_, i) => addDaysToKey(start, i))
   })
 
@@ -466,11 +466,6 @@ export class ActivityViewStateService {
     providers: readonly ProviderInfo[]
   ): ProviderInfo | undefined {
     return providers.find(provider => connectionKey(provider.connection) === key)
-  }
-
-  private mondayOf(dateKey: DayKey): DayKey {
-    const weekDay = dateOfKey(dateKey).getDay()
-    return addDaysToKey(dateKey, -(weekDay === 0 ? 6 : weekDay - 1))
   }
 }
 

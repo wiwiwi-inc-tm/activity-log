@@ -12,6 +12,7 @@ pub mod connection_id;
 pub mod export_file;
 pub mod export_outcome;
 pub mod export_request;
+pub mod find_intent;
 pub mod identity_evidence;
 pub mod key_file_reason;
 pub mod legacy_file_dto;

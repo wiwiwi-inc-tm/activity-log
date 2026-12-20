@@ -10,6 +10,7 @@
   container-type: size;
   --day-header-top: 64px;
   --day-index-width: 42px;
+  --search-end-padding: 12px;
   --day-index-gap: 4px;
 }
 
@@ -67,7 +68,7 @@
   max-width: var(--content-max-width);
   margin: 0 auto;
   // Less on the right: the day index is the next thing there.
-  padding: 0 12px 40px 28px;
+  padding: 0 var(--search-end-padding) 40px 28px;
 }
 
 .timeline-summary {
@@ -358,6 +359,13 @@
   line-height: 15px;
 }
 
+.match-label {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .entry-meta-text {
   overflow: hidden;
   color: var(--text-tertiary);
@@ -567,10 +575,11 @@
   :host {
     --day-header-top: 58px;
     --day-index-width: 36px;
+    --search-end-padding: 8px;
   }
 
   .timeline-wrap {
-    padding: 0 8px 32px 16px;
+    padding: 0 var(--search-end-padding) 32px 16px;
   }
 }
 
@@ -578,10 +587,11 @@
   :host {
     --day-header-top: 48px;
     --day-index-width: 22px;
+    --search-end-padding: 6px;
   }
 
   .timeline-wrap {
-    padding: 0 6px 24px 10px;
+    padding: 0 var(--search-end-padding) 24px 10px;
   }
 
   .entries {

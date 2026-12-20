@@ -438,7 +438,7 @@ fn related_search_keeps_queries_and_titles_out_of_its_response() {
     let decoded: RelatedRequest = serde_json::from_value(request.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), request);
     assert_eq!(
-        serde_json::to_value(RelatedResponse {
+        serde_json::to_value(RelatedResponse::Matches {
             indices: vec![1, 0]
         })
         .unwrap(),
@@ -448,7 +448,9 @@ fn related_search_keeps_queries_and_titles_out_of_its_response() {
     assert!(
         output.contains("export type RelatedRequest = { query: string, titles: Array<string>, };")
     );
-    assert!(output.contains("export type RelatedResponse = { indices: Array<number>, };"));
+    assert!(output.contains(
+        "export type RelatedResponse = { indices: Array<number>, } | { intent: FindIntent, };"
+    ));
     assert!(output.contains("findRelated: \"find_related\""));
     for (name, value) in [
         ("RELATED_MAX_TITLES", RelatedRequest::MAX_TITLES),

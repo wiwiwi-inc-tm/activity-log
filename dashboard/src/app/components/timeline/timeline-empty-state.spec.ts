@@ -114,7 +114,7 @@ describe('timelineEmptyView', () => {
     expect(timelineEmptyView({ reason: 'noMatches', query: 'nope' })).toEqual({
       icon: 'search_off',
       title: 'No Timeline rows match “nope”',
-      message: 'Clear the filter to see all activity in the selected dates and sources.',
+      message: 'Try a project, a name or a ticket ID, or widen the date range.',
       action: { kind: 'clear-search' },
     })
     expect(

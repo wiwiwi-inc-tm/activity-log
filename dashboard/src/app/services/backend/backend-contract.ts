@@ -101,11 +101,25 @@ function command<Req, Res>(
 }
 
 export const BackendOperations = {
+  smartSuggestionsEnabled: read<boolean>({
+    label: 'Smart suggestions',
+    tauri: DESKTOP_COMMANDS.smartSuggestionsEnabled,
+    validate: value => typeof value === 'boolean',
+  }),
+  setSmartSuggestions: command<boolean, boolean>({
+    label: 'Change smart suggestions',
+    tauri: DESKTOP_COMMANDS.setSmartSuggestions,
+    validate: value => typeof value === 'boolean',
+  }),
   findRelated: command<RelatedRequest, RelatedResponse>({
     label: 'Related activity',
     tauri: DESKTOP_COMMANDS.findRelated,
     validate: (value): boolean => {
       if (!isRecord(value) || Object.keys(value).length !== 1) return false
+      if ('intent' in value) {
+        const intent = value['intent']
+        return intent === 'overview' || intent === 'person' || intent === 'greeting'
+      }
       const indices = value['indices']
       return (
         Array.isArray(indices) &&

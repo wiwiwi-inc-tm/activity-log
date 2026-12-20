@@ -50,7 +50,7 @@ pub use common::{
     collect_options::CollectOptions, collect_request::CollectRequest,
     collection_failed_response::CollectionFailedResponse, connection_id::ConnectionId,
     export_file::ExportFile, export_outcome::ExportOutcome, export_request::ExportRequest,
-    identity_evidence::IdentityEvidence, key_file_reason::KeyFileReason,
+    find_intent::FindIntent, identity_evidence::IdentityEvidence, key_file_reason::KeyFileReason,
     legacy_file_dto::LegacyFileDto, legacy_import_report_dto::LegacyImportReportDto,
     legacy_import_skip_dto::LegacyImportSkipDto, legacy_skip_reason::LegacySkipReason,
     legacy_source::LegacySource, legacy_store_wait::LegacyStoreWait, local_app::LocalApp,

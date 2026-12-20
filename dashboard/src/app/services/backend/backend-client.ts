@@ -38,10 +38,18 @@ export class ActivityBackendClient {
     return this.transport.call(BackendOperations.collect, request)
   }
 
+  smartSuggestionsEnabled(): Promise<boolean> {
+    return this.transport.call(BackendOperations.smartSuggestionsEnabled, undefined)
+  }
+
+  setSmartSuggestions(enabled: boolean): Promise<boolean> {
+    return this.transport.call(BackendOperations.setSmartSuggestions, enabled)
+  }
+
   async findRelated(request: RelatedRequest): Promise<RelatedResponse> {
     const count = request.titles.length
     const answer = await this.transport.call(BackendOperations.findRelated, request)
-    if (answer.indices.some(index => index >= count)) {
+    if ('indices' in answer && answer.indices.some(index => index >= count)) {
       throw new BackendFailure('internal', 'The desktop app returned an unknown title index')
     }
     return answer

@@ -13,6 +13,7 @@ import {
   MockBackendTransport,
   provideMockBackend,
 } from '../../testing/activity-fixtures'
+import { SmartSuggestions } from '../../services/smart-suggestions.service'
 import { TimelineFind } from './timeline-find.service'
 
 function heldReply(): {
@@ -24,7 +25,10 @@ function heldReply(): {
   return { promise, resolve }
 }
 
-async function setup(titles?: string[]): Promise<{
+async function setup(
+  titles?: string[],
+  installed = true
+): Promise<{
   find: TimelineFind
   run: (query: string) => void
   related: MockInstance<ActivityBackendClient['findRelated']>
@@ -62,7 +66,14 @@ async function setup(titles?: string[]): Promise<{
   const related = vi
     .spyOn(TestBed.inject(ActivityBackendClient), 'findRelated')
     .mockResolvedValue({ indices: [] })
+  vi.spyOn(TestBed.inject(ActivityBackendClient), 'smartSuggestionsEnabled').mockResolvedValue(
+    installed
+  )
+  vi.spyOn(TestBed.inject(ActivityBackendClient), 'setSmartSuggestions').mockImplementation(
+    async on => on
+  )
   const find = TestBed.inject(TimelineFind)
+  await Promise.resolve()
   const run = (query: string): void => {
     find.edit(query)
     find.submit()
@@ -73,6 +84,172 @@ async function setup(titles?: string[]): Promise<{
 
 describe('Timeline Find', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('starts direct only, keeps direct rows and rejects late suggestions after removal', async () => {
+    const { run, related, find } = await setup(['Login', 'Sign in'], false)
+    const smart = TestBed.inject(SmartSuggestions)
+    run('Laya')
+    expect(find.hits()).toHaveLength(2)
+    run('missing')
+    expect(find.hits()).toHaveLength(0)
+    run('Login')
+    expect(find.hits().map(row => row.title)).toEqual(['Login'])
+    expect(related).not.toHaveBeenCalled()
+    const reply = heldReply()
+    related.mockReturnValueOnce(reply.promise)
+    await smart.change(true)
+    TestBed.tick()
+    expect(related).toHaveBeenCalledOnce()
+    await smart.change(false)
+    expect(find.hits().map(row => row.title)).toEqual(['Login'])
+    reply.resolve({ indices: [0] })
+    await vi.waitFor(() => expect(find.busy()).toBe(false))
+    expect(find.hits().map(row => row.title)).toEqual(['Login'])
+    run('Login on 18 May')
+    expect(find.hits().map(row => row.title)).toEqual(['Login'])
+    expect(related).toHaveBeenCalledOnce()
+  })
+
+  it('removes already displayed related results while keeping the direct match', async () => {
+    const { run, related, find } = await setup(['Login', 'Sign in'])
+    related.mockResolvedValue({ indices: [0] })
+    run('Login')
+    await vi.waitFor(() => expect(find.hits()).toHaveLength(2))
+    await TestBed.inject(SmartSuggestions).change(false)
+    expect(find.hits().map(row => row.title)).toEqual(['Login'])
+  })
+
+  it.each([255, 256, 257])('keeps global ordering across %i titles', async count => {
+    const titles = Array.from({ length: count }, (_, i) => 'Task ' + i)
+    const { run, related, find } = await setup(titles)
+    related.mockImplementation(async ({ titles }) => ({
+      indices: titles
+        .map((_, i) => i)
+        .sort((a, b) => Number(titles[b].slice(5)) - Number(titles[a].slice(5)))
+        .slice(0, 5),
+    }))
+    run('query')
+    await vi.waitFor(() => expect(find.results()?.kind).toBe('done'))
+    expect(find.hits().map(row => row.title)).toEqual(titles.slice(-5).reverse())
+    expect(related).toHaveBeenCalledTimes(Math.ceil(count / 256))
+  })
+
+  it('uses the model decision, even for an unfamiliar phrase, and keeps the selected sources', async () => {
+    const { find, run, related } = await setup()
+    run('What did I work on?')
+    await vi.waitFor(() =>
+      expect(find.results()).toEqual({
+        kind: 'done',
+        direct: [],
+        ambiguousPrefix: false,
+        related: [],
+      })
+    )
+    related.mockResolvedValue({ intent: 'overview' })
+    run('Bring me up to speed')
+    await vi.waitFor(() =>
+      expect(find.results()).toMatchObject({
+        kind: 'done',
+        intent: 'overview',
+        direct: [{ title: 'Improve dashboard' }, { source: 'jira' }],
+      })
+    )
+    TestBed.inject(ActivitySelection).isolateConnection('git/default')
+    run('Recap my day')
+    await vi.waitFor(() => expect(find.results()?.direct.map(row => row.source)).toEqual(['git']))
+  })
+
+  it('scopes direct, semantic and overview results to the requested local day before ranking', async () => {
+    const { find, run, related, data, backend } = await setup()
+    const [git, jira] = activityLog.entries
+    backend.activityResponse = {
+      ...activityLog,
+      meta: {
+        ...activityLog.meta,
+        start: new Date(2026, 10, 20).toISOString(),
+        end: new Date(2026, 11, 15).toISOString(),
+      },
+      entries: [
+        { ...git, timestamp: new Date(2026, 11, 14, 10).toISOString() },
+        { ...jira, timestamp: new Date(2026, 10, 20, 11).toISOString() },
+      ],
+    }
+    backend.publish()
+    await vi.waitFor(() =>
+      expect(data.allEntries()[0].timestamp).toBe(new Date(2026, 11, 14, 10).toISOString())
+    )
+    related.mockResolvedValue({ intent: 'overview' })
+    run('What kept me busy at 14 dec? ')
+    await vi.waitFor(() => expect(find.groups().map(group => group.date)).toEqual(['2026-12-14']))
+    expect(related).toHaveBeenLastCalledWith({
+      query: 'What kept me busy',
+      titles: ['Improve dashboard'],
+    })
+    run('What kept me busy 20 november?')
+    await vi.waitFor(() => expect(find.groups().map(group => group.date)).toEqual(['2026-11-20']))
+    expect(related).toHaveBeenLastCalledWith({
+      query: 'What kept me busy',
+      titles: ['Fix timeline'],
+    })
+    related.mockResolvedValue({ indices: [0] })
+    run('dashboard on 20 Nov')
+    await vi.waitFor(() =>
+      expect(find.results()).toMatchObject({
+        kind: 'done',
+        direct: [],
+        related: [{ source: 'jira' }],
+      })
+    )
+    expect(find.groups().map(group => group.date)).toEqual(['2026-11-20'])
+    run('14 Dec')
+    expect(find.hits().map(hit => hit.source)).toEqual(['git'])
+    run('What kept me busy on 19 November?')
+    expect(find.groups()).toEqual([])
+    run('What kept me busy on 31 November?')
+    expect(find.groups()).toEqual([])
+    expect(related).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps literal matches ahead of a greeting and does not send names for person queries', async () => {
+    const { find, run, related } = await setup(['Hello world', 'Fix login'])
+    related.mockResolvedValue({ intent: 'greeting' })
+    run('Hello')
+    await vi.waitFor(() =>
+      expect(find.results()).toMatchObject({ kind: 'done', direct: [{ title: 'Hello world' }] })
+    )
+    expect(find.results()).not.toHaveProperty('intent')
+    related.mockResolvedValue({ intent: 'person' })
+    run('Conversations with Laya')
+    await vi.waitFor(() => expect(find.results()?.direct).toHaveLength(2))
+    expect(related).toHaveBeenLastCalledWith({
+      query: 'Conversations with Laya',
+      titles: ['Hello world', 'Fix login'],
+    })
+  })
+
+  it('classifies even without titles', async () => {
+    const { find, run, related } = await setup([' '])
+    related.mockResolvedValue({ intent: 'greeting' })
+    run('Hi')
+    await vi.waitFor(() =>
+      expect(find.results()).toMatchObject({ kind: 'done', intent: 'greeting', direct: [] })
+    )
+    expect(related).toHaveBeenCalledWith({ query: 'Hi', titles: [] })
+  })
+
+  it('stops after the first batch and ignores an obsolete classifier reply', async () => {
+    const { find, run, related } = await setup(Array.from({ length: 300 }, (_, i) => 'Task ' + i))
+    const delayed = heldReply()
+    related.mockReturnValueOnce(delayed.promise).mockResolvedValue({ intent: 'overview' })
+    run('First')
+    run('Next')
+    delayed.resolve({ intent: 'greeting' })
+    await vi.waitFor(() =>
+      expect(find.results()).toMatchObject({ kind: 'done', intent: 'overview' })
+    )
+    expect(find.results()?.direct).toHaveLength(5)
+    expect(related).toHaveBeenCalledTimes(2)
+  })
 
   it('coalesces edits, cancels dismissed and cleared attempts, and flushes once', async () => {
     const { find, related, run } = await setup()

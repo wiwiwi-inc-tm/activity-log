@@ -1,5 +1,4 @@
 <div class="timeline-scroll" #scroller>
-  <!-- The rail sits in the sticky top block, so it stays put and is the tab stop after the filter. -->
   <div class="timeline-top" #controls>
     <app-search-bar
       placeholder="Filter activity…"
@@ -23,8 +22,25 @@
   </div>
 
   <div class="timeline-wrap" #content>
-    <app-find-results (dismiss)="dismissFind()" />
-    @if (data.isLoading() && selection.groupedByDay().length === 0) {
+    @if (find.results(); as result) {
+      @if (result.ambiguousPrefix) {
+        <p class="timeline-summary">
+          Several commits share this prefix. Type more characters to narrow it down.
+        </p>
+      }
+      @if (result.kind === 'unavailable') {
+        <p class="timeline-summary">
+          Related suggestions are unavailable. If this continues, reinstall the model in Settings →
+          General.
+          <button appButton size="sm" [disabled]="find.busy()" (click)="find.submit()">
+            Retry
+          </button>
+        </p>
+      } @else if (result.kind === 'tooLong') {
+        <p class="timeline-summary">Shorten the query for related suggestions.</p>
+      }
+    }
+    @if (data.isLoading() && find.groups().length === 0) {
       <div class="skeleton" aria-hidden="true">
         @for (group of skeletonGroups; track group) {
           <div class="skeleton-group">
@@ -44,31 +60,35 @@
           </div>
         }
       </div>
-    } @else if (selection.groupedByDay().length === 0) {
-      <app-empty-state
-        class="empty-state"
-        [level]="2"
-        [icon]="emptyState().icon"
-        [heading]="emptyState().title"
-      >
-        {{ emptyState().message }}
-        @let action = emptyState().action;
-        @if (action?.kind === 'clear-search') {
-          <button appButton emptyStateAction (click)="viewState.setSearchQuery('')">
-            Clear filter
-          </button>
-        } @else if (action?.kind === 'collect-range') {
-          <button
-            appButton
-            emptyStateAction
-            variant="primary"
-            icon="sync"
-            (click)="collectRange(action.range)"
-          >
-            {{ action.label }}
-          </button>
-        }
-      </app-empty-state>
+    } @else if (find.groups().length === 0) {
+      @if (find.active() && (!find.results() || find.results()?.kind === 'pending')) {
+        <p class="timeline-summary" role="status">Finding activity…</p>
+      } @else {
+        <app-empty-state
+          class="empty-state"
+          [level]="2"
+          [icon]="emptyState().icon"
+          [heading]="emptyState().title"
+        >
+          {{ emptyState().message }}
+          @let action = emptyState().action;
+          @if (action?.kind === 'clear-search') {
+            <button appButton emptyStateAction (click)="viewState.setSearchQuery('')">
+              Clear filter
+            </button>
+          } @else if (action?.kind === 'collect-range') {
+            <button
+              appButton
+              emptyStateAction
+              variant="primary"
+              icon="sync"
+              (click)="collectRange(action.range)"
+            >
+              {{ action.label }}
+            </button>
+          }
+        </app-empty-state>
+      }
     } @else {
       <!-- Announced once the filter settles (`announceSettled`), not on every key. -->
       <p class="timeline-summary">{{ summary() }}</p>
@@ -119,12 +139,13 @@
                   [attr.aria-setsize]="day.rows.length"
                   [style.top.px]="drawnRow.top"
                 >
+                  @let match = matches().get(row.key);
                   <button
                     type="button"
                     class="entry"
                     [attr.data-entry]="row.key"
                     (click)="selectRow(row)"
-                    [attr.aria-label]="row.ariaLabel"
+                    [attr.aria-label]="match ? row.ariaLabel + ', ' + match : row.ariaLabel"
                   >
                     <time class="entry-time" [attr.datetime]="row.entry.timestamp">{{
                       row.entry.timeLabel
@@ -157,6 +178,9 @@
                             }}</span>
                           }
                         </span>
+                        @if (match) {
+                          <span class="match-label">{{ match }}</span>
+                        }
                         @if (row.busy) {
                           <span [class]="row.busy.className">{{ row.busy.label }}</span>
                         }

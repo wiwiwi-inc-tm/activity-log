@@ -3,20 +3,12 @@ import { form, FormField } from '@angular/forms/signals'
 import { MatIconModule } from '@angular/material/icon'
 import type { ShortcutId } from '../../models/shortcuts'
 import { IconButtonComponent } from '../button/icon-button.component'
-import { ButtonComponent } from '../button/button.component'
 import { KeyTagComponent } from '../shortcut/key-tag.component'
 import { ShortcutDirective } from '../shortcut/shortcut.directive'
 
 @Component({
   selector: 'app-search-bar',
-  imports: [
-    FormField,
-    ButtonComponent,
-    IconButtonComponent,
-    KeyTagComponent,
-    MatIconModule,
-    ShortcutDirective,
-  ],
+  imports: [FormField, IconButtonComponent, KeyTagComponent, MatIconModule, ShortcutDirective],
   templateUrl: './search-bar.component.html',
   styleUrl: './search-bar.component.scss',
 })

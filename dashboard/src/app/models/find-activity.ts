@@ -1,10 +1,10 @@
-import { FIND_LIMIT, type ActivityEntry, type Source } from '../generated/activity'
+import { FIND_LIMIT, type ActivityEntry, type FindIntent, type Source } from '../generated/activity'
 import { changeReference } from '../providers/change-stack'
 import { CODE_HOST_REFERENCE_PREFIX, githubAction, gitlabAction } from '../providers/code-host'
 import type { ConnectionKey, EntryKey } from '../providers/connection'
 import type { EntryUiAdapter } from '../providers/types'
 import { NO_TITLE } from '../providers/utils'
-import type { DayKey } from '../utils/local-day'
+import { addDaysToKey, isDayKey, mondayOf, todayKey, type DayKey } from '../utils/local-day'
 
 export interface FindRow {
   readonly trackKey: EntryKey
@@ -234,11 +234,112 @@ function excerpt(value: string, terms: string[]): string {
   )
 }
 
+// Match calendar names, never arbitrary three-letter prefixes of project names.
+const months = new Map<string, string>()
+for (const locale of ['en', 'de']) {
+  for (const month of ['short', 'long'] as const) {
+    const format = new Intl.DateTimeFormat(locale, { month })
+    for (let i = 0; i < 12; i++) {
+      const name = format
+        .format(new Date(2026, i, 1))
+        .toLowerCase()
+        .replace(/\.$/, '')
+      months.set(name, String(i + 1).padStart(2, '0'))
+    }
+  }
+}
+months.set('sept', '09')
+const monthNames = [...months.keys()].join('|')
+const calendarDate = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_#!-])(?:(?:at|on|am)\s+)?(?:(\d{4}-\d{2}-\d{2})|(?:(\d{1,2})\.?\s+(${monthNames})\.?|(${monthNames})\.?\s+(\d{1,2}))(?:,?\s+(\d{4}))?)(?![\p{L}\p{N}_-])`,
+  'iu'
+)
+
+/** Remove a calendar constraint before classification. A null day is an impossible date. */
+export function findDate(
+  text: string,
+  from: DayKey | null,
+  to: DayKey | null
+): { day: DayKey | null; query: string } | undefined {
+  const match = calendarDate.exec(text)
+  if (!match) return
+  const [whole, iso, dayFirst, monthLast, monthFirst, dayLast, year] = match
+  let key = iso
+  if (!key) {
+    const month = months.get((monthLast ?? monthFirst).toLowerCase())
+    const suffix = '-' + month + '-' + (dayFirst ?? dayLast).padStart(2, '0')
+    const endYear = Number((to ?? from ?? todayKey()).slice(0, 4))
+    key = (year ?? endYear) + suffix
+    // A range spanning New Year may put December in the preceding year.
+    if (!year && from && to && key > to && endYear - 1 + suffix >= from) key = endYear - 1 + suffix
+  }
+  const query = text
+    .replace(whole, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/[?!.,]+$/, '')
+    .trim()
+  return { day: isDayKey(key) ? key : null, query }
+}
+
+// Resolve calendar words on the user's clock. Only narrow the already selected dates.
+function period(terms: string[], today: DayKey): readonly [DayKey, DayKey] | undefined {
+  if (terms.includes('yesterday') || terms.includes('gestern')) {
+    const yesterday = addDaysToKey(today, -1)
+    return [yesterday, yesterday]
+  }
+  if (terms.includes('today') || terms.includes('heute')) return [today, today]
+  if (terms.includes('week') || terms.includes('woche')) {
+    const last = terms.includes('last') || terms.includes('letzte') || terms.includes('letzten')
+    const start = addDaysToKey(mondayOf(today), last ? -7 : 0)
+    return [start, addDaysToKey(start, 6)]
+  }
+  return undefined
+}
+
+/** The classifier chooses the intent. Only the visible entry can supply a name or title. */
+export function intentRows(
+  intent: FindIntent,
+  entries: readonly EntryUiAdapter[],
+  active: ReadonlySet<ConnectionKey>,
+  query: string,
+  today = todayKey()
+): DirectHit[] {
+  if (intent === 'greeting') return []
+  const terms = words(query)
+  const range = period(terms, today)
+  const rows: DirectHit[] = []
+  for (const { entry, trackKey, dayKey, timeLabel } of entries) {
+    if (range && (dayKey < range[0] || dayKey > range[1])) continue
+    for (const part of visibleParts(entry, active)) {
+      if (part.source === 'system') continue
+      const fields = fieldsOf(part, part !== entry)
+      if (
+        intent === 'person' &&
+        !words(fields.name ?? '').some(name => name.length > 1 && terms.includes(name))
+      )
+        continue
+      rows.push({
+        trackKey,
+        source: part.source,
+        dayKey,
+        timeLabel,
+        title: fields.title?.trim() || fields.fallback || NO_TITLE,
+        evidence: intent === 'person' ? fields.name : (fields.project ?? fields.reference),
+      })
+      break
+    }
+    if (rows.length === FIND_LIMIT) break
+  }
+  return rows
+}
+
 /** Entries are already in Timeline order and in range, before its substring filter. */
 export function findActivity(
   entries: readonly EntryUiAdapter[],
   active: ReadonlySet<ConnectionKey>,
-  query: string
+  query: string,
+  suggest = true
 ): FindResult {
   const parsed = queryOf(query)
   type Ranked = { rank: Rank; hit: DirectHit }
@@ -257,7 +358,7 @@ export function findActivity(
       const fields = fieldsOf(part, part !== entry)
       const row = { trackKey, source: part.source, dayKey, timeLabel }
       const title = fields.title?.trim()
-      if (title && !candidate && !parsed.idOnly && hits.length < FIND_LIMIT)
+      if (suggest && title && !candidate && !parsed.idOnly && hits.length < FIND_LIMIT)
         candidate = { ...row, title }
       const found = match(fields, parsed)
       if (!found) continue

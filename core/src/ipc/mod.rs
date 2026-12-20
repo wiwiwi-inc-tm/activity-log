@@ -13,6 +13,8 @@ pub const DESKTOP_COMMANDS: &[(&str, &str)] = &[
     ("addConnection", "add_connection"),
     ("removeConnection", "remove_connection"),
     ("recheckConnection", "recheck_connection"),
+    ("smartSuggestionsEnabled", "smart_suggestions_enabled"),
+    ("setSmartSuggestions", "set_smart_suggestions"),
     ("findRelated", "find_related"),
     ("saveExport", "save_export"),
     ("openUrl", "open_url"),

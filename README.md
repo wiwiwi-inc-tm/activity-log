@@ -32,12 +32,14 @@ cache files and exports private.
 
 ## Find activity
 
-Type a name, ticket key or commit hash in the Timeline filter. **Find** shows up to five matches
-above the list after a short pause. Press Enter to search immediately. Open a result to see its
-details. The Timeline and export still use the text filter.
+Type a name, date, ticket key or commit hash in the Timeline filter. **Find** adds up to five matches
+to the same day cards as the text filter. Click a row to see its details or press Enter to open
+the best match once it appears. Export follows the text filter.
 
-The desktop app can also suggest **Related** entries in German and English. It runs the model
-offline on titles from the selected dates and sources. The browser shows direct matches only.
+Direct Find works offline in the browser and desktop app without a model. For optional
+German and English suggestions, open **Settings → General → Smart suggestions** on desktop
+and choose **Download and enable** (15.3 MB). Searches stay on your computer. Turn suggestions
+off to remove the model.
 
 ## Platform support
 

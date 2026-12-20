@@ -529,9 +529,11 @@ export type BackendError = { kind: BackendErrorKind,
  */
 error: string, };
 
+export type FindIntent = "overview" | "person" | "greeting";
+
 export type RelatedRequest = { query: string, titles: Array<string>, };
 
-export type RelatedResponse = { indices: Array<number>, };
+export type RelatedResponse = { indices: Array<number>, } | { intent: FindIntent, };
 
 export type OutputFormat = "json" | "markdown";
 
@@ -646,7 +648,7 @@ export const MENU_SUBMENUS = ["app", "file", "edit", "view", "window", "help"] a
 export const MENU_COMMANDS = { install: "install_menu", update: "update_menu" } as const
 
 /** The desktop app's commands, by the names it registers them under (`core::ipc`). */
-export const DESKTOP_COMMANDS = { getRuntimeState: "get_runtime_state", collect: "collect", getProviderConfig: "get_provider_config", checkProviderConfig: "check_provider_config", saveProviderConfig: "save_provider_config", addConnection: "add_connection", removeConnection: "remove_connection", recheckConnection: "recheck_connection", findRelated: "find_related", saveExport: "save_export", openUrl: "open_url", openLocalFix: "open_local_fix", getLogs: "get_logs", clearLogs: "clear_logs", takeLaunchDeepLink: "take_launch_deep_link", takeLegacyImportReport: "take_legacy_import_report", importLegacySettings: "import_legacy_settings", attachMaximizeButton: "attach_maximize_button", getUpdateState: "get_update_state", checkForUpdate: "check_for_update", downloadUpdate: "download_update", installUpdate: "install_update" } as const
+export const DESKTOP_COMMANDS = { getRuntimeState: "get_runtime_state", collect: "collect", getProviderConfig: "get_provider_config", checkProviderConfig: "check_provider_config", saveProviderConfig: "save_provider_config", addConnection: "add_connection", removeConnection: "remove_connection", recheckConnection: "recheck_connection", smartSuggestionsEnabled: "smart_suggestions_enabled", setSmartSuggestions: "set_smart_suggestions", findRelated: "find_related", saveExport: "save_export", openUrl: "open_url", openLocalFix: "open_local_fix", getLogs: "get_logs", clearLogs: "clear_logs", takeLaunchDeepLink: "take_launch_deep_link", takeLegacyImportReport: "take_legacy_import_report", importLegacySettings: "import_legacy_settings", attachMaximizeButton: "attach_maximize_button", getUpdateState: "get_update_state", checkForUpdate: "check_for_update", downloadUpdate: "download_update", installUpdate: "install_update" } as const
 
 /** The desktop app's own events (`core::ipc`); the host's state comes as `RUNTIME_EVENTS`. */
 export const DESKTOP_EVENTS = { deepLink: "deep-link", maximizeButton: "maximize-button", update: "update" } as const
