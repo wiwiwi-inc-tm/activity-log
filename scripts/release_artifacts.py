@@ -139,62 +139,27 @@ def check_commit(approved, directory):
     subprocess.run(["git", "fetch", "--no-tags", directory / "release.bundle", "HEAD"], check=True)
     require(release.output("git", "rev-parse", "FETCH_HEAD") == sha, "Prepared SHA mismatch")
     parent = release.output("git", "show", "-s", "--format=%P", sha)
-    reviewed = approved["ref"] == MAIN
-    if reviewed:
-        require(sha == base and re.fullmatch(r"[a-f0-9]{40}", parent),
-                "Expected the reviewed single-parent commit on main")
-        require(release.check_versions() == version, "Incorrect reviewed version")
-    else:
-        require(approved["dry_run"] == "true" and parent == base, "Expected a branch dry run")
+    require(approved["ref"] == MAIN or approved["dry_run"] == "true", "Expected a branch dry run")
+    require(parent == base, "Expected one build commit directly on the checked source")
     changes = subprocess.check_output(
         ["git", "diff-tree", "-r", "--raw", "--no-renames", "-z", parent, sha]
     ).split(b"\0")
     require(changes.pop() == b"", "Incomplete prepared diff")
     for status, path in zip(changes[::2], changes[1::2], strict=True):
-        require(path in (b"Cargo.lock", b"Cargo.toml", b"CHANGELOG.md")
-                and (status.startswith(b":100644 100644 ") or
-                     (path == b"CHANGELOG.md" and status.startswith(b":000000 100644 "))),
+        require(path in (b"Cargo.lock", b"Cargo.toml")
+                and status.startswith(b":100644 100644 ") and status.endswith(b" M"),
                 "Release modified an unexpected path or file type")
-    if reviewed:
-        require(b"CHANGELOG.md" in changes[1::2], "Release PR must update CHANGELOG.md")
-        manifest = subprocess.check_output(["git", "show", f"{parent}:Cargo.toml"]).decode()
-        current = tomllib.loads(manifest)["workspace"]["package"]["version"]
-        require(release.version_parts(current) <= release.version_parts(version),
-                "Release decreased the workspace version")
-        before = subprocess.check_output(["git", "show", f"{parent}:Cargo.lock"]).decode()
-    else:
-        manifest = release.MANIFEST.read_text(encoding="utf-8")
-        current = release.check_versions()
-        before = Path("Cargo.lock").read_text(encoding="utf-8")
+    manifest = release.MANIFEST.read_text(encoding="utf-8")
+    current = release.check_versions()
+    before = Path("Cargo.lock").read_text(encoding="utf-8")
     require(subprocess.check_output(["git", "show", f"{sha}:Cargo.toml"])
             == release.versioned_manifest(version, manifest).encode(), "Unexpected workspace manifest")
     check_lock(before,
                subprocess.check_output(["git", "show", f"{sha}:Cargo.lock"]).decode(),
                current, version)
     notes = (directory / "changelog.md").read_text(encoding="utf-8")
-    if reviewed:
-        require(notes == release.reviewed_section(version), "Release notes differ from reviewed text")
     require((directory / "notes.md").read_text(encoding="utf-8") == f"{release.DRAFT_PREAMBLE}\n\n{notes}",
             "Release notes disagree with the changelog section")
-
-
-def reviewed_input(directory):
-    sha = os.environ["GITHUB_SHA"]
-    version = release.check_versions()
-    require(os.environ["VERSION"] in ("", version), "Choose the version in the release PR")
-    release.next_version(version, version)
-    endpoint = f"repos/{REPOSITORY}/commits/{sha}"
-    verified = release.output("gh", "api", endpoint, "--jq", ".commit.verification.verified")
-    require(verified == "true", "Release commit needs a verified signature")
-    pulls = json.loads(release.output("gh", "api", f"{endpoint}/pulls"))
-    require(any(pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main"
-                and pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == REPOSITORY
-                and pr["head"]["ref"] == f"release/v{version}" for pr in pulls),
-            "Run pnpm release:pr and merge the signed release PR before dispatching Release")
-    section = release.reviewed_section(version)
-    (directory / "changelog.md").write_text(section, encoding="utf-8")
-    (directory / "notes.md").write_text(f"{release.DRAFT_PREAMBLE}\n\n{section}", encoding="utf-8")
-    print(f"v{version}")
 
 
 def validate(root):
@@ -253,7 +218,8 @@ def record_files(output, role, approved, directory, **parents):
     record = receipt(role, approved, files=files, **parents)
     emit(output, record)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        print(f"### {role} for {approved['tag']} at `{record['sha']}`", file=summary)
+        print(f"### {role} for {approved['tag']} from `{approved['base']}`", file=summary)
+        print(f"Build commit `{record['sha']}`", file=summary)
         print(f"Artifact {record['id']} from run {record['run']} attempt {record['attempt']}\n", file=summary)
         print(f"Archive SHA-256 `{record['digest']}`  ", file=summary)
         print(f"Record SHA-256 `{fingerprint(record)}`\n", file=summary)
@@ -336,8 +302,6 @@ def verify(root, approved, staged):
 
 def main(command):
     root = Path(os.environ["RUNNER_TEMP"])
-    if command == "reviewed":
-        return reviewed_input(root / "release-input")
     if command == "validate":
         return validate(root)
     approved = approved_input()

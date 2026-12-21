@@ -132,7 +132,7 @@ function checkRelease(jobs) {
   assert.equal(linuxGate.if, "github.ref == 'refs/heads/main'")
   assert.match(
     linuxGate.run,
-    /-f branch=main -f head_sha="\$GITHUB_SHA" -f event="\$event" -f status=success/
+    /-f branch=main -f head_sha="\$GITHUB_SHA" -f event="\$event" -f per_page=1/
   )
   assert.equal(jobs.validate.needs, 'prepare')
   assert.equal(
@@ -267,6 +267,22 @@ function checkRelease(jobs) {
     assert.deepEqual(jobs['check-' + path + '-refs'].needs, ['validate', 'verify-' + path])
   }
 }
+
+test('Release prepares a draft from signed main without a second PR or a main push', () => {
+  const inputs = releaseWorkflow.on.workflow_dispatch.inputs
+  assert.equal(inputs.draft.default, true)
+  assert.equal(inputs.dry_run.default, false)
+  const steps = release.prepare.steps
+  const source = steps.find(step => step.run?.includes('actions/workflows/linux.yml/runs'))
+  assert.match(source.run, /commits\/\$GITHUB_SHA/)
+  assert.match(source.run, /commit\.verification\.verified/)
+  assert.match(source.run, /if \[\[ "\$verified" != true \]\]/)
+  const prepare = steps.find(step => step.id === 'release')
+  assert.match(prepare.run, /release\.py prepare --version "\$VERSION"/)
+  assert.match(prepare.run, /git add -- Cargo\.toml Cargo\.lock\n/)
+  assert.doesNotMatch(prepare.run, /git push|gh pr|GITHUB_REF/)
+  assert.equal(release.validate.steps.at(-1).env.VERSION, '${{ inputs.version }}')
+})
 
 test('release permissions, native gates and separate keyless tails fail closed', () => {
   assert.deepEqual(releaseWorkflow.permissions, {})
@@ -558,3 +574,55 @@ test('interruption cannot report success or start the desktop tests', posix, asy
     assert(!events.includes('verify:desktop'))
   }
 })
+
+test(
+  'Release waits for the checked main SHA and fails closed on CI and signature errors',
+  posix,
+  () => {
+    const script = release.prepare.steps.find(step => step.name === 'Check the source commit').run
+    const fixture = `
+    git() { echo "$HEAD_SHA"; }
+    gh() {
+      case "$*" in
+        *verification.verified*) echo "$VERIFIED" ;;
+        *commits/main*) echo "$NEW_SHA" ;;
+        *linux.yml/runs*)
+          if [[ "$*" != *"branch=main"* || "$*" != *"head_sha=$GITHUB_SHA"* ]]; then exit 90; fi
+          if [[ "$*" == *"event=push"* ]]; then echo "$PUSH"; else echo "$MANUAL"; fi ;;
+        *) exit 91 ;;
+      esac
+    }
+    sleep() { SECONDS=$((SECONDS + 30)); PUSH="$AFTER"; }
+    ${script}
+  `
+    const sha = 'a'.repeat(40)
+    const other = 'b'.repeat(40)
+    for (const [changes, status] of [
+      [{}, 0],
+      [{ HEAD_SHA: other }, 1],
+      [{ VERIFIED: 'false' }, 1],
+      [{ PUSH: 'running', AFTER: 'success' }, 0],
+      [{ PUSH: 'running', AFTER: 'success', NEW_SHA: other }, 1],
+      [{ PUSH: 'running', AFTER: 'running' }, 1],
+      [{ PUSH: 'failure', MANUAL: 'success' }, 0],
+      [{ PUSH: 'missing', AFTER: 'missing' }, 1],
+      [{ PUSH: 'failure', AFTER: 'failure' }, 1],
+    ]) {
+      const run = spawnSync('/bin/bash', ['-eo', 'pipefail', '-c', fixture], {
+        timeout: 5000,
+        env: {
+          GITHUB_REPOSITORY: 'example/test',
+          GITHUB_SHA: sha,
+          HEAD_SHA: sha,
+          NEW_SHA: sha,
+          VERIFIED: 'true',
+          PUSH: 'success',
+          MANUAL: 'missing',
+          AFTER: 'failure',
+          ...changes,
+        },
+      })
+      assert.equal(run.status, status, JSON.stringify(changes))
+    }
+  }
+)

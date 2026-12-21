@@ -6,13 +6,16 @@ Only the [Release workflow](.github/workflows/release.yml) creates release tags.
 
 From a checkout with tags, use `nix develop -c pnpm release:preview` to see the proposed version and unreleased changes. `nix develop -c pnpm release:changelog` regenerates `CHANGELOG.md` locally. Both use git-cliff and run offline by default. Set both `GITHUB_REPO` (`owner/repo`) and `GITHUB_TOKEN` to include GitHub data. Once `CHANGELOG.md` contains GitHub data, `release:changelog` requires both variables to preserve it.
 
-## Prepare a signed release PR
+## Prepare a draft
 
-1. Sign in to GitHub CLI and configure a Git signing key that GitHub verifies. Run `nix develop -c pnpm release:pr`. The command clones the repository in a temporary directory, prepares the version and changelog, signs one commit with `git commit -S`, pushes a new `release/vX.Y.Z` branch, checks its signature on GitHub and opens a PR against `main`. Your checkout stays untouched. If PR creation fails after the push, verify the existing branch and open its PR on GitHub.
-2. Review the changelog and workspace versions. Only `CHANGELOG.md`, the workspace version in `Cargo.toml` and local versions in `Cargo.lock` may change. After approval and green checks, squash merge the PR. Keep the release commit at the tip of `main` until the tag exists.
-3. Wait for Linux CI to pass on that exact commit. Run **Actions → Release → Run workflow** on `main`. The workflow checks GitHub's verified signature and merged PR, validates the changes against the commit's sole parent and uses the first reviewed changelog section for release notes.
+1. Run **Actions → Release → Run workflow** on `main`. Leave the version blank for automatic selection. Keep the draft option selected to review the release before it reaches users.
+2. Review the draft, compare the seven asset hashes with the run summary and publish it from GitHub Releases. If you explicitly cleared the draft option, the workflow publishes after verification.
 
-The PR command uses the Cargo workspace version if it is newer than the latest tag. Otherwise git-cliff calculates a bump from Conventional Commits. To choose a version, run `nix develop -c pnpm release:pr --version 1.2.3`. It must be newer than every release tag and at least as high as the Cargo version. The workflow version field is for branch dry runs.
+The workflow checks the current main commit's signature and waits for successful Linux CI on that exact commit. The release tag points to this source commit. No additional release PR, repository credential or branch protection change is needed.
+
+When the Cargo version exceeds all release tags, it becomes the next version. Otherwise git-cliff calculates a bump from Conventional Commits. You can enter a version like `1.2.3` that exceeds all release tags and is at least the Cargo version. A run with no pending version exits before building.
+
+The runner prepares one temporary child commit with the workspace version and local lockfile versions for the builds. Validation rejects other changes. The workflow never pushes this commit. The release version lives in the tag, installers and GitHub release notes. The tagged source retains the development version in Cargo and the last committed changelog. To reproduce the version from a tag checkout, apply that tag's version to the workspace and local lockfile entries before building.
 
 ## Build and publish
 
@@ -20,13 +23,13 @@ The three desktop builds and both native checks verify the prepared SHA before r
 
 Release stages the Windows x64 NSIS setup, macOS arm64 DMG and `.app.tar.gz`, and Linux x64 AppImage, DEB and RPM. It [signs five updates](#update-signing) and freezes the six unchanged files plus `latest.json` as `release-assets-<run ID>-<attempt>`. A separate runner checks this candidate. Downloads use the producer's artifact ID and verify the raw archive digest. The staging and assembly job summaries list the producer attempt, prepared SHA, artifact ID, archive digest and file hashes. A partial rerun may reuse successful jobs from earlier attempts of the same run only when their original records still match. A missing record or expired artifact stops the run.
 
-- Use `dry_run` to stop after verification and ref checks. **A dry run on main requires a merged release PR and uses the production key.** A dry run on another branch uses a disposable key. Only dry runs are allowed off main.
+- Use `dry_run` to stop after verification and ref checks. **A dry run on main uses the production key.** A dry run on another branch uses a disposable key. Only dry runs are allowed off main.
 - Use `draft` to edit the git-cliff notes before publishing from Releases. Release uses GitHub metadata for contributor names, pull requests, new contributors and tag comparisons. Edit only the notes. Before publishing manually, recheck the tag, target and all seven asset hashes against the verified candidate.
 - Use **Actions → Desktop Build (All OS)** for branch installers including the macOS app, without update files, the Windows data check or the update checker. Run **Windows** or **macOS** by hand for the native checks.
 
 Only `publish` requests write access. It rechecks the prepared commit and all seven hashes, checks that main still points at the reviewed commit and pushes only the annotated tag with a lease requiring it to be absent, then creates or resumes a draft. The tag records the candidate ID and a hash of the verification inputs. Release checks remote sizes and digests before and after publication and downloads assets to hash them if a digest is missing. It never replaces existing assets. Apps see the update only after publication.
 
-If a push, upload or publication reply is lost, rerun **only the failed publish job** in the same run with the original verified candidate. It uploads missing files and checks existing ones. If main advanced before tagging, prepare a fresh release PR from its new head. If the branch already exists, preserve it until you have confirmed the earlier PR merged and no tag was created. Remove the old release branch before preparing that version again.
+If a push, upload or publication reply is lost, rerun **only the failed publish job** in the same run with the original verified candidate. It uploads missing files and checks existing ones. If main advanced before tagging, start a new run from its current head.
 
 An interrupted upload can leave a draft asset in a state other than `uploaded`, such as `starter`. Publication stops and retries will keep failing while it remains. The workflow never deletes assets.
 
