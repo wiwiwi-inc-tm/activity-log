@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "activity-log-desktop"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -193,7 +193,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "core",
@@ -944,7 +944,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes",
  "aes-siv",
