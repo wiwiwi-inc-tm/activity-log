@@ -1,4 +1,4 @@
-"""Synthetic transports and release hosts for release:check. No network or Git writes."""
+"""Synthetic transports and release hosts for release:check. Only temporary repositories, no network."""
 
 import base64
 import contextlib
@@ -16,7 +16,6 @@ import zipfile
 
 import release_artifacts as artifacts
 import release_assets as assets
-import release_pr
 import release_publish as publish
 
 
@@ -90,84 +89,34 @@ class ArtifactTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             read({"linux": self.parents["linux"]})
 
-    def test_local_preparation_signs_and_only_pushes_a_new_release_branch(self):
-        repo = self.root / "repo"
-        repo.mkdir()
-        (repo / "Cargo.lock").write_text("before")
+    def test_only_a_direct_version_commit_can_be_built_on_main(self):
+        for parent in [SHA, BASE + " " + SHA, ""]:
+            with (
+                self.subTest(parent=parent),
+                patch("subprocess.run"),
+                patch("release.output", side_effect=[BASE, SHA, parent]),
+                self.assertRaisesRegex(SystemExit, "directly on the checked source"),
+            ):
+                artifacts.check_commit(self.approved, self.root)
+
+    def test_main_disallows_changelog_or_other_content_changes(self):
+        for path in [b"CHANGELOG.md", b"scripts/release.py", b"Cargo.toml.bak"]:
+            with (
+                self.subTest(path=path),
+                patch("subprocess.run"),
+                patch("release.output", side_effect=[BASE, SHA, BASE]),
+                patch("subprocess.check_output", return_value=b":100644 100644 old new M\0" + path + b"\0"),
+                self.assertRaisesRegex(SystemExit, "unexpected path"),
+            ):
+                artifacts.check_commit(self.approved, self.root)
+
+    def test_branch_requires_dry_run_before_inspecting_build(self):
         with (
             patch("subprocess.run"),
-            patch("subprocess.check_output", return_value=f"v{VERSION}\n"),
-            patch("release_pr.check_lock"),
-            patch("release_pr.output", side_effect=[
-                BASE, '[workspace.package]\nversion="1.0.0"', "test-token", "", "",
-                BASE + "\trefs/heads/main", "", SHA, "true", "PR",
-            ]) as command,
+            patch("release.output", side_effect=[BASE, SHA, BASE]),
+            self.assertRaisesRegex(SystemExit, "branch dry run"),
         ):
-            release_pr.prepare(self.root, VERSION)
-        calls = [call.args for call in command.call_args_list]
-        self.assertIn(("commit", "-S", "-m", f"chore(release): v{VERSION}"),
-                      [args[3:] for args in calls])
-        ref = f"refs/heads/release/v{VERSION}"
-        self.assertEqual([args[3:] for args in calls if "push" in args], [
-            ("push", "--no-follow-tags", f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}")
-        ])
-        self.assertEqual(calls[-1][:3], ("gh", "pr", "create"))
-        self.assertIn(f"release/v{VERSION}", calls[-1])
-
-    def test_only_a_verified_merged_release_pr_supplies_main_notes(self):
-        directory = self.root / "release-input"
-        directory.mkdir()
-        pr = dict(merged_at="today", merge_commit_sha=BASE, base=dict(ref="main"),
-                  head=dict(ref=f"release/v{VERSION}", repo=dict(full_name=artifacts.REPOSITORY)))
-        section = f"## [{VERSION}] - 2026-12-18\n\n### Features\n\n- One change\n"
-        with (
-            contextlib.chdir(self.root),
-            patch.dict(os.environ, VERSION=""),
-            patch("release.check_versions", return_value=VERSION),
-        ):
-            Path("CHANGELOG.md").write_text("# Changelog\n\n" + section + "\n## [1.0.0] - earlier\n")
-            for verified, pulls in [
-                ("false", [pr]), ("true", []), ("true", [dict(pr, merged_at=None)]),
-                ("true", [dict(pr, merge_commit_sha=SHA)]),
-                ("true", [dict(pr, head=pr["head"] | {"ref": "feature"})]),
-            ]:
-                with patch("release.output", side_effect=["v1.0.0", verified, json.dumps(pulls)]), \
-                        self.assertRaises(SystemExit):
-                    artifacts.reviewed_input(directory)
-            self.assertFalse((directory / "notes.md").exists())
-            with patch("release.output", side_effect=["v1.0.0", "true", json.dumps([pr])]):
-                artifacts.reviewed_input(directory)
-            self.assertEqual((directory / "changelog.md").read_text(), section)
-            self.assertEqual((directory / "notes.md").read_text(), f"{artifacts.release.DRAFT_PREAMBLE}\n\n{section}")
-            with self.assertRaises(SystemExit):
-                artifacts.release.reviewed_section("1.0.0")
-
-    def test_main_bundle_must_match_dispatch_and_reviewed_notes(self):
-        directory = self.root / "release-input"
-        directory.mkdir()
-        with patch("subprocess.run"), patch("release.output", side_effect=[BASE, SHA, BASE]), \
-                self.assertRaisesRegex(SystemExit, "reviewed single-parent"):
-            artifacts.check_commit(self.approved, directory)
-        manifest = '[workspace.package]\nversion = "1.0.0"\n'
-        diff = b":000000 100644 old new A\0CHANGELOG.md\0"
-        section = f"## [{VERSION}] - 2026-12-18\n\n- Reviewed\n"
-        approved = dict(self.approved, sha=BASE)
-        with (
-            contextlib.chdir(self.root),
-            patch("subprocess.run"),
-            patch("release.output", side_effect=[BASE, BASE, SHA] * 2),
-            patch("subprocess.check_output", side_effect=[
-                diff, manifest.encode(), b"old lock", manifest.replace("1.0.0", VERSION).encode(), b"new lock"
-            ] * 2),
-            patch("release.check_versions", return_value=VERSION),
-            patch("release_artifacts.check_lock"),
-        ):
-            Path("CHANGELOG.md").write_text(section)
-            for notes in [section, "Changed\n"]:
-                (directory / "changelog.md").write_text(notes)
-                (directory / "notes.md").write_text(f"{artifacts.release.DRAFT_PREAMBLE}\n\n{notes}")
-                with self.assertRaisesRegex(SystemExit, "reviewed text") if notes != section else contextlib.nullcontext():
-                    artifacts.check_commit(approved, directory)
+            artifacts.check_commit(dict(self.approved, ref="refs/heads/topic", dry_run="false"), self.root)
 
     def test_prepared_tree_rejects_another_parent_path_or_mode(self):
         approved = dict(self.approved, ref="refs/heads/feature", dry_run="true")
@@ -191,7 +140,7 @@ class ArtifactTest(unittest.TestCase):
         notes = "Changes\n"
         (self.root / "changelog.md").write_text(notes)
         (self.root / "notes.md").write_text(f"{artifacts.release.DRAFT_PREAMBLE}\n\n{notes}")
-        diff = b":100644 100644 old new M\0Cargo.toml\0:000000 100644 old new A\0CHANGELOG.md\0"
+        diff = b":100644 100644 old new M\0Cargo.toml\0:100644 100644 old new M\0Cargo.lock\0"
         lock = self.root / "Cargo.lock"
         lock.write_text("before")
         (self.root / "Cargo.toml").write_text(manifest)
@@ -344,7 +293,7 @@ class PublicationTest(unittest.TestCase):
         notes = self.root / "release-input/notes.md"
         notes.parent.mkdir()
         notes.write_text("Notes")
-        self.approved = dict(tag="v" + VERSION, sha=SHA, base=SHA, draft="false",
+        self.approved = dict(tag="v" + VERSION, sha=BASE, base=SHA, ref=artifacts.MAIN, draft="false",
                              notes=artifacts.file_info(notes))
         self.candidate = dict(id="8", files=artifacts.file_map(directory))
         self.releases = []
@@ -383,6 +332,15 @@ class PublicationTest(unittest.TestCase):
 
     def run_publish(self):
         publish.reconcile(self.approved, self.candidate, self.root)
+
+    def test_draft_points_to_source_and_rejects_build_commit(self):
+        self.approved["draft"] = "true"
+        with patch("release_publish.verify_pushed"):
+            self.run_publish()
+            self.assertEqual(self.releases[0]["target_commitish"], SHA)
+            self.releases[0]["target_commitish"] = BASE
+            with self.assertRaisesRegex(SystemExit, "identity"):
+                self.run_publish()
 
     def test_lost_replies_resume_without_duplicate_mutations(self):
         with patch("release_publish.verify_pushed"):
@@ -452,14 +410,14 @@ class PublicationTest(unittest.TestCase):
         push.assert_not_called()
         self.assertEqual(self.effects, [])
 
-    def test_an_unmerged_commit_or_advanced_main_cannot_be_tagged(self):
-        for base, head in [(BASE, BASE), (SHA, BASE)]:
+    def test_branch_or_advanced_main_cannot_be_tagged(self):
+        for ref, head in [("refs/heads/feature", SHA), (artifacts.MAIN, BASE)]:
             with (
                 patch("release_publish.remote_refs", return_value=(head, None)),
                 patch("release_publish.git") as git,
                 self.assertRaises(SystemExit),
             ):
-                publish.verify_pushed(dict(self.approved, base=base), self.candidate, push=True)
+                publish.verify_pushed(dict(self.approved, ref=ref), self.candidate, push=True)
             git.assert_not_called()
 
     def test_tag_binds_original_candidate_after_lost_push(self):
@@ -470,6 +428,7 @@ class PublicationTest(unittest.TestCase):
         def git(command, *args):
             nonlocal tag
             if command == "tag":
+                self.assertEqual(args[2], SHA)
                 tag = f"object {SHA}\ntype commit\ntag v{VERSION}\ntagger test\n\n{args[-1]}"
             if command == "push":
                 pushes.append(args)

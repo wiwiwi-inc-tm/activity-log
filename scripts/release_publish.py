@@ -50,14 +50,14 @@ def check_refs(approved):
 
 
 def verify_pushed(approved, candidate, *, push=False):
-    base, sha, tag = approved["base"], approved["sha"], approved["tag"]
-    require(sha == base, "Only the reviewed main commit can be tagged")
+    base, tag = approved["base"], approved["tag"]
+    require(approved["ref"] == MAIN, "Only the reviewed main commit can be tagged")
     tag_ref = f"refs/tags/{tag}"
     message = f"Release {tag}\n\nCandidate {candidate['id']} SHA256 {fingerprint(candidate)}"
     head, existing = remote_refs(approved)
     if existing is None:
         require(push and head == base, "Main advanced or the release tag disappeared")
-        git("tag", "-a", tag, sha, "-m", message)
+        git("tag", "-a", tag, base, "-m", message)
         git("push", "--no-follow-tags", f"--force-with-lease={tag_ref}:", REMOTE,
             f"{tag_ref}:{tag_ref}")
         head, existing = remote_refs(approved)
@@ -65,9 +65,9 @@ def verify_pushed(approved, candidate, *, push=False):
     git("fetch", "--no-tags", REMOTE, MAIN, tag_ref)
     tag_object = git("cat-file", "tag", existing)
     header, _, annotation = tag_object.partition("\n\n")
-    require(header.splitlines()[:3] == [f"object {sha}", "type commit", f"tag {tag}"]
+    require(header.splitlines()[:3] == [f"object {base}", "type commit", f"tag {tag}"]
             and annotation == message, "Tag does not bind this verified candidate")
-    git("merge-base", "--is-ancestor", sha, head)
+    git("merge-base", "--is-ancestor", base, head)
 
 
 def pages(endpoint):
@@ -137,7 +137,7 @@ def find_release(approved):
         return None
     item, = matches
     require(type(item["id"]) is int and item["id"] > 0 and type(item["draft"]) is bool
-            and item["target_commitish"] == approved["sha"] and item["prerelease"] is False,
+            and item["target_commitish"] == approved["base"] and item["prerelease"] is False,
             "Unexpected release identity")
     return item
 
@@ -152,7 +152,7 @@ def reconcile(approved, candidate, root):
     if item is None:
         tag = approved["tag"]
         created = mutate("POST", RELEASES, {
-            "tag_name": tag, "name": tag, "target_commitish": approved["sha"], "draft": True,
+            "tag_name": tag, "name": tag, "target_commitish": approved["base"], "draft": True,
             "body": (root / "release-input/notes.md").read_text(encoding="utf-8"),
         })
         item = find_release(approved)

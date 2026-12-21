@@ -105,7 +105,7 @@ class CommandTest(unittest.TestCase):
         ]
         with (
             patch.dict(os.environ, GITHUB_ENV),
-            patch("release.cliff", side_effect=[json.dumps(releases), section, ""]) as cliff,
+            patch("release.cliff", side_effect=[json.dumps(releases), section]) as cliff,
             patch("release.write_version"),
         ):
             self.command("prepare", "--notes", "notes.md", "--changelog", "section.md")
@@ -113,13 +113,12 @@ class CommandTest(unittest.TestCase):
 
     def test_prepare_renders_all_outputs_from_one_context(self):
         releases, cliff = self.prepare("new notes")
-        fetch, notes, changelog = cliff.call_args_list
+        fetch, notes = cliff.call_args_list
         self.assertEqual(fetch.args, ("--tag", "v1.1.0", "--context"))
         self.assertEqual(fetch.kwargs["github_token"], "test-token")
         self.assertEqual(notes.args, ("--from-context", "-", "--strip", "all"))
-        self.assertEqual(changelog.args, ("--from-context", "-", "--output", "CHANGELOG.md"))
         self.assertEqual(json.loads(notes.kwargs["context"]), releases[:1])
-        self.assertEqual(json.loads(changelog.kwargs["context"]), releases)
+        self.assertFalse(release.CHANGELOG.exists())
         self.assertEqual(
             Path("notes.md").read_text(encoding="utf-8"), f"{release.DRAFT_PREAMBLE}\n\nnew notes\n",
         )
@@ -373,6 +372,36 @@ class TemplateTest(unittest.TestCase):
             if any(os.environ.get(key) for key in required_in):
                 raise RuntimeError(message)
             raise unittest.SkipTest(message)
+
+    def test_automatic_version_follows_tags_when_cargo_stays_on_the_development_version(self):
+        config = Path(release.__file__).resolve().parents[1] / "cliff.toml"
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(contextlib.chdir(directory))
+        self.enterContext(patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(Path.cwd().parent),
+        }))
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+            os.environ.pop(key, None)
+        shutil.copy(config, "cliff.toml")
+
+        def git(*args):
+            release.output("git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args)
+
+        git("init", "--quiet", "-b", "main")
+        git("commit", "--allow-empty", "-qm", "feat: first release")
+        git("tag", "v1.0.0")
+        git("commit", "--allow-empty", "-qm", "feat: add search")
+        self.assertEqual(release.next_version("1.1.0", ""), "1.1.0")
+        git("tag", "-a", "v1.1.0", "-m", "Release v1.1.0")
+        self.assertIsNone(release.next_version("1.1.0", ""))
+        with self.assertRaisesRegex(SystemExit, "override must be newer"):
+            release.next_version("1.1.0", "1.1.0")
+        git("commit", "--allow-empty", "-qm", "feat: add export")
+        self.assertEqual(release.next_version("1.1.0", ""), "1.2.0")
+        git("tag", "-a", "v1.2.0", "-m", "Release v1.2.0")
+        git("commit", "--allow-empty", "-qm", "fix: handle missing titles")
+        self.assertEqual(release.next_version("1.1.0", ""), "1.2.1")
 
     def test_rendering_with_and_without_github_data(self):
         services = ("github", "gitlab", "gitea", "bitbucket", "azure_devops")
