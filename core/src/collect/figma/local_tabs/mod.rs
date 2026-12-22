@@ -106,10 +106,25 @@ fn parse(bytes: &[u8]) -> Outcome {
     let Ok(settings) = serde_json::from_slice::<Value>(bytes) else {
         return Outcome::Unrecognized;
     };
-    let Some(tabs) = settings["lastOpenWindow"]["tabs"].as_array() else {
-        return Outcome::Unrecognized;
-    };
-    Outcome::Found(tabs.iter().filter_map(tab).collect())
+    // Current desktop builds save every window. A legacy lastOpenWindow
+    // alongside the live list can contain tabs that have since been closed.
+    if let Some(windows) = settings.get("windows") {
+        let Some(windows) = windows.as_array() else {
+            return Outcome::Unrecognized;
+        };
+        let mut files = Vec::new();
+        for window in windows {
+            let Some(tabs) = window["tabs"].as_array() else {
+                return Outcome::Unrecognized;
+            };
+            files.extend(tabs.iter().filter_map(tab));
+        }
+        return Outcome::Found(files);
+    }
+    match settings["lastOpenWindow"]["tabs"].as_array() {
+        Some(tabs) => Outcome::Found(tabs.iter().filter_map(tab).collect()),
+        None => Outcome::Unrecognized,
+    }
 }
 
 fn tab(row: &Value) -> Option<Tab> {
