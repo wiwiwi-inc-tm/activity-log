@@ -187,6 +187,69 @@ fn a_push_has_no_title_and_no_target() {
     assert_eq!(json["timestamp"], "2026-03-01T10:30:00Z");
 }
 
+/// Some servers name the project as a push's target, its name as the title: the entry still has
+/// neither, so the project's name does not stand in for what the push did.
+#[test]
+fn a_push_that_targets_its_project_has_no_title_and_no_target() {
+    let event = json!({
+        "id": 4714,
+        "action_name": "pushed new",
+        "created_at": "2026-03-01T10:30:00Z",
+        "project_id": 42,
+        "target_title": "skillet",
+        "target_type": "Project",
+        "target_iid": null,
+        "push_data": { "ref": "fix/format", "commit_count": 1, "commit_to": "abc123" },
+        "note": null
+    });
+
+    let mut entry = map_gitlab_event(serde_json::from_value(event).unwrap());
+    entry.connection.stamp(&"work".into());
+    let json = serde_json::to_value(&entry).unwrap();
+    assert!(json.get("title").is_none());
+    assert!(json.get("targetType").is_none());
+    assert_eq!(json["projectId"], 42);
+    assert_eq!(json["pushedCommit"], "abc123");
+}
+
+#[test]
+fn a_deleted_branch_does_not_take_its_projects_name_as_title() {
+    let event = json!({
+        "id": 4716,
+        "action_name": "deleted",
+        "created_at": "2026-03-01T10:30:00Z",
+        "project_id": 42,
+        "target_title": "skillet",
+        "target_type": "Project",
+        "push_data": { "ref": "fix/format", "commit_count": 0, "commit_to": null }
+    });
+
+    let entry = map_gitlab_event(serde_json::from_value(event).unwrap());
+    assert_eq!(entry.title, None);
+    assert_eq!(entry.target_type, None);
+    assert_eq!(entry.branch.as_deref(), Some("fix/format"));
+}
+
+/// Only a push has nothing to say about its project: for any other event the project is what the
+/// event is about, and its name is the title.
+#[test]
+fn an_event_about_a_project_keeps_it_as_its_target() {
+    let event = json!({
+        "id": 4715,
+        "action_name": "created",
+        "created_at": "2026-03-01T10:30:00Z",
+        "project_id": 42,
+        "target_title": "skillet",
+        "target_type": "Project",
+        "target_iid": null,
+        "note": null
+    });
+
+    let entry = map_gitlab_event(serde_json::from_value(event).unwrap());
+    assert_eq!(entry.title.as_deref(), Some("skillet"));
+    assert_eq!(entry.target_type.as_deref(), Some("Project"));
+}
+
 /// A row that is no event (here one without its creation time) is skipped, and counted once in
 /// the Logs pane; the rows around it are kept.
 #[tokio::test]

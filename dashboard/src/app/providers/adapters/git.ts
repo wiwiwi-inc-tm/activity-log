@@ -31,7 +31,6 @@ function commitInit(provider: GitProviderAdapter, entry: GitCommitEntry): EntryU
     { label: 'Commit', value: entry.hash },
     { label: 'Author', value: entry.author },
     { label: 'Message', value: entry.message },
-    { label: 'GitLab event', value: entry.gitlabEvent?.title ?? '' },
   ].filter(field => field.value)
   const gitlab = entry.gitlabEvent ? gitlabAdapter.create(entry.gitlabEvent) : null
   const github = entry.githubEvent ? githubAdapter.create(entry.githubEvent) : null

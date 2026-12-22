@@ -97,6 +97,10 @@ pub(crate) async fn collect_with_omissions(
     Ok((entries, omissions))
 }
 
+/// What GitLab names as an event's target when the event is about the project itself. Some servers
+/// do so for a push too, with the project's name as the target's title.
+const PROJECT_TARGET: &str = "Project";
+
 /// One event of `GET /users/:user/events`, with the fields an entry takes from it. GitLab sends
 /// `null` for what an event does not have (a push has no target); every event has an id and a
 /// creation time.
@@ -144,6 +148,8 @@ struct NotePosition {
 
 pub(crate) fn map_gitlab_event(event: GitLabEvent) -> GitLabEntry {
     let entry_type = GitLabType::from_gitlab_action_name(&event.action_name);
+    // A branch's deletion is one too, though its action is no push.
+    let is_push_event = event.push_data.is_some();
     let (branch, commit_count, commit_to) = match event.push_data {
         Some(push) => (push.branch, push.commit_count, push.commit_to),
         None => (None, None, None),
@@ -163,6 +169,11 @@ pub(crate) fn map_gitlab_event(event: GitLabEvent) -> GitLabEntry {
         ),
         None => (None, None, None),
     };
+    // A push is about its branch: its project is the entry's `project`, no title and no target.
+    let (title, target_type) = match event.target_type {
+        Some(kind) if is_push_event && kind == PROJECT_TARGET => (None, None),
+        kind => (event.target_title, kind),
+    };
     GitLabEntry {
         source: GitLabTag,
         connection: crate::model::ConnectionName::unstamped(),
@@ -171,8 +182,8 @@ pub(crate) fn map_gitlab_event(event: GitLabEvent) -> GitLabEntry {
         change_stack: None,
         entry_type,
         timestamp: event.created_at,
-        title: event.target_title,
-        target_type: event.target_type,
+        title,
+        target_type,
         project_id: event.project_id,
         project: None,
         web_url: None,

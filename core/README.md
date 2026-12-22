@@ -48,7 +48,7 @@ Each source below lists its entry types, Timeline subtitle line, detail panel fi
 <tr>
 <td width="56%" valign="top">
 
-- **Entries:** One per event in the GitLab event feed of the configured `user`. The title is the event's target title when available.
+- **Entries:** One per event in the GitLab event feed of the configured `user`. The title is the event's target title when available; a push that GitLab files under its project has none, so its action is the title.
 - **Timeline line:** The project path when available and a readable action such as **Commented on merge request !12**, **Pushed to main**, or **Pushed new branch feature-x**. For events without a target title, the action is shown as the title.
 - **Detail panel:** Action, Title, Project, Target type, MR (`!iid`), Issue (`#iid`), Branch, Commits, File, Comment, Resolved. The panel links to a merge request or issue when Activity Log can build its URL on the configured GitLab origin.
 - **Project details:** Activity Log looks up the current project path and URL after reading the day cache, starting with the most recent activity. It allows up to 20 project lookups and up to 5 seconds within the shared 20-second annotation deadline. Change stacks have a separate request allowance. A failed or skipped lookup leaves the event available.
