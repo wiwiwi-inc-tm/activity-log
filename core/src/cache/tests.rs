@@ -110,11 +110,11 @@ async fn serves_a_repeated_range_from_disk_without_fetching() {
 }
 
 #[tokio::test]
-async fn existing_v8_day_without_omissions_keeps_its_normal_expiry() {
+async fn an_existing_day_without_omissions_keeps_its_normal_expiry() {
     let (_dir, path) = cache_path();
     let started = at(20, 9);
     let old = serde_json::json!({
-        "version": 8,
+        "version": super::FILE_VERSION,
         "days": {"2026-10-10": {
             "fetched_at": started.timestamp_millis(),
             "entries": [labelled("old", 10)]
@@ -140,7 +140,7 @@ async fn existing_v8_day_without_omissions_keeps_its_normal_expiry() {
     assert_eq!(labels(&fresh), ["day 10"]);
     assert_eq!(*calls.borrow(), [(day(10), day(10))]);
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(file["version"], 8);
+    assert_eq!(file["version"], super::FILE_VERSION);
     assert!(file["days"]["2026-10-10"].get("partial").is_none());
 }
 
@@ -184,7 +184,7 @@ async fn cached_omissions_survive_restart_and_only_transient_days_retry_early() 
         .into()
     );
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(file["version"], 8);
+    assert_eq!(file["version"], super::FILE_VERSION);
     assert_eq!(
         file["days"]["2026-10-13"]["partial"],
         serde_json::json!(["partialResponse", "accessRestricted"])

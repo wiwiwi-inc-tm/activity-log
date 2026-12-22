@@ -8,6 +8,14 @@ use crate::{
 
 use super::*;
 
+#[test]
+fn a_continuous_range_reads_figma_file_history_once() {
+    let policy = crate::provider::adapter(&Source::Figma)
+        .cache_policy()
+        .unwrap();
+    assert_eq!(policy.max_run_days, None);
+}
+
 #[tokio::test]
 async fn a_team_only_connection_checks_the_token_without_listing_folders() {
     let config = FigmaConfig {

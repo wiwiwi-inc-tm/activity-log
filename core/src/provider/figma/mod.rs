@@ -27,7 +27,9 @@ pub(crate) use config::FigmaConfig;
 use scope::FigmaScope;
 
 crate::provider! {
-    FigmaProvider(Source::Figma, &[SupportedOs::Windows, SupportedOs::Macos, SupportedOs::Linux], config: FigmaConfig, cache: crate::cache::CachePolicy::api()) {
+    // Each version walk starts at the newest page and comments have no date
+    // filter. Splitting a continuous range would fetch that history repeatedly.
+    FigmaProvider(Source::Figma, &[SupportedOs::Windows, SupportedOs::Macos, SupportedOs::Linux], config: FigmaConfig, cache: crate::cache::CachePolicy::api().without_run_chunks()) {
         async fn startup_check(&self, context, config) {
             check(&context, config, FigmaApi::new, local_tabs::find()).await
         }

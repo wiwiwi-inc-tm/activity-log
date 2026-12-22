@@ -11,7 +11,7 @@ pub async fn check_outlook_ready() -> anyhow::Result<()> {
     } else {
         Err(SourceFailure::new(
             SourceProblem::NotInstalled,
-            "Outlook is not installed. Add a Calendar feed to include your calendar.",
+            "Outlook is not installed. To include meetings without Outlook, add a Calendar source with your calendar's subscription (ICS) address.",
         )
         .into())
     }

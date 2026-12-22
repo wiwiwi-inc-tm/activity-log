@@ -25,9 +25,12 @@
 // one em square and its size comes from `--icon-size`, set on the icon or any ancestor, so the
 // glyph sits on the centre line of the text or button around it. `mat-icon.mat-icon` outranks
 // MatIcon's own `.mat-icon { width: 24px; height: 24px }`, which is injected after this sheet.
-// `.u-glyph` draws the same icon from a plain element, for lists that repeat one per row.
+// `.u-glyph` draws the same icon from a plain element, for lists that repeat one per row. The
+// select's and the calendar's dropdown arrows draw it too, below, in place of Material's triangle.
 mat-icon.mat-icon,
-.u-glyph {
+.u-glyph,
+.mat-mdc-select-arrow::before,
+.mat-calendar-period-button .mdc-button__label::after {
   font-family: 'Material Icons';
   font-weight: normal;
   font-style: normal;
@@ -49,6 +52,44 @@ mat-icon.mat-icon,
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   font-feature-settings: 'liga';
+}
+
+// Material draws a select's arrow and the calendar's month and year switch as a filled triangle,
+// unlike every other icon here; they show the icon font's chevron instead, turned up while open.
+// Material turns the select's arrow itself, chevron included; the calendar's turned triangle is hidden.
+.mat-mdc-select .mat-mdc-select-arrow {
+  inline-size: auto;
+  block-size: auto;
+
+  svg {
+    display: none;
+  }
+
+  &::before {
+    content: 'expand_more';
+  }
+}
+
+.mat-calendar-period-button {
+  .mat-calendar-arrow {
+    display: none;
+  }
+
+  .mdc-button__label::after {
+    content: 'expand_more';
+    margin-inline-start: 2px;
+    vertical-align: middle;
+  }
+}
+
+.mat-calendar-period-button:has(.mat-calendar-invert) .mdc-button__label::after {
+  rotate: 180deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mat-calendar-period-button .mdc-button__label::after {
+    transition: rotate 150ms ease;
+  }
 }
 
 // ── Material ─────────────────────────────────────────────────────────────────
